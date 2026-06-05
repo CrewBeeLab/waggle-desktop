@@ -1,0 +1,31 @@
+@layer base {
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--color-wg-bg-app);
+    background-image:
+      radial-gradient(circle at 22% 12%, rgba(242, 168, 42, .03), transparent 28%),
+      radial-gradient(circle at 82% 24%, rgba(112, 228, 226, .02), transparent 26%),
+      linear-gradient(145deg, #080b0b 0%, #0d1111 46%, #101514 100%);
+    color: var(--color-wg-text-primary);
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 2px solid var(--color-wg-bg-app);
+    border-radius: 5px;
+    background: var(--color-wg-border-default);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-wg-border-strong);
+  }
+}

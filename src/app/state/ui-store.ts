@@ -1,15 +1,15 @@
 import { create } from 'zustand';
 
 export type SelectedObject =
-  | { type: "none" }
-  | { type: "project"; projectId: string }
-  | { type: "session"; projectId: string; sessionId: string }
-  | { type: "run"; projectId: string; sessionId: string; runId: string }
-  | { type: "toolCall"; projectId: string; sessionId: string; runId: string; toolCallId: string }
-  | { type: "confirmation"; projectId: string; sessionId: string; runId: string; confirmationId: string }
-  | { type: "boundary"; projectId: string; sessionId: string; runId: string; boundaryId: string }
-  | { type: "traceEvent"; projectId: string; sessionId: string; runId: string; eventId: string }
-  | { type: "file"; projectId: string; path: string };
+  | { type: 'none' }
+  | { type: 'project'; projectId: string }
+  | { type: 'session'; projectId: string; sessionId: string }
+  | { type: 'run'; projectId: string; sessionId: string; runId: string }
+  | { type: 'toolCall'; projectId: string; sessionId: string; runId: string; toolCallId: string }
+  | { type: 'confirmation'; projectId: string; sessionId: string; runId: string; confirmationId: string }
+  | { type: 'boundary'; projectId: string; sessionId: string; runId: string; boundaryId: string }
+  | { type: 'traceEvent'; projectId: string; sessionId: string; runId: string; eventId: string }
+  | { type: 'file'; projectId: string; path: string };
 
 interface UIState {
   sidebarCollapsed: boolean;
@@ -29,7 +29,7 @@ export const useUIStore = create<UIState>((set) => ({
   inspectorCollapsed: false,
   selectedProjectId: undefined,
   selectedRunId: undefined,
-  selectedObject: { type: "none" },
+  selectedObject: { type: 'none' },
   toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
   toggleInspector: () => set((state) => ({ inspectorCollapsed: !state.inspectorCollapsed })),
   setProjectId: (id) => set({ selectedProjectId: id }),
