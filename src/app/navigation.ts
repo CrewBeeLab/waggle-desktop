@@ -1,9 +1,7 @@
 import {
-  Activity,
   Hexagon,
   LayoutDashboard,
   Settings,
-  ShieldQuestion,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -22,8 +20,6 @@ export const primaryNavigationItems: NavigationItem[] = [
     label: 'Workbench',
     path: '/workbench/proj_1/session/sess_1/run/run_8A9B1',
   },
-  { id: 'confirmations', icon: ShieldQuestion, label: 'Confirmations', path: '/confirmations' },
-  { id: 'diagnostics', icon: Activity, label: 'Diagnostics', path: '/diagnostics' },
 ];
 
 export const utilityNavigationItems: NavigationItem[] = [
