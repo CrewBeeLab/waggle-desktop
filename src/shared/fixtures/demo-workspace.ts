@@ -24,7 +24,7 @@ export const demoSessions = [
     title: 'Refactor Authentication',
     status: 'done',
     updatedAt: '2 hrs ago',
-    runPath: '/workbench/proj_1/session/sess_1',
+    runPath: '/workbench/proj_1/session/sess_1/run/run_7F2C0',
   },
   {
     id: 'sess_2',
@@ -47,6 +47,18 @@ export const demoFiles = [
 export const demoRunHistory = [
   { id: 'run_7F2C0', updatedAt: '2 hrs ago' },
   { id: 'run_6E1B9', updatedAt: '3 hrs ago' },
+] as const;
+
+export const demoPendingActions = [
+  {
+    id: 'ask_124',
+    runId: 'run_8A9B1',
+    sessionTitle: 'Migrate to Fetch API',
+    title: 'workspace.patch requires confirmation',
+    description: 'Modify src/middleware/auth.ts to replace node-fetch with the standard fetch API.',
+    boundary: 'boundary_8A9B',
+    requestedAt: 'now',
+  },
 ] as const;
 
 export const demoCompatibilityCapabilities = [

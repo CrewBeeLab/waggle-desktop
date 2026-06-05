@@ -1,15 +1,16 @@
 import { useEffect } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useParams } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
 import { ProjectSidebar } from '@/features/workbench/components/ProjectSidebar';
 
 export function WorkbenchPage() {
+  const { projectId } = useParams();
   const setProjectId = useUIStore((state) => state.setProjectId);
 
   useEffect(() => {
-    setProjectId('proj_1');
+    setProjectId(projectId);
     return () => setProjectId(undefined);
-  }, [setProjectId]);
+  }, [projectId, setProjectId]);
 
   return (
     <div className="flex h-full w-full">

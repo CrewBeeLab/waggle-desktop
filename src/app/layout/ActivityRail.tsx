@@ -1,4 +1,3 @@
-import { Hexagon } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { primaryNavigationItems, utilityNavigationItems, type NavigationItem } from '@/app/navigation';
 import { cn } from '@/shared/lib/cn';
@@ -29,13 +28,7 @@ function NavigationIconLink({ item }: { item: NavigationItem; key?: string }) {
 export function ActivityRail() {
   return (
     <div className="flex w-12 flex-shrink-0 flex-col items-center border-r border-wg-border-subtle bg-wg-bg-shell py-4">
-      <div className="mb-8 text-wg-honey">
-        <div className="flex h-6 w-6 items-center justify-center rounded border border-wg-honey/20 bg-wg-bg-elevated shadow-softHoney">
-          <Hexagon size={16} className="text-wg-honey" />
-        </div>
-      </div>
-
-      <div className="flex w-full flex-1 flex-col gap-4">
+      <div className="flex w-full flex-1 flex-col gap-4 pt-1">
         {primaryNavigationItems.map((item) => (
           <NavigationIconLink key={item.id} item={item} />
         ))}

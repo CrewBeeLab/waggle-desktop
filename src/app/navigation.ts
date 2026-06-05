@@ -1,5 +1,5 @@
 import {
-  Hexagon,
+  FolderKanban,
   LayoutDashboard,
   Settings,
   type LucideIcon,
@@ -13,15 +13,15 @@ export interface NavigationItem {
 }
 
 export const primaryNavigationItems: NavigationItem[] = [
-  { id: 'home', icon: Hexagon, label: 'Home', path: '/' },
   {
     id: 'workbench',
     icon: LayoutDashboard,
     label: 'Workbench',
-    path: '/workbench/proj_1/session/sess_1/run/run_8A9B1',
+    path: '/workbench/proj_1/session/sess_2/run/run_8A9B1',
   },
 ];
 
 export const utilityNavigationItems: NavigationItem[] = [
-  { id: 'settings', icon: Settings, label: 'Settings', path: '/settings' },
+  { id: 'projects', icon: FolderKanban, label: 'Switch Project', path: '/start' },
+  { id: 'settings', icon: Settings, label: 'Settings', path: '/start' },
 ];
