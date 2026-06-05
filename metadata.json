@@ -1,0 +1,5 @@
+{
+  "name": "Waggle Desktop",
+  "description": "The desktop reference client for the Waggle agent runtime, providing governed run execution, trace visualization, and tool confirmation.",
+  "requestFramePermissions": []
+}
