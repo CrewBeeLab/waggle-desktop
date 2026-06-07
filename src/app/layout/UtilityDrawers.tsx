@@ -32,7 +32,9 @@ function DrawerShell({ title, subtitle, open, onClose, children }: { title: stri
 function PendingActionsDrawer() {
   const open = useUIStore((state) => state.pendingActionsOpen);
   const setOpen = useUIStore((state) => state.setPendingActionsOpen);
+  const selectedProjectId = useUIStore((state) => state.selectedProjectId);
   const selectedRunId = useUIStore((state) => state.selectedRunId);
+  const setSelectedObject = useUIStore((state) => state.setSelectedObject);
   const client = useWaggleRuntimeStore((state) => state.client);
   const server = useWaggleRuntimeStore((state) => state.server);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
@@ -52,6 +54,19 @@ function PendingActionsDrawer() {
       reason: `Decision submitted from Waggle Desktop ${decision === 'approve' ? 'Pending Actions drawer' : 'Pending Actions drawer'}`,
     });
     await refreshPendingActions(selectedRunId);
+  };
+
+  const viewEvidence = (confirmationId: string, runId: string) => {
+    if (!selectedProjectId) return;
+
+    setSelectedObject({
+      type: 'confirmation',
+      projectId: selectedProjectId,
+      sessionId: 'sdk',
+      runId,
+      confirmationId,
+    });
+    setOpen(false);
   };
 
   return (
@@ -78,11 +93,11 @@ function PendingActionsDrawer() {
             </div>
 
             <div className="mt-4 flex items-center justify-end gap-2">
-              <button type="button" className="flex items-center gap-1.5 rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">
+              <button type="button" onClick={() => viewEvidence(action.id, action.runId)} disabled={!selectedProjectId} className="flex items-center gap-1.5 rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-60">
                 <ExternalLink size={13} /> View Evidence
               </button>
-              <button type="button" disabled={action.source === 'fixture'} onClick={() => void decide(action.id, 'deny')} className="rounded border border-wg-danger/30 px-3 py-1.5 text-xs font-medium text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-60">Deny</button>
-              <button type="button" disabled={action.source === 'fixture'} onClick={() => void decide(action.id, 'approve')} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-60">Approve Once</button>
+              <button type="button" disabled={action.origin === 'fixture'} onClick={() => void decide(action.id, 'deny')} className="rounded border border-wg-danger/30 px-3 py-1.5 text-xs font-medium text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-60">Deny</button>
+              <button type="button" disabled={action.origin === 'fixture'} onClick={() => void decide(action.id, 'approve')} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-60">Approve Once</button>
             </div>
           </div>
         ))}

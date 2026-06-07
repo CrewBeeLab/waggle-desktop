@@ -5,7 +5,7 @@ import { useUIStore } from '@/app/state/ui-store';
 import { demoFiles, demoSessions } from '@/shared/fixtures/demo-workspace';
 import { cn } from '@/shared/lib/cn';
 
-type SidebarTab = 'sessions' | 'files';
+type SidebarTab = 'sessions' | 'workspace';
 
 const tabClassName = (active: boolean) =>
   cn(
@@ -29,8 +29,8 @@ export function ProjectSidebar() {
         <button onClick={() => setActiveTab('sessions')} className={tabClassName(activeTab === 'sessions')}>
           <MessageSquare size={14} /> Sessions
         </button>
-        <button onClick={() => setActiveTab('files')} className={tabClassName(activeTab === 'files')}>
-          <FolderTree size={14} /> Files
+        <button onClick={() => setActiveTab('workspace')} className={tabClassName(activeTab === 'workspace')}>
+          <FolderTree size={14} /> Workspace Debug
         </button>
       </div>
 
@@ -68,8 +68,11 @@ export function ProjectSidebar() {
           </div>
         )}
 
-        {activeTab === 'files' && (
+        {activeTab === 'workspace' && (
           <div className="select-none p-2 text-sm text-wg-text-secondary">
+            <div className="mb-2 rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-1.5 text-[11px] leading-relaxed text-wg-text-muted">
+              Debug-only workspace view. File operations are executed by Control Plane workspace tools, not by the Desktop renderer.
+            </div>
             {demoFiles.map((file) => (
               <div
                 key={file.id}

@@ -1,11 +1,12 @@
 import { NavLink } from 'react-router-dom';
 import { primaryNavigationItems, utilityNavigationItems, type NavigationItem } from '@/app/navigation';
+import { useUIStore } from '@/app/state/ui-store';
 import { cn } from '@/shared/lib/cn';
 
-function NavigationIconLink({ item }: { item: NavigationItem; key?: string }) {
+function NavigationIconLink({ item, to = item.path }: { item: NavigationItem; to?: string; key?: string }) {
   return (
     <NavLink
-      to={item.path}
+      to={to}
       aria-label={item.label}
       title={item.label}
       className={({ isActive }) =>
@@ -26,11 +27,19 @@ function NavigationIconLink({ item }: { item: NavigationItem; key?: string }) {
 }
 
 export function ActivityRail() {
+  const selectedProjectId = useUIStore((state) => state.selectedProjectId);
+  const selectedRunId = useUIStore((state) => state.selectedRunId);
+  const workbenchPath = selectedProjectId
+    ? selectedRunId
+      ? `/workbench/${selectedProjectId}/session/sdk/run/${selectedRunId}`
+      : `/workbench/${selectedProjectId}`
+    : '/start';
+
   return (
     <div className="flex w-12 flex-shrink-0 flex-col items-center border-r border-wg-border-subtle bg-wg-bg-shell py-4">
       <div className="flex w-full flex-1 flex-col gap-4 pt-1">
         {primaryNavigationItems.map((item) => (
-          <NavigationIconLink key={item.id} item={item} />
+          <NavigationIconLink key={item.id} item={item} to={item.id === 'workbench' ? workbenchPath : item.path} />
         ))}
       </div>
 

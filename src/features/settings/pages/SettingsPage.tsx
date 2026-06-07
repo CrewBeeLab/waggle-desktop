@@ -1,0 +1,153 @@
+import { useEffect, useState } from 'react';
+import { CheckCircle2, Cpu, KeyRound, Server, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { useUIStore } from '@/app/state/ui-store';
+import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
+
+interface DesktopDiagnosticsView {
+  secureTokenStore: 'electron-safe-storage' | 'unavailable';
+  sidecar: {
+    status: 'not_implemented_p0';
+  };
+}
+
+export function SettingsPage() {
+  const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
+  const server = useWaggleRuntimeStore((state) => state.server);
+  const setControlPlaneUrl = useWaggleRuntimeStore((state) => state.setControlPlaneUrl);
+  const [serverUrlDraft, setServerUrlDraft] = useState(server.url);
+  const [tokenDraft, setTokenDraft] = useState('');
+  const [diagnostics, setDiagnostics] = useState<DesktopDiagnosticsView | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setServerUrlDraft(server.url);
+  }, [server.url]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadDesktopState = async () => {
+      if (!window.waggleDesktop) return;
+
+      const [desktopDiagnostics, activeProfile] = await Promise.all([
+        window.waggleDesktop.app.getDiagnostics(),
+        window.waggleDesktop.serverProfiles.getActive(),
+      ]);
+      const token = activeProfile ? await window.waggleDesktop.secureToken.get(activeProfile.id) : undefined;
+
+      if (!cancelled) {
+        setDiagnostics(desktopDiagnostics);
+        setTokenDraft(token ?? '');
+      }
+    };
+
+    void loadDesktopState().catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const saveConnection = async () => {
+    const nextUrl = serverUrlDraft.trim();
+    if (!nextUrl) {
+      setMessage('Control Plane server URL is required.');
+      return;
+    }
+
+    setSaving(true);
+    setMessage(null);
+    try {
+      await setControlPlaneUrl(nextUrl, { authToken: tokenDraft });
+      setMessage(window.waggleDesktop ? 'Saved to Desktop server profile and secure token store.' : 'Saved web preview server URL; token kept in memory only.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Unable to save connection profile.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="h-full overflow-y-auto p-8">
+      <div className="mx-auto flex max-w-5xl flex-col gap-6">
+        <header>
+          <div className="mb-3 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-honey">
+            <ShieldCheck size={14} /> Desktop Settings
+          </div>
+          <h1 className="text-2xl font-medium tracking-tight text-wg-text-primary">Reference Client Configuration</h1>
+          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-wg-text-muted">
+            Waggle Desktop remains a thin shell. Renderer uses @crewbeelab/waggle-sdk over HTTP/SSE; Electron only stores local profile metadata, secure tokens, dialogs, notifications, and P1 sidecar lifecycle seams.
+          </p>
+        </header>
+
+        <section className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5">
+          <h2 className="mb-4 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-text-secondary">
+            <Server size={14} /> Control Plane Profile
+          </h2>
+          <div className="grid gap-4 md:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-[11px] text-wg-text-muted">Server URL</label>
+              <input
+                type="text"
+                value={serverUrlDraft}
+                onChange={(event) => setServerUrlDraft(event.target.value)}
+                className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary transition-all focus:border-wg-honey focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 flex items-center gap-1.5 text-[11px] text-wg-text-muted"><KeyRound size={12} /> Bearer token</label>
+              <input
+                type="password"
+                value={tokenDraft}
+                onChange={(event) => setTokenDraft(event.target.value)}
+                placeholder="Optional Control Plane token"
+                className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary transition-all focus:border-wg-honey focus:outline-none"
+              />
+            </div>
+          </div>
+          <div className="mt-4 flex items-center justify-between gap-3">
+            <div className="text-xs text-wg-text-muted">
+              {window.waggleDesktop ? 'Token is stored through Electron safeStorage. Leave blank and save to clear it.' : 'Web preview does not persist tokens to localStorage.'}
+            </div>
+            <button type="button" onClick={() => void saveConnection()} disabled={saving} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-4 py-2 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-60">
+              {saving ? 'Saving…' : 'Save & Connect'}
+            </button>
+          </div>
+          {message && <div className="mt-4 rounded border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-secondary">{message}</div>}
+        </section>
+
+        <section className="grid gap-4 md:grid-cols-3">
+          <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-4">
+            <div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted"><Cpu size={13} /> Runtime</div>
+            <div className="font-mono text-sm text-wg-text-primary">{server.mode === 'fixture' ? 'Fixture fallback' : 'SDK over HTTP/SSE'}</div>
+          </div>
+          <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-4">
+            <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Secure token store</div>
+            <div className={diagnostics?.secureTokenStore === 'electron-safe-storage' ? 'flex items-center gap-1.5 text-sm font-medium text-wg-cyan' : 'flex items-center gap-1.5 text-sm font-medium text-wg-honey'}>
+              {diagnostics?.secureTokenStore === 'electron-safe-storage' ? <CheckCircle2 size={14} /> : <TriangleAlert size={14} />}
+              {diagnostics?.secureTokenStore ?? (window.waggleDesktop ? 'loading' : 'web-memory-only')}
+            </div>
+          </div>
+          <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-4">
+            <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Sidecar</div>
+            <div className="font-mono text-sm text-wg-honey">P1 / not implemented in P0</div>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5">
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <h2 className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-text-secondary">
+              <TriangleAlert size={14} /> Doctor
+            </h2>
+            <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
+              Open Connection & Runtime Drawer
+            </button>
+          </div>
+          <pre className="overflow-x-auto rounded border border-wg-border-subtle bg-wg-bg-app p-3 font-mono text-[10px] leading-relaxed text-wg-text-secondary">
+            {JSON.stringify({ server, desktop: diagnostics ?? 'web-preview' }, null, 2)}
+          </pre>
+        </section>
+      </div>
+    </div>
+  );
+}

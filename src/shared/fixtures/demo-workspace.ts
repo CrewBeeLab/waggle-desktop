@@ -6,8 +6,8 @@ export const demoServer = {
 };
 
 export const demoProjects = [
-  { id: 'proj_1', name: 'Code Refactor Service', type: 'coding_project', status: 'succeeded' },
-  { id: 'proj_2', name: 'Onboarding Decision Engine', type: 'decision_project', status: 'failed' },
+  { id: 'proj_1', name: 'Reference Client Project', status: 'succeeded' },
+  { id: 'proj_2', name: 'Onboarding Decision Space', status: 'failed' },
 ] as const;
 
 export const demoRunContext = {

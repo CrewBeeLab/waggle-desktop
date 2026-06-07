@@ -11,6 +11,7 @@ export function GatewayPage() {
   const projects = useWaggleRuntimeStore((state) => state.projects);
   const agentPackages = useWaggleRuntimeStore((state) => state.agentPackages);
   const setControlPlaneUrl = useWaggleRuntimeStore((state) => state.setControlPlaneUrl);
+  const createProject = useWaggleRuntimeStore((state) => state.createProject);
   const refreshAgentPackages = useWaggleRuntimeStore((state) => state.refreshAgentPackages);
   const createWorkbenchRun = useWaggleRuntimeStore((state) => state.createWorkbenchRun);
   const [openingProjectId, setOpeningProjectId] = useState<string | null>(null);
@@ -19,6 +20,8 @@ export function GatewayPage() {
   const [serverUrlDraft, setServerUrlDraft] = useState(server.url);
   const [tokenDraft, setTokenDraft] = useState('');
   const [tokenStatus, setTokenStatus] = useState<'loading' | 'stored' | 'empty' | 'web' | 'error'>('loading');
+  const [creatingLocalProject, setCreatingLocalProject] = useState(false);
+  const [creatingSandboxProject, setCreatingSandboxProject] = useState(false);
 
   useEffect(() => {
     if (server.mode === 'live') {
@@ -68,10 +71,10 @@ export function GatewayPage() {
     };
   }, [server.url]);
 
-  const openProject = async (projectId: string, source: string) => {
+  const openProject = async (projectId: string, origin: string) => {
     setOpenError(null);
 
-    if (source !== 'sdk' || server.mode === 'fixture') {
+    if (origin !== 'sdk' || server.mode === 'fixture') {
       navigate(`/workbench/${projectId}/session/sess_2/run/run_8A9B1`);
       return;
     }
@@ -99,6 +102,52 @@ export function GatewayPage() {
       await setControlPlaneUrl(nextUrl, { authToken: tokenDraft });
     } catch (error) {
       setOpenError(error instanceof Error ? error.message : 'Unable to connect to Waggle Control Plane.');
+    }
+  };
+
+  const createSandboxProject = async () => {
+    setOpenError(null);
+
+    if (server.mode === 'fixture') {
+      setOpenError('Connect to a live Waggle Control Plane before creating a Project.');
+      return;
+    }
+
+    setCreatingSandboxProject(true);
+    try {
+      const projectId = await createProject();
+      navigate(`/workbench/${projectId}`);
+    } catch (error) {
+      setOpenError(error instanceof Error ? error.message : 'Unable to create a Project.');
+    } finally {
+      setCreatingSandboxProject(false);
+    }
+  };
+
+  const openLocalFolder = async () => {
+    setOpenError(null);
+
+    if (!window.waggleDesktop) {
+      setOpenError('Open Local Folder is available in the Electron desktop client. Use a live Project from the list in web preview.');
+      return;
+    }
+
+    if (server.mode === 'fixture') {
+      setOpenError('Connect to a live Waggle Control Plane before creating a Project from a local folder.');
+      return;
+    }
+
+    setCreatingLocalProject(true);
+    try {
+      const rootPath = await window.waggleDesktop.dialog.openDirectory();
+      if (!rootPath) return;
+
+      const projectId = await createProject({ rootPath });
+      navigate(`/workbench/${projectId}`);
+    } catch (error) {
+      setOpenError(error instanceof Error ? error.message : 'Unable to create a Project for this folder.');
+    } finally {
+      setCreatingLocalProject(false);
     }
   };
 
@@ -208,8 +257,8 @@ export function GatewayPage() {
         <div className="flex flex-col justify-center">
           <div className="mb-4 flex items-center justify-between">
             <h3 className="text-sm font-medium text-wg-text-primary">Switch Project</h3>
-            <button className="flex items-center gap-1.5 text-xs font-medium text-wg-honey transition-colors hover:text-wg-honey-soft">
-              <Plus size={14} /> New Project
+            <button type="button" onClick={() => void createSandboxProject()} disabled={creatingSandboxProject} title="Create a typeless Project with the desktop-default template and sandbox virtual filesystem." className="flex items-center gap-1.5 text-xs font-medium text-wg-honey transition-colors hover:text-wg-honey-soft disabled:cursor-not-allowed disabled:opacity-60">
+              <Plus size={14} /> {creatingSandboxProject ? 'Creating…' : 'New Project'}
             </button>
           </div>
 
@@ -218,7 +267,7 @@ export function GatewayPage() {
               {projects.map((project) => (
                 <button
                   key={project.id}
-                onClick={() => void openProject(project.id, project.source)}
+                onClick={() => void openProject(project.id, project.origin)}
                 disabled={openingProjectId === project.id}
                 className="group flex w-full items-center gap-4 rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-4 text-left transition-colors hover:bg-wg-bg-elevated"
               >
@@ -227,7 +276,7 @@ export function GatewayPage() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium">{project.name}</div>
-                  <div className="mt-0.5 truncate font-mono text-xs text-wg-text-muted">{project.kind} · {project.source}</div>
+                  <div className="mt-0.5 truncate font-mono text-xs text-wg-text-muted">{project.origin === 'sdk' ? 'Control Plane Project' : 'Fixture Project'}</div>
                 </div>
                 <div className="flex items-center gap-3">
                   {openingProjectId === project.id && <span className="font-mono text-[10px] uppercase tracking-wider text-wg-honey">creating run</span>}
@@ -237,15 +286,15 @@ export function GatewayPage() {
               </button>
             ))}
 
-            <button className="group flex w-full items-center gap-4 rounded-xl border border-dashed border-wg-border-strong bg-wg-bg-surface/30 p-4 text-left transition-colors hover:bg-wg-bg-surface">
-              <div className="rounded border border-dashed border-wg-border-strong bg-wg-bg-surface p-2 text-wg-text-muted transition-colors group-hover:text-wg-text-primary">
-                <FolderKanban size={18} />
-              </div>
-              <div className="flex-1">
-                <div className="text-sm font-medium text-wg-text-primary transition-colors group-hover:text-wg-text-primary">Open Local Folder</div>
-                <div className="mt-0.5 text-xs text-wg-text-muted">As a coding_project</div>
-              </div>
-            </button>
+              <button type="button" onClick={() => void openLocalFolder()} disabled={creatingLocalProject} className="group flex w-full items-center gap-4 rounded-xl border border-dashed border-wg-border-strong bg-wg-bg-surface/30 p-4 text-left transition-colors hover:bg-wg-bg-surface disabled:cursor-not-allowed disabled:opacity-60">
+                <div className="rounded border border-dashed border-wg-border-strong bg-wg-bg-surface p-2 text-wg-text-muted transition-colors group-hover:text-wg-text-primary">
+                  <FolderKanban size={18} />
+                </div>
+                <div className="flex-1">
+                  <div className="text-sm font-medium text-wg-text-primary transition-colors group-hover:text-wg-text-primary">{creatingLocalProject ? 'Creating Project…' : 'Open Local Folder'}</div>
+                  <div className="mt-0.5 text-xs text-wg-text-muted">Bind host_local filesystem through desktop-default template</div>
+                </div>
+              </button>
           </div>
         </div>
       </div>

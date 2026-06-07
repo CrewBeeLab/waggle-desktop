@@ -36,10 +36,12 @@ export function TopBar() {
             </Link>
             <ChevronRight size={14} className="text-wg-text-faint" />
             <span className="truncate text-wg-text-primary">{sessionLabel}</span>
-            <span className="badge-ask ml-1 flex items-center gap-1.5 rounded border-none bg-wg-honey/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-wg-honey" />
-              Waiting for confirmation
-            </span>
+            {pendingActions.length > 0 && (
+              <span className="badge-ask ml-1 flex items-center gap-1.5 rounded border-none bg-wg-honey/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-wg-honey" />
+                {pendingActions.length} pending
+              </span>
+            )}
           </>
         ) : (
           <span className="text-wg-text-muted">Start Window</span>
@@ -75,7 +77,7 @@ export function TopBar() {
           <ShieldQuestion size={16} />
           {pendingActions.length > 0 && <span className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-wg-honey" />}
         </button>
-        <Link to="/start" title="Settings" className="transition-colors hover:text-wg-text-primary">
+        <Link to="/settings" title="Settings" className="transition-colors hover:text-wg-text-primary">
           <Settings size={16} />
         </Link>
       </div>

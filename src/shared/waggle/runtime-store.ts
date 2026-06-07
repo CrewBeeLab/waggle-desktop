@@ -9,9 +9,8 @@ type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'degraded' | 'disc
 export interface RuntimeProject {
   id: string;
   name: string;
-  kind: string;
   status: 'succeeded' | 'failed' | 'active' | 'archived' | string;
-  source: 'sdk' | 'fixture';
+  origin: 'sdk' | 'fixture';
 }
 
 export interface RuntimeServer {
@@ -38,7 +37,7 @@ export interface RuntimePendingAction {
   description: string;
   boundary: string;
   requestedAt: string;
-  source: 'sdk' | 'fixture';
+  origin: 'sdk' | 'fixture';
 }
 
 export interface RuntimeAgentPackage {
@@ -47,12 +46,17 @@ export interface RuntimeAgentPackage {
   version?: string;
   status?: string;
   mission?: string;
-  source: 'sdk' | 'fixture' | 'env';
+  origin: 'sdk' | 'fixture' | 'env';
 }
 
 export interface CreateWorkbenchRunOptions {
   agentPackageId?: string;
   task?: string;
+}
+
+export interface CreateProjectOptions {
+  rootPath?: string;
+  displayName?: string;
 }
 
 interface WaggleRuntimeState {
@@ -67,6 +71,7 @@ interface WaggleRuntimeState {
   pendingActions: RuntimePendingAction[];
   initialize: () => Promise<void>;
   setControlPlaneUrl: (url: string, options?: { authToken?: string }) => Promise<void>;
+  createProject: (options?: CreateProjectOptions) => Promise<string>;
   refreshProjects: () => Promise<void>;
   refreshAgentPackages: (projectId?: string) => Promise<void>;
   refreshDiagnostics: () => Promise<void>;
@@ -171,14 +176,13 @@ const initialClient = createRuntimeClient(initialApiBaseUrl);
 const fixtureProjects = (): RuntimeProject[] => demoProjects.map((project) => ({
   id: project.id,
   name: project.name,
-  kind: project.type,
   status: project.status,
-  source: 'fixture',
+  origin: 'fixture',
 }));
 
 const fixtureCapabilities = (): RuntimeCapability[] => demoCompatibilityCapabilities.map((capability) => ({ ...capability }));
 
-const fixturePendingActions = (): RuntimePendingAction[] => demoPendingActions.map((action) => ({ ...action, source: 'fixture' }));
+const fixturePendingActions = (): RuntimePendingAction[] => demoPendingActions.map((action) => ({ ...action, origin: 'fixture' }));
 
 const fixtureAgentPackages = (): RuntimeAgentPackage[] => [
   {
@@ -187,19 +191,24 @@ const fixtureAgentPackages = (): RuntimeAgentPackage[] => [
     version: 'env',
     status: 'available',
     mission: 'Default package used by Waggle Desktop when no package list is returned.',
-    source: 'env',
+    origin: 'env',
   },
 ];
 
 const mapProject = (project: PublicProjectView): RuntimeProject => ({
   id: project.projectId,
   name: project.displayName,
-  kind: project.kind,
   status: project.status,
-  source: 'sdk',
+  origin: 'sdk',
 });
 
 const jsonString = (value: unknown, fallback = '') => (typeof value === 'string' ? value : fallback);
+
+const basenameFromPath = (value: string) => {
+  const normalized = value.trim().replace(/[\\/]+$/, '');
+  const parts = normalized.split(/[\\/]/).filter(Boolean);
+  return parts.at(-1) || normalized || 'Local Project';
+};
 
 const jsonRecord = (value: unknown): Record<string, unknown> | undefined => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
@@ -249,7 +258,7 @@ const extractPackageList = (value: unknown): RuntimeAgentPackage[] => {
       version: jsonString(packageRecord?.version) || undefined,
       status: jsonString(packageRecord?.status) || undefined,
       mission: jsonString(packageRecord?.mission, jsonString(profile?.mission)) || undefined,
-      source: 'sdk',
+      origin: 'sdk',
     });
   }
 
@@ -270,7 +279,7 @@ const mapConfirmation = (confirmation: JsonObject): RuntimePendingAction => {
     description: summary,
     boundary: jsonString(confirmation.runPermissionBoundaryId, 'RunPermissionBoundary'),
     requestedAt: jsonString(confirmation.createdAt, 'now'),
-    source: 'sdk',
+    origin: 'sdk',
   };
 };
 
@@ -405,6 +414,48 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     });
 
     await get().initialize();
+  },
+
+  createProject: async (options) => {
+    const normalizedRootPath = options?.rootPath?.trim();
+    if (get().server.mode === 'fixture') {
+      throw new Error('Project creation requires a live Waggle Control Plane connection.');
+    }
+
+    const request = {
+      displayName: options?.displayName?.trim() || (normalizedRootPath ? basenameFromPath(normalizedRootPath) : 'Untitled Waggle Project'),
+      templateId: 'desktop-default',
+      metadata: {
+        createdFromTemplate: 'desktop-default',
+        labels: normalizedRootPath ? ['desktop', 'local-filesystem'] : ['desktop', 'sandbox-filesystem'],
+      },
+      filesystem: normalizedRootPath
+        ? {
+            driver: 'host_local',
+            rootRef: normalizedRootPath,
+            accessMode: 'staged_write',
+          }
+        : {
+            driver: 'sandbox_virtual',
+            accessMode: 'staged_write',
+          },
+      policyOverrides: {
+        confirmation: {
+          defaultOwner: 'waggle',
+        },
+        shell: {
+          defaultDecision: 'ask',
+        },
+        network: {
+          defaultDecision: 'deny',
+        },
+      },
+    };
+
+    const response = await get().client.sdk.projects.create(request);
+
+    await get().refreshProjects();
+    return response.project.projectId;
   },
 
   refreshProjects: async () => {

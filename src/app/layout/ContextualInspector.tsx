@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
 import type { RunEvidenceBundle } from '@crewbeelab/waggle-sdk/interactive';
-import { Braces, FileCode2, GitGraph, Info, ShieldCheck, X } from 'lucide-react';
+import { Braces, Download, FileCode2, GitGraph, Info, ShieldCheck, X } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
 import { cn } from '@/shared/lib/cn';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
@@ -18,13 +18,13 @@ const runTabs: InspectorTabDefinition[] = [
   { id: 'summary', label: 'Run', icon: Info },
   { id: 'boundary', label: 'Boundary', icon: ShieldCheck },
   { id: 'trace', label: 'Trace', icon: GitGraph },
-  { id: 'raw', label: 'Raw', icon: Braces },
+  { id: 'raw', label: 'Evidence', icon: Braces },
 ];
 const toolTabs: InspectorTabDefinition[] = [
   { id: 'tool', label: 'Details', icon: Info },
   { id: 'boundary', label: 'Boundary', icon: ShieldCheck },
   { id: 'trace', label: 'Trace', icon: GitGraph },
-  { id: 'raw', label: 'Raw', icon: Braces },
+  { id: 'raw', label: 'Evidence', icon: Braces },
 ];
 const fileTabs: InspectorTabDefinition[] = [{ id: 'files', label: 'File Preview', icon: FileCode2 }];
 
@@ -82,6 +82,30 @@ export function ContextualInspector() {
     };
   }, [client, selectedRunId, server.mode]);
 
+  const exportEvidence = async () => {
+    if (!evidence || !selectedRunId) return;
+
+    const content = JSON.stringify(evidence, null, 2);
+    const defaultPath = `waggle-evidence-${selectedRunId}.json`;
+
+    try {
+      if (window.waggleDesktop) {
+        await window.waggleDesktop.dialog.saveFile({ defaultPath, content });
+        return;
+      }
+
+      const blob = new Blob([content], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = defaultPath;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setEvidenceError(error instanceof Error ? error.message : 'Unable to export evidence bundle.');
+    }
+  };
+
   if (inspectorCollapsed) return null;
 
   return (
@@ -123,7 +147,12 @@ export function ContextualInspector() {
             {evidenceError && <div className="rounded border border-wg-honey/30 bg-wg-honey/10 p-3 text-xs text-wg-honey">{evidenceError}</div>}
             {evidence && (
               <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
-                <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Evidence</div>
+                <div className="mb-2 flex items-center justify-between gap-3">
+                  <div className="text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Evidence Bundle</div>
+                  <button type="button" onClick={() => void exportEvidence()} className="flex items-center gap-1 rounded border border-wg-border-subtle px-2 py-1 text-[10px] font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">
+                    <Download size={12} /> Export
+                  </button>
+                </div>
                 <div className="grid grid-cols-2 gap-2 font-mono text-[11px] text-wg-text-secondary">
                   <span>{evidence.events.length} events</span>
                   <span>{evidence.confirmations.length} confirmations</span>

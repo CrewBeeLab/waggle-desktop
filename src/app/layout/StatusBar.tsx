@@ -33,10 +33,7 @@ export function StatusBar() {
         </button>
         <div className="flex cursor-pointer items-center gap-1.5 transition-colors hover:text-wg-text-secondary">
           <Cpu size={12} />
-          <span>Local Worker</span>
-        </div>
-        <div className="cursor-pointer transition-colors hover:text-wg-text-secondary">
-          <span className="font-mono">14ms latency</span>
+          <span>SDK-only Renderer</span>
         </div>
       </div>
     </div>
