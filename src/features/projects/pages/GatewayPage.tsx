@@ -1,11 +1,52 @@
+import { useEffect, useState } from 'react';
 import { Activity, ChevronRight, FolderKanban, Globe, Hexagon, Plus } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
-import { demoProjects, demoServer } from '@/shared/fixtures/demo-workspace';
+import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 export function GatewayPage() {
   const navigate = useNavigate();
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
+  const server = useWaggleRuntimeStore((state) => state.server);
+  const projects = useWaggleRuntimeStore((state) => state.projects);
+  const agentPackages = useWaggleRuntimeStore((state) => state.agentPackages);
+  const initialize = useWaggleRuntimeStore((state) => state.initialize);
+  const refreshAgentPackages = useWaggleRuntimeStore((state) => state.refreshAgentPackages);
+  const createWorkbenchRun = useWaggleRuntimeStore((state) => state.createWorkbenchRun);
+  const [openingProjectId, setOpeningProjectId] = useState<string | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [selectedAgentPackageId, setSelectedAgentPackageId] = useState<string>('');
+
+  useEffect(() => {
+    if (server.mode === 'live') {
+      void refreshAgentPackages(projects[0]?.id);
+    }
+  }, [projects, refreshAgentPackages, server.mode]);
+
+  useEffect(() => {
+    if (!selectedAgentPackageId && agentPackages[0]) {
+      setSelectedAgentPackageId(agentPackages[0].id);
+    }
+  }, [agentPackages, selectedAgentPackageId]);
+
+  const openProject = async (projectId: string, source: string) => {
+    setOpenError(null);
+
+    if (source !== 'sdk' || server.mode === 'fixture') {
+      navigate(`/workbench/${projectId}/session/sess_2/run/run_8A9B1`);
+      return;
+    }
+
+    setOpeningProjectId(projectId);
+    try {
+      const runId = await createWorkbenchRun(projectId, { agentPackageId: selectedAgentPackageId || undefined });
+      navigate(`/workbench/${projectId}/session/sdk/run/${runId}`);
+    } catch (error) {
+      setOpenError(error instanceof Error ? error.message : 'Unable to create a live AgentRun for this project.');
+    } finally {
+      setOpeningProjectId(null);
+    }
+  };
 
   return (
     <div className="relative flex h-full items-center justify-center p-8">
@@ -35,22 +76,49 @@ export function GatewayPage() {
                 <label className="mb-1 block text-[11px] text-wg-text-muted">Server URL</label>
                 <input
                   type="text"
-                  value={demoServer.url}
+                  value={server.url}
                   readOnly
                   className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-1.5 font-mono text-xs text-wg-text-primary transition-all focus:border-wg-honey focus:outline-none"
                 />
               </div>
 
-              <div className="flex items-center justify-between pt-2">
-                <span className="flex items-center gap-1.5 text-xs font-medium text-wg-cyan">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-wg-cyan" />
-                  Connected to Local Server
+              <div className="flex items-center justify-between gap-3 pt-2">
+                <span className={server.status === 'connected' ? 'flex items-center gap-1.5 text-xs font-medium text-wg-cyan' : 'flex items-center gap-1.5 text-xs font-medium text-wg-honey'}>
+                  <span className={server.status === 'connected' ? 'h-1.5 w-1.5 animate-pulse rounded-full bg-wg-cyan' : 'h-1.5 w-1.5 animate-pulse rounded-full bg-wg-honey'} />
+                  {server.status === 'connected' ? 'Connected to Control Plane' : 'Using SDK fixture fallback'}
                 </span>
-                <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs font-medium transition-colors hover:bg-wg-border-default">
-                  Diagnostics
-                </button>
+                <div className="flex items-center gap-2">
+                  {server.status !== 'connected' && (
+                    <button type="button" onClick={() => void initialize()} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs font-medium transition-colors hover:bg-wg-border-default">
+                      Retry
+                    </button>
+                  )}
+                  <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs font-medium transition-colors hover:bg-wg-border-default">
+                    Diagnostics
+                  </button>
+                </div>
               </div>
             </div>
+          </div>
+
+          <div className="relative mt-4 overflow-hidden rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5">
+            <h3 className="mb-4 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-text-secondary">
+              AgentPackage
+            </h3>
+            <select
+              value={selectedAgentPackageId}
+              onChange={(event) => setSelectedAgentPackageId(event.target.value)}
+              className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary transition-all focus:border-wg-honey focus:outline-none"
+            >
+              {agentPackages.map((agentPackage) => (
+                <option key={agentPackage.id} value={agentPackage.id}>
+                  {agentPackage.displayName} · {agentPackage.id}
+                </option>
+              ))}
+            </select>
+            <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">
+              Used when opening a live Project or creating a new AgentRun from the Run Console.
+            </p>
           </div>
         </div>
 
@@ -62,11 +130,13 @@ export function GatewayPage() {
             </button>
           </div>
 
-          <div className="space-y-3">
-            {demoProjects.map((project) => (
-              <button
-                key={project.id}
-                onClick={() => navigate(`/workbench/${project.id}/session/sess_2/run/run_8A9B1`)}
+            <div className="space-y-3">
+              {openError && <div className="rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">{openError}</div>}
+              {projects.map((project) => (
+                <button
+                  key={project.id}
+                onClick={() => void openProject(project.id, project.source)}
+                disabled={openingProjectId === project.id}
                 className="group flex w-full items-center gap-4 rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-4 text-left transition-colors hover:bg-wg-bg-elevated"
               >
                 <div className="rounded border border-wg-border-default bg-wg-bg-surface p-2 text-wg-text-secondary transition-colors group-hover:text-wg-honey">
@@ -74,10 +144,11 @@ export function GatewayPage() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium">{project.name}</div>
-                  <div className="mt-0.5 truncate font-mono text-xs text-wg-text-muted">{project.type}</div>
+                  <div className="mt-0.5 truncate font-mono text-xs text-wg-text-muted">{project.kind} · {project.source}</div>
                 </div>
                 <div className="flex items-center gap-3">
-                  <Activity size={14} className={project.status === 'succeeded' ? 'text-wg-success' : 'text-wg-danger'} />
+                  {openingProjectId === project.id && <span className="font-mono text-[10px] uppercase tracking-wider text-wg-honey">creating run</span>}
+                  <Activity size={14} className={project.status === 'failed' ? 'text-wg-danger' : 'text-wg-success'} />
                   <ChevronRight size={16} className="text-wg-text-faint transition-colors group-hover:text-wg-text-primary" />
                 </div>
               </button>

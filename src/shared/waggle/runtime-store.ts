@@ -1,0 +1,401 @@
+import { createWaggleInteractiveClient, type WaggleInteractiveClient } from '@crewbeelab/waggle-sdk/interactive';
+import type { ClientBootstrapResponse, ClientCompatibilityResponse, JsonObject, PublicProjectView } from '@crewbeelab/waggle-sdk/contracts';
+import { create } from 'zustand';
+import { demoCompatibilityCapabilities, demoPendingActions, demoProjects, demoServer } from '@/shared/fixtures/demo-workspace';
+
+type ConnectionMode = 'live' | 'fixture';
+type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'degraded' | 'disconnected';
+
+export interface RuntimeProject {
+  id: string;
+  name: string;
+  kind: string;
+  status: 'succeeded' | 'failed' | 'active' | 'archived' | string;
+  source: 'sdk' | 'fixture';
+}
+
+export interface RuntimeServer {
+  url: string;
+  status: ConnectionStatus;
+  mode: ConnectionMode;
+  version: string;
+  protocolVersion: string;
+  eventStream: string;
+  lastError?: string;
+}
+
+export interface RuntimeCapability {
+  title: string;
+  description: string;
+  status: 'ready' | 'unavailable' | 'warning' | string;
+}
+
+export interface RuntimePendingAction {
+  id: string;
+  runId: string;
+  sessionTitle: string;
+  title: string;
+  description: string;
+  boundary: string;
+  requestedAt: string;
+  source: 'sdk' | 'fixture';
+}
+
+export interface RuntimeAgentPackage {
+  id: string;
+  displayName: string;
+  version?: string;
+  status?: string;
+  mission?: string;
+  source: 'sdk' | 'fixture' | 'env';
+}
+
+export interface CreateWorkbenchRunOptions {
+  agentPackageId?: string;
+  task?: string;
+}
+
+interface WaggleRuntimeState {
+  client: WaggleInteractiveClient;
+  server: RuntimeServer;
+  bootstrap?: ClientBootstrapResponse;
+  compatibility?: ClientCompatibilityResponse;
+  doctor?: JsonObject;
+  projects: RuntimeProject[];
+  agentPackages: RuntimeAgentPackage[];
+  capabilities: RuntimeCapability[];
+  pendingActions: RuntimePendingAction[];
+  initialize: () => Promise<void>;
+  refreshProjects: () => Promise<void>;
+  refreshAgentPackages: (projectId?: string) => Promise<void>;
+  refreshDiagnostics: () => Promise<void>;
+  refreshPendingActions: (runId?: string) => Promise<void>;
+  createWorkbenchRun: (projectId: string, options?: CreateWorkbenchRunOptions) => Promise<string>;
+}
+
+const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+
+const apiBaseUrl = env.VITE_WAGGLE_CONTROL_PLANE_URL || demoServer.url.replace(':8080', ':8787');
+const authToken = env.VITE_WAGGLE_AUTH_TOKEN || '';
+const forceFixtureMode = env.VITE_WAGGLE_FIXTURE_MODE === '1';
+const defaultAgentPackageId = env.VITE_WAGGLE_AGENT_PACKAGE_ID || 'waggle.reference-client';
+
+const client = createWaggleInteractiveClient({
+  apiBaseUrl,
+  auth: authToken ? { type: 'bearer', token: authToken } : { type: 'none' },
+  stream: { preferred: 'sse', pollingIntervalMs: 750 },
+});
+
+const fixtureProjects = (): RuntimeProject[] => demoProjects.map((project) => ({
+  id: project.id,
+  name: project.name,
+  kind: project.type,
+  status: project.status,
+  source: 'fixture',
+}));
+
+const fixtureCapabilities = (): RuntimeCapability[] => demoCompatibilityCapabilities.map((capability) => ({ ...capability }));
+
+const fixturePendingActions = (): RuntimePendingAction[] => demoPendingActions.map((action) => ({ ...action, source: 'fixture' }));
+
+const fixtureAgentPackages = (): RuntimeAgentPackage[] => [
+  {
+    id: defaultAgentPackageId,
+    displayName: 'Waggle Reference Client',
+    version: 'env',
+    status: 'available',
+    mission: 'Default package used by Waggle Desktop when no package list is returned.',
+    source: 'env',
+  },
+];
+
+const mapProject = (project: PublicProjectView): RuntimeProject => ({
+  id: project.projectId,
+  name: project.displayName,
+  kind: project.kind,
+  status: project.status,
+  source: 'sdk',
+});
+
+const jsonString = (value: unknown, fallback = '') => (typeof value === 'string' ? value : fallback);
+
+const jsonRecord = (value: unknown): Record<string, unknown> | undefined => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+};
+
+const extractFirstPackageId = (value: unknown): string | undefined => {
+  const record = jsonRecord(value);
+  const list = Array.isArray(value)
+    ? value
+    : Array.isArray(record?.packages)
+      ? record.packages
+      : Array.isArray(record?.agentPackages)
+        ? record.agentPackages
+        : [];
+
+  for (const item of list) {
+    const packageRecord = jsonRecord(item);
+    const packageId = jsonString(packageRecord?.packageId, jsonString(packageRecord?.id));
+    if (packageId) return packageId;
+  }
+
+  return undefined;
+};
+
+const extractPackageList = (value: unknown): RuntimeAgentPackage[] => {
+  const record = jsonRecord(value);
+  const list = Array.isArray(value)
+    ? value
+    : Array.isArray(record?.packages)
+      ? record.packages
+      : Array.isArray(record?.agentPackages)
+        ? record.agentPackages
+        : [];
+
+  const packages: RuntimeAgentPackage[] = [];
+
+  for (const item of list) {
+    const packageRecord = jsonRecord(item);
+    const id = jsonString(packageRecord?.packageId, jsonString(packageRecord?.id));
+    if (!id) continue;
+
+    const profile = jsonRecord(packageRecord?.profile);
+    packages.push({
+      id,
+      displayName: jsonString(packageRecord?.displayName, id),
+      version: jsonString(packageRecord?.version) || undefined,
+      status: jsonString(packageRecord?.status) || undefined,
+      mission: jsonString(packageRecord?.mission, jsonString(profile?.mission)) || undefined,
+      source: 'sdk',
+    });
+  }
+
+  return packages;
+};
+
+const mapConfirmation = (confirmation: JsonObject): RuntimePendingAction => {
+  const runId = jsonString(confirmation.runId, 'run');
+  const toolCallId = jsonString(confirmation.toolCallId, jsonString(confirmation.id, 'confirmation'));
+  const title = jsonString(confirmation.title, jsonString(confirmation.type, 'confirmation_required'));
+  const summary = jsonString(confirmation.summary, jsonString(confirmation.requestedAction, 'A run action requires confirmation before it can continue.'));
+
+  return {
+    id: jsonString(confirmation.id, toolCallId),
+    runId,
+    sessionTitle: jsonString(confirmation.sessionTitle, 'Current Session'),
+    title,
+    description: summary,
+    boundary: jsonString(confirmation.runPermissionBoundaryId, 'RunPermissionBoundary'),
+    requestedAt: jsonString(confirmation.createdAt, 'now'),
+    source: 'sdk',
+  };
+};
+
+function capabilityFromBootstrap(bootstrap: ClientBootstrapResponse, compatibility?: ClientCompatibilityResponse): RuntimeCapability[] {
+  const warnings = compatibility?.warnings ?? [];
+
+  return [
+    {
+      title: 'Event Stream (SSE)',
+      description: 'Real-time run events delivery through Control Plane.',
+      status: bootstrap.capabilities.eventStream === 'sse' ? 'ready' : 'warning',
+    },
+    {
+      title: 'Confirmation Engine',
+      description: 'Support for permission asks and product confirmation events.',
+      status: bootstrap.capabilities.confirmation ? 'ready' : 'unavailable',
+    },
+    {
+      title: 'RunPermissionBoundary Viewer',
+      description: 'Public boundary view and permission explain helpers.',
+      status: bootstrap.capabilities.permissionExplain ? 'ready' : 'warning',
+    },
+    {
+      title: 'Runtime Doctor',
+      description: warnings.length > 0 ? warnings.join(' · ') : 'Control Plane compatibility checks are available.',
+      status: warnings.length > 0 ? 'warning' : 'ready',
+    },
+  ];
+}
+
+export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
+  client,
+  server: {
+    url: apiBaseUrl,
+    status: forceFixtureMode ? 'degraded' : 'idle',
+    mode: forceFixtureMode ? 'fixture' : 'live',
+    version: demoServer.version,
+    protocolVersion: demoServer.protocolVersion,
+    eventStream: 'sse',
+  },
+  projects: fixtureProjects(),
+  agentPackages: fixtureAgentPackages(),
+  capabilities: fixtureCapabilities(),
+  pendingActions: fixturePendingActions(),
+
+  initialize: async () => {
+    if (forceFixtureMode) {
+      set((state) => ({
+        server: { ...state.server, status: 'degraded', mode: 'fixture', lastError: 'Fixture mode forced by VITE_WAGGLE_FIXTURE_MODE=1.' },
+      }));
+      return;
+    }
+
+    set((state) => ({ server: { ...state.server, status: 'connecting', mode: 'live', lastError: undefined } }));
+
+    try {
+      const bootstrap = await client.bootstrap();
+      let compatibility: ClientCompatibilityResponse | undefined;
+      let doctor: JsonObject | undefined;
+
+      try {
+        compatibility = await client.compatibility();
+      } catch {
+        compatibility = undefined;
+      }
+
+      try {
+        doctor = await client.sdk.doctor.get();
+      } catch {
+        doctor = undefined;
+      }
+
+      const projects = await client.listProjects();
+
+      set({
+        bootstrap,
+        compatibility,
+        doctor,
+        projects: projects.projects.map(mapProject),
+        agentPackages: fixtureAgentPackages(),
+        capabilities: capabilityFromBootstrap(bootstrap, compatibility),
+        server: {
+          url: apiBaseUrl,
+          status: 'connected',
+          mode: 'live',
+          version: bootstrap.server.version,
+          protocolVersion: bootstrap.server.protocolVersion,
+          eventStream: bootstrap.capabilities.eventStream,
+        },
+      });
+    } catch (error) {
+      set({
+        projects: fixtureProjects(),
+        capabilities: fixtureCapabilities(),
+        pendingActions: fixturePendingActions(),
+        agentPackages: fixtureAgentPackages(),
+        server: {
+          url: apiBaseUrl,
+          status: 'degraded',
+          mode: 'fixture',
+          version: demoServer.version,
+          protocolVersion: demoServer.protocolVersion,
+          eventStream: 'fixture',
+          lastError: error instanceof Error ? error.message : 'Unable to reach Waggle Control Plane.',
+        },
+      });
+    }
+  },
+
+  refreshProjects: async () => {
+    if (get().server.mode === 'fixture') return;
+    try {
+      const projects = await client.listProjects();
+      set({ projects: projects.projects.map(mapProject) });
+    } catch (error) {
+      set((state) => ({
+        server: { ...state.server, status: 'degraded', lastError: error instanceof Error ? error.message : 'Unable to refresh projects.' },
+      }));
+    }
+  },
+
+  refreshAgentPackages: async (projectId?: string) => {
+    if (get().server.mode === 'fixture') {
+      set({ agentPackages: fixtureAgentPackages() });
+      return;
+    }
+
+    try {
+      const packageList = await client.listAgentPackages(projectId);
+      const agentPackages = extractPackageList(packageList);
+      set({ agentPackages: agentPackages.length > 0 ? agentPackages : fixtureAgentPackages() });
+    } catch (error) {
+      set((state) => ({
+        agentPackages: fixtureAgentPackages(),
+        server: { ...state.server, status: 'degraded', lastError: error instanceof Error ? error.message : 'Unable to refresh AgentPackages.' },
+      }));
+    }
+  },
+
+  refreshDiagnostics: async () => {
+    if (get().server.mode === 'fixture') return;
+    try {
+      const [bootstrap, compatibility, doctor] = await Promise.all([
+        client.bootstrap(),
+        client.compatibility(),
+        client.sdk.doctor.get().catch(() => undefined),
+      ]);
+
+      set({
+        bootstrap,
+        compatibility,
+        doctor,
+        capabilities: capabilityFromBootstrap(bootstrap, compatibility),
+        server: {
+          url: apiBaseUrl,
+          status: 'connected',
+          mode: 'live',
+          version: bootstrap.server.version,
+          protocolVersion: bootstrap.server.protocolVersion,
+          eventStream: bootstrap.capabilities.eventStream,
+        },
+      });
+    } catch (error) {
+      set((state) => ({
+        server: { ...state.server, status: 'degraded', lastError: error instanceof Error ? error.message : 'Unable to refresh diagnostics.' },
+      }));
+    }
+  },
+
+  refreshPendingActions: async (runId?: string) => {
+    if (get().server.mode === 'fixture') {
+      set({ pendingActions: fixturePendingActions() });
+      return;
+    }
+
+    if (!runId) {
+      set({ pendingActions: [] });
+      return;
+    }
+
+    try {
+      const confirmations = await client.listPendingConfirmations(runId);
+      set({ pendingActions: confirmations.map(mapConfirmation) });
+    } catch {
+      set({ pendingActions: [] });
+    }
+  },
+
+  createWorkbenchRun: async (projectId: string, options) => {
+    if (get().server.mode === 'fixture') {
+      return 'run_8A9B1';
+    }
+
+    const packageList = await client.listAgentPackages(projectId).catch(() => undefined);
+    const agentPackageId = options?.agentPackageId ?? extractFirstPackageId(packageList) ?? defaultAgentPackageId;
+    const run = await client.createRun({
+      projectId,
+      agentPackageId,
+      actorRef: 'desktop:user',
+      input: {
+        task: options?.task?.trim() || 'Open this Project Workbench and summarize the current run context for Waggle Desktop.',
+        surface: 'waggle-desktop',
+      },
+      idempotencyKey: `waggle-desktop:${projectId}:${Date.now()}`,
+    });
+
+    void client.executeRun(run.runId).catch(() => undefined);
+    return run.runId;
+  },
+}));

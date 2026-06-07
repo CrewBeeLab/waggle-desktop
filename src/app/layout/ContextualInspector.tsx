@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
+import type { RunEvidenceBundle } from '@crewbeelab/waggle-sdk/interactive';
 import { Braces, FileCode2, GitGraph, Info, ShieldCheck, X } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
 import { cn } from '@/shared/lib/cn';
+import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 type InspectorTab = 'summary' | 'tool' | 'boundary' | 'trace' | 'files' | 'raw';
 
@@ -30,7 +32,11 @@ export function ContextualInspector() {
   const inspectorCollapsed = useUIStore((state) => state.inspectorCollapsed);
   const toggleInspector = useUIStore((state) => state.toggleInspector);
   const selectedObject = useUIStore((state) => state.selectedObject);
+  const client = useWaggleRuntimeStore((state) => state.client);
+  const server = useWaggleRuntimeStore((state) => state.server);
   const [activeTab, setActiveTab] = useState<InspectorTab>('summary');
+  const [evidence, setEvidence] = useState<RunEvidenceBundle | null>(null);
+  const [evidenceError, setEvidenceError] = useState<string | null>(null);
 
   const availableTabs = useMemo(() => {
     if (selectedObject.type === 'run') return runTabs;
@@ -45,12 +51,43 @@ export function ContextualInspector() {
     }
   }, [activeTab, availableTabs]);
 
+  const selectedRunId = 'runId' in selectedObject ? selectedObject.runId : undefined;
+
+  useEffect(() => {
+    if (!selectedRunId || server.mode === 'fixture') {
+      setEvidence(null);
+      setEvidenceError(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const nextEvidence = await client.fetchEvidence(selectedRunId);
+        if (!cancelled) {
+          setEvidence(nextEvidence);
+          setEvidenceError(null);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setEvidence(null);
+          setEvidenceError(error instanceof Error ? error.message : 'Unable to fetch run evidence.');
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [client, selectedRunId, server.mode]);
+
   if (inspectorCollapsed) return null;
 
   return (
     <div className="relative flex w-[360px] flex-shrink-0 flex-col border-l border-wg-border-subtle bg-wg-bg-panel">
       <div className="z-10 flex h-10 items-center truncate border-b border-wg-border-subtle bg-wg-bg-surface px-4 font-mono text-[11px] text-wg-text-secondary">
-        {selectedObject.type === 'toolCall' ? `Code Refactor Service / run_8A9B1 / ${selectedObject.toolCallId}` : 'Inspector'}
+        {selectedRunId ? `Run Inspector / ${selectedRunId}` : 'Inspector'}
       </div>
 
       <div className="z-10 flex h-10 items-center justify-between border-b border-wg-border-subtle bg-wg-bg-panel px-2">
@@ -74,7 +111,29 @@ export function ContextualInspector() {
       </div>
 
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
-        {activeTab === 'summary' && <div className="text-sm">Select an item in the workspace to view its details, boundary, and trace evidence.</div>}
+        {activeTab === 'summary' && (
+          <div className="space-y-3 text-sm">
+            <div>Select an item in the workspace to view its details, boundary, and trace evidence.</div>
+            {selectedRunId && (
+              <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+                <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Selected Run</div>
+                <div className="font-mono text-xs text-wg-text-primary">{selectedRunId}</div>
+              </div>
+            )}
+            {evidenceError && <div className="rounded border border-wg-honey/30 bg-wg-honey/10 p-3 text-xs text-wg-honey">{evidenceError}</div>}
+            {evidence && (
+              <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+                <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Evidence</div>
+                <div className="grid grid-cols-2 gap-2 font-mono text-[11px] text-wg-text-secondary">
+                  <span>{evidence.events.length} events</span>
+                  <span>{evidence.confirmations.length} confirmations</span>
+                  <span>{evidence.boundary ? 'boundary loaded' : 'no boundary'}</span>
+                  <span>{evidence.permissions.permissionDecisions.length} decisions</span>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {activeTab === 'tool' && (
           <>
@@ -111,13 +170,50 @@ export function ContextualInspector() {
         )}
 
         {activeTab === 'boundary' && (
-          <div className="text-sm text-wg-text-muted">
-            Boundary rules explain why this tool call was categorized as <span className="text-wg-honey">ASK</span>.
-            <div className="mt-4 rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
-              <div className="mb-1 font-mono text-xs font-medium">Rule Mismatch</div>
-              The global policy requires explicit approval for workspace modifications.
-            </div>
+          <div className="space-y-3 text-sm text-wg-text-muted">
+            {evidence?.boundary ? (
+              <>
+                <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+                  <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">RunPermissionBoundary</div>
+                  <div className="font-mono text-xs text-wg-text-primary">{evidence.boundary.boundaryId}</div>
+                  <div className="mt-2 font-mono text-[11px] text-wg-text-muted">policy {evidence.boundary.policyHash}</div>
+                </div>
+                <div className="grid grid-cols-1 gap-2">
+                  <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+                    <div className="mb-2 text-[10px] uppercase tracking-wider text-wg-cyan">Allowed Tools</div>
+                    <div className="space-y-1 font-mono text-[11px]">{evidence.boundary.allowedTools.map((tool) => <div key={tool}>{tool}</div>)}</div>
+                  </div>
+                  <div className="rounded border border-wg-honey/30 bg-wg-bg-surface p-3">
+                    <div className="mb-2 text-[10px] uppercase tracking-wider text-wg-honey">Confirmation Required</div>
+                    <div className="space-y-1 font-mono text-[11px]">{evidence.boundary.askTools.map((tool) => <div key={tool}>{tool}</div>)}</div>
+                  </div>
+                  <div className="rounded border border-wg-danger/30 bg-wg-bg-surface p-3">
+                    <div className="mb-2 text-[10px] uppercase tracking-wider text-wg-danger">Denied Tools</div>
+                    <div className="space-y-1 font-mono text-[11px]">{evidence.boundary.deniedTools.map((tool) => <div key={tool}>{tool}</div>)}</div>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div>Boundary evidence is not available for this run yet.</div>
+            )}
           </div>
+        )}
+
+        {activeTab === 'trace' && (
+          <div className="space-y-2 text-sm text-wg-text-muted">
+            {evidence?.events.length ? evidence.events.map((event, index) => (
+              <div key={`${event.kind}-${event.kind === 'run_event' ? event.sequence : index}`} className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+                <div className="font-mono text-[11px] text-wg-text-primary">{event.kind === 'run_event' ? `#${event.sequence} ${event.type}` : 'unknown event'}</div>
+                <div className="mt-1 truncate font-mono text-[10px] text-wg-text-muted">{event.kind === 'run_event' ? JSON.stringify(event.payload) : 'Unrecognized payload'}</div>
+              </div>
+            )) : <div>Trace events are not available for this run yet.</div>}
+          </div>
+        )}
+
+        {activeTab === 'raw' && (
+          <pre className="overflow-x-auto rounded border border-wg-border-subtle bg-wg-bg-app p-3 font-mono text-[10px] leading-relaxed text-wg-text-secondary">
+            {JSON.stringify(evidence ?? { mode: server.mode, message: 'No live evidence loaded.' }, null, 2)}
+          </pre>
         )}
       </div>
     </div>

@@ -1,8 +1,8 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Cpu, ExternalLink, Server, ShieldQuestion, X } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
-import { demoCompatibilityCapabilities, demoPendingActions, demoServer } from '@/shared/fixtures/demo-workspace';
 import { cn } from '@/shared/lib/cn';
+import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 function DrawerShell({ title, subtitle, open, onClose, children }: { title: string; subtitle: string; open: boolean; onClose: () => void; children: ReactNode }) {
   if (!open) return null;
@@ -32,16 +32,37 @@ function DrawerShell({ title, subtitle, open, onClose, children }: { title: stri
 function PendingActionsDrawer() {
   const open = useUIStore((state) => state.pendingActionsOpen);
   const setOpen = useUIStore((state) => state.setPendingActionsOpen);
+  const selectedRunId = useUIStore((state) => state.selectedRunId);
+  const client = useWaggleRuntimeStore((state) => state.client);
+  const server = useWaggleRuntimeStore((state) => state.server);
+  const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
+  const refreshPendingActions = useWaggleRuntimeStore((state) => state.refreshPendingActions);
+
+  useEffect(() => {
+    if (open) {
+      void refreshPendingActions(selectedRunId);
+    }
+  }, [open, refreshPendingActions, selectedRunId]);
+
+  const decide = async (confirmationId: string, decision: 'approve' | 'deny') => {
+    if (!selectedRunId || server.mode === 'fixture') return;
+    await client.decideConfirmation(selectedRunId, confirmationId, {
+      decision,
+      decidedBy: 'desktop:user',
+      reason: `Decision submitted from Waggle Desktop ${decision === 'approve' ? 'Pending Actions drawer' : 'Pending Actions drawer'}`,
+    });
+    await refreshPendingActions(selectedRunId);
+  };
 
   return (
     <DrawerShell title="Pending Actions" subtitle="Confirm tool access without leaving the current session." open={open} onClose={() => setOpen(false)}>
       <div className="mb-4 flex items-center gap-2 rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">
         <ShieldQuestion size={14} />
-        <span>{demoPendingActions.length} action waiting in the current session</span>
+        <span>{pendingActions.length} action{pendingActions.length === 1 ? '' : 's'} waiting in the current session</span>
       </div>
 
       <div className="space-y-3">
-        {demoPendingActions.map((action) => (
+        {pendingActions.map((action) => (
           <div key={action.id} className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
             <div className="mb-3 flex items-start justify-between gap-3">
               <div>
@@ -60,11 +81,16 @@ function PendingActionsDrawer() {
               <button type="button" className="flex items-center gap-1.5 rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">
                 <ExternalLink size={13} /> View Evidence
               </button>
-              <button type="button" className="rounded border border-wg-danger/30 px-3 py-1.5 text-xs font-medium text-wg-danger transition-colors hover:bg-wg-danger/10">Deny</button>
-              <button type="button" className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15">Approve Once</button>
+              <button type="button" disabled={action.source === 'fixture'} onClick={() => void decide(action.id, 'deny')} className="rounded border border-wg-danger/30 px-3 py-1.5 text-xs font-medium text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-60">Deny</button>
+              <button type="button" disabled={action.source === 'fixture'} onClick={() => void decide(action.id, 'approve')} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-60">Approve Once</button>
             </div>
           </div>
         ))}
+        {pendingActions.length === 0 && (
+          <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4 text-sm text-wg-text-muted">
+            No pending confirmation events for the current run.
+          </div>
+        )}
       </div>
     </DrawerShell>
   );
@@ -73,6 +99,16 @@ function PendingActionsDrawer() {
 function DiagnosticsDrawer() {
   const open = useUIStore((state) => state.diagnosticsOpen);
   const setOpen = useUIStore((state) => state.setDiagnosticsOpen);
+  const server = useWaggleRuntimeStore((state) => state.server);
+  const capabilities = useWaggleRuntimeStore((state) => state.capabilities);
+  const doctor = useWaggleRuntimeStore((state) => state.doctor);
+  const refreshDiagnostics = useWaggleRuntimeStore((state) => state.refreshDiagnostics);
+
+  useEffect(() => {
+    if (open && server.mode === 'live') {
+      void refreshDiagnostics();
+    }
+  }, [open, refreshDiagnostics, server.mode]);
 
   return (
     <DrawerShell title="Connection & Runtime" subtitle="Control Plane, stream, worker, and capability status." open={open} onClose={() => setOpen(false)}>
@@ -84,21 +120,25 @@ function DiagnosticsDrawer() {
           <div className="grid grid-cols-2 gap-4 text-sm">
             <div>
               <div className="text-[11px] uppercase tracking-wider text-wg-text-muted">Control Plane URL</div>
-              <div className="mt-1 font-mono text-xs text-wg-text-primary">{demoServer.url}</div>
+              <div className="mt-1 font-mono text-xs text-wg-text-primary">{server.url}</div>
             </div>
             <div>
               <div className="text-[11px] uppercase tracking-wider text-wg-text-muted">Status</div>
-              <div className="mt-1 flex items-center gap-1.5 text-xs font-medium text-wg-cyan"><CheckCircle2 size={13} /> Connected</div>
+              <div className={server.status === 'connected' ? 'mt-1 flex items-center gap-1.5 text-xs font-medium text-wg-cyan' : 'mt-1 flex items-center gap-1.5 text-xs font-medium text-wg-honey'}>
+                {server.status === 'connected' ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+                {server.mode === 'fixture' ? 'Fixture fallback' : server.status}
+              </div>
             </div>
             <div>
               <div className="text-[11px] uppercase tracking-wider text-wg-text-muted">Server Version</div>
-              <div className="mt-1 font-mono text-xs text-wg-text-primary">{demoServer.version}</div>
+              <div className="mt-1 font-mono text-xs text-wg-text-primary">{server.version}</div>
             </div>
             <div>
               <div className="text-[11px] uppercase tracking-wider text-wg-text-muted">Protocol</div>
-              <div className="mt-1 font-mono text-xs text-wg-text-primary">{demoServer.protocolVersion}</div>
+              <div className="mt-1 font-mono text-xs text-wg-text-primary">{server.protocolVersion}</div>
             </div>
           </div>
+          {server.lastError && <div className="mt-4 rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">{server.lastError}</div>}
         </section>
 
         <section className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
@@ -108,11 +148,11 @@ function DiagnosticsDrawer() {
           <div className="space-y-2 text-sm">
             <div className="flex items-center justify-between rounded border border-wg-border-subtle bg-wg-bg-panel px-3 py-2">
               <span className="text-wg-text-secondary">Event stream</span>
-              <span className="font-mono text-xs text-wg-cyan">SSE active</span>
+              <span className={server.eventStream === 'sse' ? 'font-mono text-xs text-wg-cyan' : 'font-mono text-xs text-wg-honey'}>{server.eventStream}</span>
             </div>
             <div className="flex items-center justify-between rounded border border-wg-border-subtle bg-wg-bg-panel px-3 py-2">
               <span className="text-wg-text-secondary">Worker</span>
-              <span className="font-mono text-xs text-wg-text-primary">Local worker</span>
+              <span className="font-mono text-xs text-wg-text-primary">{doctor ? 'Reported by doctor' : 'Unknown'}</span>
             </div>
             <div className="flex items-center justify-between rounded border border-wg-honey/30 bg-wg-bg-panel px-3 py-2">
               <span className="text-wg-text-secondary">Sandbox</span>
@@ -126,14 +166,14 @@ function DiagnosticsDrawer() {
             <Activity size={14} /> Capabilities
           </h3>
           <div className="space-y-2">
-            {demoCompatibilityCapabilities.map((capability) => (
+            {capabilities.map((capability) => (
               <div key={capability.title} className="flex items-center justify-between rounded border border-wg-border-subtle bg-wg-bg-panel px-3 py-2">
                 <div>
                   <div className="text-sm font-medium text-wg-text-primary">{capability.title}</div>
                   <div className="text-xs text-wg-text-muted">{capability.description}</div>
                 </div>
                 <span className={cn('text-xs font-medium', capability.status === 'ready' ? 'text-wg-cyan' : 'text-wg-honey')}>
-                  {capability.status === 'ready' ? 'Ready' : 'Unavailable'}
+                  {capability.status === 'ready' ? 'Ready' : capability.status === 'warning' ? 'Warning' : 'Unavailable'}
                 </span>
               </div>
             ))}
