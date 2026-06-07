@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, ChevronRight, FolderKanban, Globe, Hexagon, Plus } from 'lucide-react';
+import { Activity, ChevronRight, FolderKanban, Globe, Hexagon, KeyRound, Plus } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
@@ -10,7 +10,6 @@ export function GatewayPage() {
   const server = useWaggleRuntimeStore((state) => state.server);
   const projects = useWaggleRuntimeStore((state) => state.projects);
   const agentPackages = useWaggleRuntimeStore((state) => state.agentPackages);
-  const initialize = useWaggleRuntimeStore((state) => state.initialize);
   const setControlPlaneUrl = useWaggleRuntimeStore((state) => state.setControlPlaneUrl);
   const refreshAgentPackages = useWaggleRuntimeStore((state) => state.refreshAgentPackages);
   const createWorkbenchRun = useWaggleRuntimeStore((state) => state.createWorkbenchRun);
@@ -18,6 +17,8 @@ export function GatewayPage() {
   const [openError, setOpenError] = useState<string | null>(null);
   const [selectedAgentPackageId, setSelectedAgentPackageId] = useState<string>('');
   const [serverUrlDraft, setServerUrlDraft] = useState(server.url);
+  const [tokenDraft, setTokenDraft] = useState('');
+  const [tokenStatus, setTokenStatus] = useState<'loading' | 'stored' | 'empty' | 'web' | 'error'>('loading');
 
   useEffect(() => {
     if (server.mode === 'live') {
@@ -33,6 +34,38 @@ export function GatewayPage() {
 
   useEffect(() => {
     setServerUrlDraft(server.url);
+  }, [server.url]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadStoredToken = async () => {
+      const desktop = window.waggleDesktop;
+      if (!desktop) {
+        setTokenStatus('web');
+        return;
+      }
+
+      setTokenStatus('loading');
+      try {
+        const profile = await desktop.serverProfiles.getActive();
+        const token = profile ? await desktop.secureToken.get(profile.id) : undefined;
+        if (!cancelled) {
+          setTokenDraft(token ?? '');
+          setTokenStatus(token ? 'stored' : 'empty');
+        }
+      } catch {
+        if (!cancelled) {
+          setTokenDraft('');
+          setTokenStatus('error');
+        }
+      }
+    };
+
+    void loadStoredToken();
+    return () => {
+      cancelled = true;
+    };
   }, [server.url]);
 
   const openProject = async (projectId: string, source: string) => {
@@ -57,13 +90,13 @@ export function GatewayPage() {
   const reconnect = async () => {
     setOpenError(null);
     const nextUrl = serverUrlDraft.trim();
+    if (!nextUrl) {
+      setOpenError('Control Plane server URL is required.');
+      return;
+    }
 
     try {
-      if (nextUrl && nextUrl !== server.url) {
-        await setControlPlaneUrl(nextUrl);
-      } else {
-        await initialize();
-      }
+      await setControlPlaneUrl(nextUrl, { authToken: tokenDraft });
     } catch (error) {
       setOpenError(error instanceof Error ? error.message : 'Unable to connect to Waggle Control Plane.');
     }
@@ -109,6 +142,31 @@ export function GatewayPage() {
                 <p className="mt-1 text-[11px] text-wg-text-muted">Saved locally in this Desktop client; all SDK calls use this HTTP/SSE endpoint.</p>
               </div>
 
+              <div>
+                <label className="mb-1 flex items-center gap-1.5 text-[11px] text-wg-text-muted">
+                  <KeyRound size={12} /> Bearer token
+                </label>
+                <input
+                  type="password"
+                  value={tokenDraft}
+                  placeholder={tokenStatus === 'stored' ? 'Stored token loaded' : 'Optional Control Plane token'}
+                  onChange={(event) => setTokenDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      void reconnect();
+                    }
+                  }}
+                  className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-1.5 font-mono text-xs text-wg-text-primary transition-all focus:border-wg-honey focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] text-wg-text-muted">
+                  {window.waggleDesktop
+                    ? tokenStatus === 'stored'
+                      ? 'Stored through Electron safeStorage; leave blank and save to clear it.'
+                      : 'Stored through Electron safeStorage when Save & Connect is used.'
+                    : 'Web preview keeps this token in memory only; it is not written to localStorage.'}
+                </p>
+              </div>
+
               <div className="flex items-center justify-between gap-3 pt-2">
                 <span className={server.status === 'connected' ? 'flex items-center gap-1.5 text-xs font-medium text-wg-cyan' : 'flex items-center gap-1.5 text-xs font-medium text-wg-honey'}>
                   <span className={server.status === 'connected' ? 'h-1.5 w-1.5 animate-pulse rounded-full bg-wg-cyan' : 'h-1.5 w-1.5 animate-pulse rounded-full bg-wg-honey'} />
@@ -116,7 +174,7 @@ export function GatewayPage() {
                 </span>
                 <div className="flex items-center gap-2">
                   <button type="button" onClick={() => void reconnect()} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs font-medium transition-colors hover:bg-wg-border-default">
-                    {serverUrlDraft.trim() !== server.url ? 'Save & Connect' : 'Reconnect'}
+                    Save & Connect
                   </button>
                   <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs font-medium transition-colors hover:bg-wg-border-default">
                     Diagnostics

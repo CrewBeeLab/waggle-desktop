@@ -66,7 +66,7 @@ interface WaggleRuntimeState {
   capabilities: RuntimeCapability[];
   pendingActions: RuntimePendingAction[];
   initialize: () => Promise<void>;
-  setControlPlaneUrl: (url: string) => Promise<void>;
+  setControlPlaneUrl: (url: string, options?: { authToken?: string }) => Promise<void>;
   refreshProjects: () => Promise<void>;
   refreshAgentPackages: (projectId?: string) => Promise<void>;
   refreshDiagnostics: () => Promise<void>;
@@ -78,9 +78,20 @@ const env = (import.meta as unknown as { env?: Record<string, string | undefined
 
 const controlPlaneUrlStorageKey = 'waggle.desktop.controlPlaneUrl';
 const defaultApiBaseUrl = env.VITE_WAGGLE_CONTROL_PLANE_URL || demoServer.url.replace(':8080', ':8787');
-const authToken = env.VITE_WAGGLE_AUTH_TOKEN || '';
+const defaultAuthToken = env.VITE_WAGGLE_AUTH_TOKEN || '';
 const forceFixtureMode = env.VITE_WAGGLE_FIXTURE_MODE === '1';
 const defaultAgentPackageId = env.VITE_WAGGLE_AGENT_PACKAGE_ID || 'waggle.reference-client';
+const desktopDefaultProfileId = 'waggle-desktop-default';
+
+let activeAuthToken = defaultAuthToken;
+let activeDesktopProfileId: string | undefined;
+
+const normalizeControlPlaneUrl = (url: string) => url.trim().replace(/\/$/, '');
+
+const getDesktopApi = () => {
+  if (typeof window === 'undefined') return undefined;
+  return window.waggleDesktop;
+};
 
 const readStoredControlPlaneUrl = () => {
   try {
@@ -98,10 +109,60 @@ const persistControlPlaneUrl = (url: string) => {
   }
 };
 
-const createRuntimeClient = (apiBaseUrl: string) => createWaggleInteractiveClient({
+const persistControlPlaneConnection = async (apiBaseUrl: string, authToken?: string) => {
+  const desktop = getDesktopApi();
+
+  if (!desktop) {
+    persistControlPlaneUrl(apiBaseUrl);
+    return;
+  }
+
+  const existingActive = await desktop.serverProfiles.getActive().catch(() => undefined);
+  const profile = await desktop.serverProfiles.save({
+    id: existingActive?.id ?? activeDesktopProfileId ?? desktopDefaultProfileId,
+    label: existingActive?.label ?? 'Default Control Plane',
+    baseUrl: apiBaseUrl,
+  });
+  await desktop.serverProfiles.setActive(profile.id);
+  activeDesktopProfileId = profile.id;
+
+  if (authToken !== undefined) {
+    if (authToken.trim()) {
+      await desktop.secureToken.set(profile.id, authToken.trim());
+    } else {
+      await desktop.secureToken.clear(profile.id);
+    }
+  }
+};
+
+const readDesktopControlPlaneConnection = async () => {
+  const desktop = getDesktopApi();
+  if (!desktop) return undefined;
+
+  const profile = await desktop.serverProfiles.getActive().catch(() => undefined);
+  if (!profile) return undefined;
+
+  const token = await desktop.secureToken.get(profile.id).catch(() => undefined);
+  return {
+    apiBaseUrl: normalizeControlPlaneUrl(profile.baseUrl),
+    authToken: token ?? '',
+    profileId: profile.id,
+  };
+};
+
+const createRuntimeClient = (apiBaseUrl: string, authToken = activeAuthToken) => createWaggleInteractiveClient({
   apiBaseUrl,
   auth: authToken ? { type: 'bearer', token: authToken } : { type: 'none' },
   stream: { preferred: 'sse', pollingIntervalMs: 750 },
+});
+
+const resetRuntimeConnectionState = (apiBaseUrl: string): RuntimeServer => ({
+  url: apiBaseUrl,
+  status: forceFixtureMode ? 'degraded' : 'idle',
+  mode: forceFixtureMode ? 'fixture' : 'live',
+  version: demoServer.version,
+  protocolVersion: demoServer.protocolVersion,
+  eventStream: 'sse',
 });
 
 const initialApiBaseUrl = readStoredControlPlaneUrl();
@@ -242,14 +303,7 @@ function capabilityFromBootstrap(bootstrap: ClientBootstrapResponse, compatibili
 
 export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   client: initialClient,
-  server: {
-    url: initialApiBaseUrl,
-    status: forceFixtureMode ? 'degraded' : 'idle',
-    mode: forceFixtureMode ? 'fixture' : 'live',
-    version: demoServer.version,
-    protocolVersion: demoServer.protocolVersion,
-    eventStream: 'sse',
-  },
+  server: resetRuntimeConnectionState(initialApiBaseUrl),
   projects: fixtureProjects(),
   agentPackages: fixtureAgentPackages(),
   capabilities: fixtureCapabilities(),
@@ -261,6 +315,16 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         server: { ...state.server, status: 'degraded', mode: 'fixture', lastError: 'Fixture mode forced by VITE_WAGGLE_FIXTURE_MODE=1.' },
       }));
       return;
+    }
+
+    const desktopConnection = await readDesktopControlPlaneConnection();
+    if (desktopConnection?.apiBaseUrl) {
+      activeAuthToken = desktopConnection.authToken;
+      activeDesktopProfileId = desktopConnection.profileId;
+      set({
+        client: createRuntimeClient(desktopConnection.apiBaseUrl, activeAuthToken),
+        server: resetRuntimeConnectionState(desktopConnection.apiBaseUrl),
+      });
     }
 
     const runtimeClient = get().client;
@@ -322,25 +386,22 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     }
   },
 
-  setControlPlaneUrl: async (url) => {
-    const normalizedUrl = url.trim().replace(/\/$/, '');
+  setControlPlaneUrl: async (url, options) => {
+    const normalizedUrl = normalizeControlPlaneUrl(url);
     if (!normalizedUrl) return;
 
-    persistControlPlaneUrl(normalizedUrl);
+    if (options?.authToken !== undefined) {
+      activeAuthToken = options.authToken.trim();
+    }
+
+    await persistControlPlaneConnection(normalizedUrl, options?.authToken);
 
     set({
-      client: createRuntimeClient(normalizedUrl),
+      client: createRuntimeClient(normalizedUrl, activeAuthToken),
       projects: fixtureProjects(),
       agentPackages: fixtureAgentPackages(),
       pendingActions: [],
-      server: {
-        url: normalizedUrl,
-        status: forceFixtureMode ? 'degraded' : 'idle',
-        mode: forceFixtureMode ? 'fixture' : 'live',
-        version: demoServer.version,
-        protocolVersion: demoServer.protocolVersion,
-        eventStream: 'sse',
-      },
+      server: resetRuntimeConnectionState(normalizedUrl),
     });
 
     await get().initialize();
