@@ -11,11 +11,13 @@ export function GatewayPage() {
   const projects = useWaggleRuntimeStore((state) => state.projects);
   const agentPackages = useWaggleRuntimeStore((state) => state.agentPackages);
   const initialize = useWaggleRuntimeStore((state) => state.initialize);
+  const setControlPlaneUrl = useWaggleRuntimeStore((state) => state.setControlPlaneUrl);
   const refreshAgentPackages = useWaggleRuntimeStore((state) => state.refreshAgentPackages);
   const createWorkbenchRun = useWaggleRuntimeStore((state) => state.createWorkbenchRun);
   const [openingProjectId, setOpeningProjectId] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   const [selectedAgentPackageId, setSelectedAgentPackageId] = useState<string>('');
+  const [serverUrlDraft, setServerUrlDraft] = useState(server.url);
 
   useEffect(() => {
     if (server.mode === 'live') {
@@ -28,6 +30,10 @@ export function GatewayPage() {
       setSelectedAgentPackageId(agentPackages[0].id);
     }
   }, [agentPackages, selectedAgentPackageId]);
+
+  useEffect(() => {
+    setServerUrlDraft(server.url);
+  }, [server.url]);
 
   const openProject = async (projectId: string, source: string) => {
     setOpenError(null);
@@ -45,6 +51,21 @@ export function GatewayPage() {
       setOpenError(error instanceof Error ? error.message : 'Unable to create a live AgentRun for this project.');
     } finally {
       setOpeningProjectId(null);
+    }
+  };
+
+  const reconnect = async () => {
+    setOpenError(null);
+    const nextUrl = serverUrlDraft.trim();
+
+    try {
+      if (nextUrl && nextUrl !== server.url) {
+        await setControlPlaneUrl(nextUrl);
+      } else {
+        await initialize();
+      }
+    } catch (error) {
+      setOpenError(error instanceof Error ? error.message : 'Unable to connect to Waggle Control Plane.');
     }
   };
 
@@ -76,10 +97,16 @@ export function GatewayPage() {
                 <label className="mb-1 block text-[11px] text-wg-text-muted">Server URL</label>
                 <input
                   type="text"
-                  value={server.url}
-                  readOnly
+                  value={serverUrlDraft}
+                  onChange={(event) => setServerUrlDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      void reconnect();
+                    }
+                  }}
                   className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-1.5 font-mono text-xs text-wg-text-primary transition-all focus:border-wg-honey focus:outline-none"
                 />
+                <p className="mt-1 text-[11px] text-wg-text-muted">Saved locally in this Desktop client; all SDK calls use this HTTP/SSE endpoint.</p>
               </div>
 
               <div className="flex items-center justify-between gap-3 pt-2">
@@ -88,11 +115,9 @@ export function GatewayPage() {
                   {server.status === 'connected' ? 'Connected to Control Plane' : 'Using SDK fixture fallback'}
                 </span>
                 <div className="flex items-center gap-2">
-                  {server.status !== 'connected' && (
-                    <button type="button" onClick={() => void initialize()} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs font-medium transition-colors hover:bg-wg-border-default">
-                      Retry
-                    </button>
-                  )}
+                  <button type="button" onClick={() => void reconnect()} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs font-medium transition-colors hover:bg-wg-border-default">
+                    {serverUrlDraft.trim() !== server.url ? 'Save & Connect' : 'Reconnect'}
+                  </button>
                   <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs font-medium transition-colors hover:bg-wg-border-default">
                     Diagnostics
                   </button>

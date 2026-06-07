@@ -66,6 +66,7 @@ interface WaggleRuntimeState {
   capabilities: RuntimeCapability[];
   pendingActions: RuntimePendingAction[];
   initialize: () => Promise<void>;
+  setControlPlaneUrl: (url: string) => Promise<void>;
   refreshProjects: () => Promise<void>;
   refreshAgentPackages: (projectId?: string) => Promise<void>;
   refreshDiagnostics: () => Promise<void>;
@@ -75,16 +76,36 @@ interface WaggleRuntimeState {
 
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 
-const apiBaseUrl = env.VITE_WAGGLE_CONTROL_PLANE_URL || demoServer.url.replace(':8080', ':8787');
+const controlPlaneUrlStorageKey = 'waggle.desktop.controlPlaneUrl';
+const defaultApiBaseUrl = env.VITE_WAGGLE_CONTROL_PLANE_URL || demoServer.url.replace(':8080', ':8787');
 const authToken = env.VITE_WAGGLE_AUTH_TOKEN || '';
 const forceFixtureMode = env.VITE_WAGGLE_FIXTURE_MODE === '1';
 const defaultAgentPackageId = env.VITE_WAGGLE_AGENT_PACKAGE_ID || 'waggle.reference-client';
 
-const client = createWaggleInteractiveClient({
+const readStoredControlPlaneUrl = () => {
+  try {
+    return globalThis.localStorage?.getItem(controlPlaneUrlStorageKey) || defaultApiBaseUrl;
+  } catch {
+    return defaultApiBaseUrl;
+  }
+};
+
+const persistControlPlaneUrl = (url: string) => {
+  try {
+    globalThis.localStorage?.setItem(controlPlaneUrlStorageKey, url);
+  } catch {
+    // Ignore storage failures; the in-memory client still uses the requested URL.
+  }
+};
+
+const createRuntimeClient = (apiBaseUrl: string) => createWaggleInteractiveClient({
   apiBaseUrl,
   auth: authToken ? { type: 'bearer', token: authToken } : { type: 'none' },
   stream: { preferred: 'sse', pollingIntervalMs: 750 },
 });
+
+const initialApiBaseUrl = readStoredControlPlaneUrl();
+const initialClient = createRuntimeClient(initialApiBaseUrl);
 
 const fixtureProjects = (): RuntimeProject[] => demoProjects.map((project) => ({
   id: project.id,
@@ -220,9 +241,9 @@ function capabilityFromBootstrap(bootstrap: ClientBootstrapResponse, compatibili
 }
 
 export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
-  client,
+  client: initialClient,
   server: {
-    url: apiBaseUrl,
+    url: initialApiBaseUrl,
     status: forceFixtureMode ? 'degraded' : 'idle',
     mode: forceFixtureMode ? 'fixture' : 'live',
     version: demoServer.version,
@@ -242,26 +263,29 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       return;
     }
 
+    const runtimeClient = get().client;
+    const serverUrl = get().server.url;
+
     set((state) => ({ server: { ...state.server, status: 'connecting', mode: 'live', lastError: undefined } }));
 
     try {
-      const bootstrap = await client.bootstrap();
+      const bootstrap = await runtimeClient.bootstrap();
       let compatibility: ClientCompatibilityResponse | undefined;
       let doctor: JsonObject | undefined;
 
       try {
-        compatibility = await client.compatibility();
+        compatibility = await runtimeClient.compatibility();
       } catch {
         compatibility = undefined;
       }
 
       try {
-        doctor = await client.sdk.doctor.get();
+        doctor = await runtimeClient.sdk.doctor.get();
       } catch {
         doctor = undefined;
       }
 
-      const projects = await client.listProjects();
+      const projects = await runtimeClient.listProjects();
 
       set({
         bootstrap,
@@ -271,7 +295,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         agentPackages: fixtureAgentPackages(),
         capabilities: capabilityFromBootstrap(bootstrap, compatibility),
         server: {
-          url: apiBaseUrl,
+          url: serverUrl,
           status: 'connected',
           mode: 'live',
           version: bootstrap.server.version,
@@ -286,7 +310,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         pendingActions: fixturePendingActions(),
         agentPackages: fixtureAgentPackages(),
         server: {
-          url: apiBaseUrl,
+          url: serverUrl,
           status: 'degraded',
           mode: 'fixture',
           version: demoServer.version,
@@ -298,10 +322,34 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     }
   },
 
+  setControlPlaneUrl: async (url) => {
+    const normalizedUrl = url.trim().replace(/\/$/, '');
+    if (!normalizedUrl) return;
+
+    persistControlPlaneUrl(normalizedUrl);
+
+    set({
+      client: createRuntimeClient(normalizedUrl),
+      projects: fixtureProjects(),
+      agentPackages: fixtureAgentPackages(),
+      pendingActions: [],
+      server: {
+        url: normalizedUrl,
+        status: forceFixtureMode ? 'degraded' : 'idle',
+        mode: forceFixtureMode ? 'fixture' : 'live',
+        version: demoServer.version,
+        protocolVersion: demoServer.protocolVersion,
+        eventStream: 'sse',
+      },
+    });
+
+    await get().initialize();
+  },
+
   refreshProjects: async () => {
     if (get().server.mode === 'fixture') return;
     try {
-      const projects = await client.listProjects();
+      const projects = await get().client.listProjects();
       set({ projects: projects.projects.map(mapProject) });
     } catch (error) {
       set((state) => ({
@@ -317,7 +365,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     }
 
     try {
-      const packageList = await client.listAgentPackages(projectId);
+      const packageList = await get().client.listAgentPackages(projectId);
       const agentPackages = extractPackageList(packageList);
       set({ agentPackages: agentPackages.length > 0 ? agentPackages : fixtureAgentPackages() });
     } catch (error) {
@@ -331,10 +379,11 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   refreshDiagnostics: async () => {
     if (get().server.mode === 'fixture') return;
     try {
+      const runtimeClient = get().client;
       const [bootstrap, compatibility, doctor] = await Promise.all([
-        client.bootstrap(),
-        client.compatibility(),
-        client.sdk.doctor.get().catch(() => undefined),
+        runtimeClient.bootstrap(),
+        runtimeClient.compatibility(),
+        runtimeClient.sdk.doctor.get().catch(() => undefined),
       ]);
 
       set({
@@ -343,7 +392,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         doctor,
         capabilities: capabilityFromBootstrap(bootstrap, compatibility),
         server: {
-          url: apiBaseUrl,
+          url: get().server.url,
           status: 'connected',
           mode: 'live',
           version: bootstrap.server.version,
@@ -370,7 +419,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     }
 
     try {
-      const confirmations = await client.listPendingConfirmations(runId);
+      const confirmations = await get().client.listPendingConfirmations(runId);
       set({ pendingActions: confirmations.map(mapConfirmation) });
     } catch {
       set({ pendingActions: [] });
@@ -382,9 +431,10 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       return 'run_8A9B1';
     }
 
-    const packageList = await client.listAgentPackages(projectId).catch(() => undefined);
+    const runtimeClient = get().client;
+    const packageList = await runtimeClient.listAgentPackages(projectId).catch(() => undefined);
     const agentPackageId = options?.agentPackageId ?? extractFirstPackageId(packageList) ?? defaultAgentPackageId;
-    const run = await client.createRun({
+    const run = await runtimeClient.createRun({
       projectId,
       agentPackageId,
       actorRef: 'desktop:user',
@@ -395,7 +445,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       idempotencyKey: `waggle-desktop:${projectId}:${Date.now()}`,
     });
 
-    void client.executeRun(run.runId).catch(() => undefined);
+    void runtimeClient.executeRun(run.runId).catch(() => undefined);
     return run.runId;
   },
 }));

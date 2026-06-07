@@ -1,0 +1,34 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { WaggleDesktopAPI } from '../shared/desktop-api';
+
+const desktopApi: WaggleDesktopAPI = {
+  app: {
+    getInfo: () => ipcRenderer.invoke('app:getInfo'),
+    getDiagnostics: () => ipcRenderer.invoke('app:getDiagnostics'),
+  },
+  serverProfiles: {
+    list: () => ipcRenderer.invoke('serverProfiles:list'),
+    save: (profile) => ipcRenderer.invoke('serverProfiles:save', profile),
+    remove: (profileId) => ipcRenderer.invoke('serverProfiles:remove', profileId),
+    getActive: () => ipcRenderer.invoke('serverProfiles:getActive'),
+    setActive: (profileId) => ipcRenderer.invoke('serverProfiles:setActive', profileId),
+  },
+  secureToken: {
+    set: (profileId, token) => ipcRenderer.invoke('secureToken:set', profileId, token),
+    get: (profileId) => ipcRenderer.invoke('secureToken:get', profileId),
+    clear: (profileId) => ipcRenderer.invoke('secureToken:clear', profileId),
+  },
+  dialog: {
+    openDirectory: () => ipcRenderer.invoke('dialog:openDirectory'),
+    saveFile: (options) => ipcRenderer.invoke('dialog:saveFile', options),
+  },
+  shell: {
+    openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
+    openPath: (targetPath) => ipcRenderer.invoke('shell:openPath', targetPath),
+  },
+  notification: {
+    show: (title, body) => ipcRenderer.invoke('notification:show', title, body),
+  },
+};
+
+contextBridge.exposeInMainWorld('waggleDesktop', desktopApi);
