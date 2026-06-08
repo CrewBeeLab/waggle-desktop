@@ -36,12 +36,12 @@ export const demoSessions = [
 ] as const;
 
 export const demoFiles = [
-  { id: 'src', label: 'src', depth: 0, expanded: true },
-  { id: 'components', label: 'components', depth: 1, expanded: false },
-  { id: 'middleware', label: 'middleware', depth: 1, expanded: true },
-  { id: 'auth', label: 'auth.ts', depth: 2, status: 'M' },
-  { id: 'lib', label: 'lib', depth: 1, expanded: false },
-  { id: 'package', label: 'package.json', depth: 0, expanded: false },
+  { id: 'src', label: 'src', path: 'src', depth: 0, kind: 'directory', expanded: true },
+  { id: 'components', label: 'components', path: 'src/components', depth: 1, kind: 'directory', expanded: false },
+  { id: 'middleware', label: 'middleware', path: 'src/middleware', depth: 1, kind: 'directory', expanded: true },
+  { id: 'auth', label: 'auth.ts', path: 'src/middleware/auth.ts', depth: 2, kind: 'file', status: 'M' },
+  { id: 'lib', label: 'lib', path: 'src/lib', depth: 1, kind: 'directory', expanded: false },
+  { id: 'package', label: 'package.json', path: 'package.json', depth: 0, kind: 'file', status: 'G' },
 ] as const;
 
 export const demoRunHistory = [
@@ -71,6 +71,26 @@ export const demoCompatibilityCapabilities = [
     title: 'Confirmation Engine',
     description: 'Support for Permission Asks and Proposals',
     status: 'ready',
+  },
+  {
+    title: 'ProjectTemplate Recipes',
+    description: 'desktop-default and product-provider-default create typeless Project defaults',
+    status: 'ready',
+  },
+  {
+    title: 'Default Filesystem',
+    description: 'Every Project resolves waggle.filesystem for scratch, artifact, patch, context, and evidence',
+    status: 'ready',
+  },
+  {
+    title: 'CapabilityBinding',
+    description: 'Project differences are represented by bound capabilities instead of Project types',
+    status: 'ready',
+  },
+  {
+    title: 'Provider Surface',
+    description: 'ToolProvider, ContextProvider, CallbackProvider, and ConfirmationBridge are reported by Control Plane when enabled',
+    status: 'warning',
   },
   {
     title: 'Isolated Sandbox',

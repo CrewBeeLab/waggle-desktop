@@ -16,7 +16,7 @@ function createWindow() {
     title: 'Waggle Desktop',
     backgroundColor: '#11100e',
     webPreferences: {
-      preload: path.join(__dirname, '../preload/index.mjs'),
+      preload: path.join(__dirname, '../preload/index.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -31,10 +31,26 @@ function createWindow() {
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
     const currentUrl = mainWindow.webContents.getURL();
-    if (currentUrl && url !== currentUrl) {
+    const isDevRendererNavigation = Boolean(process.env.ELECTRON_RENDERER_URL)
+      && currentUrl
+      && url.startsWith(new URL(currentUrl).origin);
+
+    if (currentUrl && url !== currentUrl && !isDevRendererNavigation) {
       event.preventDefault();
       void shell.openExternal(url);
     }
+  });
+
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedUrl) => {
+    console.error(`[renderer:did-fail-load] ${errorCode} ${errorDescription} ${validatedUrl}`);
+  });
+
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    console.error(`[renderer:gone] ${details.reason} exitCode=${details.exitCode}`);
+  });
+
+  mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    console.log(`[renderer:${level}] ${message} (${sourceId}:${line})`);
   });
 
   if (process.env.ELECTRON_RENDERER_URL) {

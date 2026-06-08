@@ -153,14 +153,11 @@ export function GatewayPage() {
 
   return (
     <div className="relative flex h-full items-center justify-center p-8">
-      <div className="pointer-events-none absolute left-1/2 top-1/2 h-[500px] w-[500px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-wg-honey/5 blur-[100px]" />
-
-      <div className="z-10 grid w-full max-w-5xl grid-cols-2 gap-16">
+      <div className="z-10 grid w-full max-w-5xl grid-cols-2 gap-12">
         <div className="flex flex-col justify-center">
           <div className="mb-6 flex items-center gap-4">
-            <div className="relative flex h-12 w-12 items-center justify-center rounded-xl border border-wg-border-default bg-wg-bg-elevated shadow-softHoney">
-              <div className="absolute inset-0 animate-pulse rounded-xl bg-wg-honey/10" />
-              <Hexagon size={24} className="text-wg-honey" />
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-wg-border-default bg-wg-bg-surface">
+              <Hexagon size={20} className="text-wg-text-muted" />
             </div>
             <div>
               <h1 className="text-2xl font-medium tracking-tight">Start Window</h1>
@@ -169,7 +166,6 @@ export function GatewayPage() {
           </div>
 
           <div className="relative mt-4 overflow-hidden rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5">
-            <div className="pointer-events-none absolute right-0 top-0 h-32 w-32 rounded-full bg-wg-cyan/5 blur-[50px]" />
             <h3 className="mb-4 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-text-secondary">
               <Globe size={14} /> Connection Profile
             </h3>
@@ -217,8 +213,8 @@ export function GatewayPage() {
               </div>
 
               <div className="flex items-center justify-between gap-3 pt-2">
-                <span className={server.status === 'connected' ? 'flex items-center gap-1.5 text-xs font-medium text-wg-cyan' : 'flex items-center gap-1.5 text-xs font-medium text-wg-honey'}>
-                  <span className={server.status === 'connected' ? 'h-1.5 w-1.5 animate-pulse rounded-full bg-wg-cyan' : 'h-1.5 w-1.5 animate-pulse rounded-full bg-wg-honey'} />
+                <span className={server.status === 'connected' ? 'flex items-center gap-1.5 text-xs font-medium text-wg-text-muted' : 'flex items-center gap-1.5 text-xs font-medium text-wg-honey'}>
+                  <span className={server.status === 'connected' ? 'h-1.5 w-1.5 rounded-full bg-wg-success' : 'h-1.5 w-1.5 rounded-full bg-wg-honey'} />
                   {server.status === 'connected' ? 'Connected to Control Plane' : 'Using SDK fixture fallback'}
                 </span>
                 <div className="flex items-center gap-2">

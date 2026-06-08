@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Cpu, KeyRound, Server, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { BookOpen, CheckCircle2, Code2, Cpu, Database, KeyRound, Plug, Server, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
@@ -12,6 +12,8 @@ interface DesktopDiagnosticsView {
 
 export function SettingsPage() {
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
+  const developerMode = useUIStore((state) => state.developerMode);
+  const toggleDeveloperMode = useUIStore((state) => state.toggleDeveloperMode);
   const server = useWaggleRuntimeStore((state) => state.server);
   const setControlPlaneUrl = useWaggleRuntimeStore((state) => state.setControlPlaneUrl);
   const [serverUrlDraft, setServerUrlDraft] = useState(server.url);
@@ -123,7 +125,7 @@ export function SettingsPage() {
           </div>
           <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-4">
             <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Secure token store</div>
-            <div className={diagnostics?.secureTokenStore === 'electron-safe-storage' ? 'flex items-center gap-1.5 text-sm font-medium text-wg-cyan' : 'flex items-center gap-1.5 text-sm font-medium text-wg-honey'}>
+            <div className={diagnostics?.secureTokenStore === 'electron-safe-storage' ? 'flex items-center gap-1.5 text-sm font-medium text-wg-text-secondary' : 'flex items-center gap-1.5 text-sm font-medium text-wg-honey'}>
               {diagnostics?.secureTokenStore === 'electron-safe-storage' ? <CheckCircle2 size={14} /> : <TriangleAlert size={14} />}
               {diagnostics?.secureTokenStore ?? (window.waggleDesktop ? 'loading' : 'web-memory-only')}
             </div>
@@ -135,6 +137,67 @@ export function SettingsPage() {
         </section>
 
         <section className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h2 className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-text-secondary">
+                <Code2 size={14} /> Developer Mode
+              </h2>
+              <p className="max-w-3xl text-sm leading-relaxed text-wg-text-muted">
+                Shows Waggle internal governance records such as RunPermissionBoundary, trace events, audit bundles, provider debug payloads, raw IDs, and fixture details. Normal task work does not require it.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={toggleDeveloperMode}
+              className={developerMode ? 'rounded border border-wg-honey/40 bg-wg-honey/10 px-4 py-2 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15' : 'rounded border border-wg-border-subtle bg-wg-bg-surface px-4 py-2 text-xs font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary'}
+            >
+              {developerMode ? 'Developer Mode On' : 'Turn on Developer Mode'}
+            </button>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5">
+          <h2 className="mb-4 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-text-secondary">
+            <ShieldCheck size={14} /> Client Integration Baseline
+          </h2>
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+              <div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted"><Database size={13} /> Project creation</div>
+              <div className="text-sm text-wg-text-secondary">Desktop creates typeless Projects with <span className="font-mono text-wg-text-primary">templateId=desktop-default</span> and a <span className="font-mono text-wg-text-primary">filesystem</span> config.</div>
+            </div>
+            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+              <div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted"><Plug size={13} /> Capability model</div>
+              <div className="text-sm text-wg-text-secondary">host_local and sandbox_virtual are waggle.filesystem driver configs, not Project source types.</div>
+            </div>
+            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+              <div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted"><ShieldCheck size={13} /> Direct Mode ask</div>
+              <div className="text-sm text-wg-text-secondary">Waggle Desktop may show tool/path/diff risk asks; product-owned business confirmations remain outside this Desktop UI.</div>
+            </div>
+            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+              <div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted"><Cpu size={13} /> Thin shell</div>
+              <div className="text-sm text-wg-text-secondary">Renderer uses SDK HTTP/SSE only. Electron is limited to server profiles, safe token storage, dialogs, notifications, and P1 sidecar seams.</div>
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5">
+          <h2 className="mb-4 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-text-secondary">
+            <BookOpen size={14} /> Product Mode Reference
+          </h2>
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+              <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Business confirmation</div>
+              <div className="text-sm text-wg-text-secondary">Product users should see business-level proposal cards, not Waggle tool names, boundary records, or raw provider payloads.</div>
+            </div>
+            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+              <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Evidence association</div>
+              <div className="text-sm text-wg-text-secondary">Developer views can show BusinessEffectProposal, ProductConfirmationDecision, ProductCommitResult, callbacks, and audit links for product integration debugging.</div>
+            </div>
+          </div>
+          {!developerMode && <p className="mt-3 text-xs text-wg-text-muted">Turn on Developer Mode to inspect raw reference records. Keep ordinary product UX at business language level.</p>}
+        </section>
+
+        <section className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5">
           <div className="mb-4 flex items-center justify-between gap-3">
             <h2 className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-text-secondary">
               <TriangleAlert size={14} /> Doctor
@@ -143,9 +206,15 @@ export function SettingsPage() {
               Open Connection & Runtime Drawer
             </button>
           </div>
-          <pre className="overflow-x-auto rounded border border-wg-border-subtle bg-wg-bg-app p-3 font-mono text-[10px] leading-relaxed text-wg-text-secondary">
-            {JSON.stringify({ server, desktop: diagnostics ?? 'web-preview' }, null, 2)}
-          </pre>
+          {developerMode ? (
+            <pre className="overflow-x-auto rounded border border-wg-border-subtle bg-wg-bg-app p-3 font-mono text-[10px] leading-relaxed text-wg-text-secondary">
+              {JSON.stringify({ server, desktop: diagnostics ?? 'web-preview' }, null, 2)}
+            </pre>
+          ) : (
+            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-sm leading-relaxed text-wg-text-muted">
+              Doctor summarizes what is working, what needs attention, and how to fix it. Raw diagnostics are hidden until Developer Mode is enabled.
+            </div>
+          )}
         </section>
       </div>
     </div>

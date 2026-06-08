@@ -19,6 +19,10 @@ export default defineConfig({
       outDir: 'dist-electron/preload',
       rollupOptions: {
         input: path.resolve(__dirname, 'src/electron/preload/index.ts'),
+        output: {
+          format: 'cjs',
+          entryFileNames: '[name].cjs',
+        },
       },
     },
   },

@@ -7,12 +7,34 @@ import { ToolCallCard } from '@/features/runs/components/ToolCallCard';
 import { demoRunContext } from '@/shared/fixtures/demo-workspace';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
+const taskStatusLabel = (status?: string) => {
+  if (!status) return 'Waiting for approval';
+  if (status.includes('confirm') || status.includes('wait')) return 'Waiting for approval';
+  if (status.includes('run')) return 'Running';
+  if (status.includes('fail')) return 'Failed';
+  if (status.includes('succeed') || status.includes('complete')) return 'Completed';
+  return status.replace(/[_-]+/g, ' ');
+};
+
+const humanizeRunEvent = (type: string) => {
+  const normalized = type.toLowerCase();
+  if (normalized.includes('boundary')) return 'Scope prepared';
+  if (normalized.includes('worker')) return 'Worker started';
+  if (normalized.includes('tool') && normalized.includes('started')) return 'Agent used a tool';
+  if (normalized.includes('confirmation')) return 'Needs your approval';
+  if (normalized.includes('evidence')) return 'Audit updated';
+  if (normalized.includes('terminal') || normalized.includes('complete')) return 'Task completed';
+  return type.replace(/[._-]+/g, ' ');
+};
+
 export function RunConsolePage() {
   const { projectId, sessionId, runId } = useParams();
   const navigate = useNavigate();
   const setRunId = useUIStore((state) => state.setRunId);
   const selectedObject = useUIStore((state) => state.selectedObject);
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
+  const setActiveSidebarTab = useUIStore((state) => state.setActiveSidebarTab);
+  const developerMode = useUIStore((state) => state.developerMode);
   const client = useWaggleRuntimeStore((state) => state.client);
   const server = useWaggleRuntimeStore((state) => state.server);
   const agentPackages = useWaggleRuntimeStore((state) => state.agentPackages);
@@ -71,6 +93,21 @@ export function RunConsolePage() {
 
   const isSelected = (toolCallId: string) => selectedObject.type === 'toolCall' && selectedObject.toolCallId === toolCallId;
 
+  const reviewDiff = () => {
+    setActiveSidebarTab('changes');
+    if (projectId) {
+      setSelectedObject({ type: 'file', projectId, path: 'src/middleware/auth.ts' });
+    }
+  };
+
+  const decideFixtureApproval = (decision: 'approve' | 'deny') => {
+    setRunActionError(
+      server.mode === 'fixture'
+        ? `Fixture approval is illustrative. Connect to a live Control Plane to ${decision === 'approve' ? 'approve' : 'deny'} this change.`
+        : `Select the live pending confirmation from Pending Actions to ${decision === 'approve' ? 'approve' : 'deny'} this change.`,
+    );
+  };
+
   const createFollowUpRun = async () => {
     if (!projectId || !composerText.trim() || server.mode === 'fixture') return;
 
@@ -109,45 +146,46 @@ export function RunConsolePage() {
         }
       }}
     >
-      <div className="z-10 flex h-14 flex-shrink-0 items-center justify-between border-b border-wg-border-subtle bg-wg-bg-surface px-6" onClick={(event) => event.stopPropagation()}>
+      <div className="z-10 flex h-12 flex-shrink-0 items-center justify-between border-b border-wg-border-subtle bg-wg-bg-surface px-5" onClick={(event) => event.stopPropagation()}>
         <div>
           <div className="flex items-center gap-3">
-            <span className="font-medium text-wg-text-primary">Run {runId}</span>
-            <span className="badge-ask flex items-center gap-1.5 rounded border-none bg-wg-honey/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-wg-honey" />
-              {liveRunState?.status ?? 'Waiting for confirmation'}
+            <span className="font-medium text-wg-text-primary">Refactor task</span>
+            <span className="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-honey">
+              <span className="h-1.5 w-1.5 rounded-full bg-wg-honey" />
+              {taskStatusLabel(liveRunState?.status)}
             </span>
           </div>
-          <div className="mt-0.5 font-mono text-xs text-wg-text-muted">
-            {demoRunContext.packageRef} · {liveRunState ? `${liveRunState.lastSequence} events` : demoRunContext.boundaryId}
+          <div className="mt-0.5 text-xs text-wg-text-muted">
+            {demoRunContext.packageRef} · {liveRunState ? `${liveRunState.lastSequence} task updates` : 'Preparing scope'}
+            {developerMode && <span className="ml-2 font-mono text-wg-text-faint">run {runId} · {demoRunContext.boundaryId}</span>}
           </div>
         </div>
-        <button type="button" onClick={() => void cancelRun()} disabled={server.mode === 'fixture'} className="flex items-center gap-2 rounded border border-wg-border-default bg-wg-bg-panel px-3 py-1.5 text-xs font-medium text-wg-danger transition-colors hover:bg-wg-bg-elevated disabled:cursor-not-allowed disabled:opacity-60">
+        <button type="button" onClick={() => void cancelRun()} disabled={server.mode === 'fixture'} className="flex items-center gap-1.5 rounded border border-wg-border-subtle bg-transparent px-2.5 py-1.5 text-xs font-medium text-wg-text-muted transition-colors hover:border-wg-danger/35 hover:text-wg-danger disabled:cursor-not-allowed disabled:opacity-50">
           <StopCircle size={14} />
-          Cancel Run
+          Stop
         </button>
       </div>
 
-      <div className="flex h-8 select-none items-center gap-2 border-b border-wg-border-subtle bg-wg-bg-panel px-6 font-mono text-xs" onClick={(event) => event.stopPropagation()}>
-        <span className="flex items-center gap-1 text-wg-cyan"><Check size={12} /> Boundary compiled</span>
+      <div className="flex h-7 select-none items-center gap-2 border-b border-wg-border-subtle bg-wg-bg-panel px-5 font-mono text-[11px] text-wg-text-muted" onClick={(event) => event.stopPropagation()}>
+        <span className="flex items-center gap-1"><Check size={12} /> Scope prepared</span>
         <span className="text-wg-text-faint">→</span>
-        <span className="flex items-center gap-1 text-wg-cyan"><Check size={12} /> Worker scheduled</span>
+        <span className="flex items-center gap-1"><Check size={12} /> Worker started</span>
         <span className="text-wg-text-faint">→</span>
-        <span className="flex items-center gap-1 text-wg-honey"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-wg-honey" /> Tool requested</span>
+        <span className="flex items-center gap-1 text-wg-honey"><span className="h-1.5 w-1.5 rounded-full bg-wg-honey" /> Needs approval</span>
       </div>
 
       {(liveRunState || liveRunError) && (
         <div className="border-b border-wg-border-subtle bg-wg-bg-surface px-6 py-3" onClick={(event) => event.stopPropagation()}>
           {liveRunError ? (
             <div className="rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">
-              SDK event stream unavailable for this run: {liveRunError}
+              Live task updates are unavailable. Open Doctor for connection details: {liveRunError}
             </div>
           ) : (
             <div className="flex items-center gap-3 overflow-x-auto text-xs text-wg-text-muted">
-              <span className="font-mono text-wg-cyan">SDK live run stream</span>
+              <span>Live task updates</span>
               {liveRunState?.events.slice(-5).map((event, index) => (
                 <span key={`${event.kind}-${event.kind === 'run_event' ? event.sequence : index}`} className="rounded border border-wg-border-subtle bg-wg-bg-panel px-2 py-1 font-mono">
-                  {event.kind === 'run_event' ? `${event.sequence}:${event.type}` : 'unknown'}
+                  {event.kind === 'run_event' ? `${event.sequence}:${developerMode ? event.type : humanizeRunEvent(event.type)}` : 'unknown'}
                 </span>
               ))}
             </div>
@@ -160,19 +198,19 @@ export function RunConsolePage() {
           <div className="mx-auto w-full max-w-4xl space-y-3">
             <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
               <div className="mb-2 flex items-center justify-between">
-                <div className="text-sm font-medium text-wg-text-primary">SDK Run Event Stream</div>
-                <span className="font-mono text-[10px] uppercase tracking-wider text-wg-cyan">{liveRunState.status}</span>
+                <div className="text-sm font-medium text-wg-text-primary">Conversation Timeline</div>
+                <span className="text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">{taskStatusLabel(liveRunState.status)}</span>
               </div>
               <div className="space-y-2">
                 {liveRunState.events.map((event, index) => (
                   <button key={`${event.kind}-${event.kind === 'run_event' ? event.sequence : index}`} type="button" className="flex w-full items-start gap-3 rounded border border-wg-border-subtle bg-wg-bg-panel px-3 py-2 text-left transition-colors hover:border-wg-border-default">
-                    <span className="mt-0.5 w-10 flex-shrink-0 font-mono text-[10px] text-wg-text-faint">{event.kind === 'run_event' ? `#${event.sequence}` : '#?'}</span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-wg-text-primary">{event.kind === 'run_event' ? event.type : 'unknown event'}</span>
-                      <span className="mt-0.5 block truncate font-mono text-[11px] text-wg-text-muted">
-                        {event.kind === 'run_event' ? JSON.stringify(event.payload) : 'Unrecognized event payload'}
+                      <span className="mt-0.5 w-10 flex-shrink-0 font-mono text-[10px] text-wg-text-faint">{event.kind === 'run_event' ? `#${event.sequence}` : '#?'}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-wg-text-primary">{event.kind === 'run_event' ? humanizeRunEvent(event.type) : 'Unknown activity'}</span>
+                        <span className="mt-0.5 block truncate font-mono text-[11px] text-wg-text-muted">
+                          {developerMode && event.kind === 'run_event' ? JSON.stringify(event.payload) : 'Open Developer Mode for raw event payload.'}
+                        </span>
                       </span>
-                    </span>
                   </button>
                 ))}
               </div>
@@ -181,22 +219,21 @@ export function RunConsolePage() {
         ) : (
           <>
             <div className="mx-auto flex w-full max-w-4xl gap-4">
-              <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded border border-wg-border-default bg-wg-bg-surface text-xs font-medium text-wg-text-secondary shadow-sm">U</div>
+              <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded border border-wg-border-subtle bg-wg-bg-surface text-[11px] font-medium text-wg-text-muted">U</div>
               <div className="flex-1 pt-1.5">
                 <div className="mb-1 text-sm font-medium text-wg-text-primary">User</div>
-                <div className="inline-block rounded-lg border border-wg-border-subtle bg-wg-bg-surface p-4 text-sm leading-relaxed text-wg-text-secondary shadow-sm">
+                <div className="inline-block rounded-md border border-wg-border-subtle bg-wg-bg-surface px-3 py-2.5 text-sm leading-relaxed text-wg-text-secondary">
                   Refactor the authentication middleware to use standard fetch API instead of node-fetch.
                 </div>
               </div>
             </div>
 
             <div className="mx-auto flex w-full max-w-4xl gap-4">
-              <div className="relative flex h-8 w-8 flex-shrink-0 items-center justify-center rounded border border-wg-honey/30 bg-wg-bg-panel text-wg-honey shadow-softHoney">
-                <div className="absolute inset-0 animate-pulse rounded bg-wg-honey/10" />
-                <span className="font-mono text-xs font-bold">W</span>
+              <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded border border-wg-border-subtle bg-wg-bg-surface text-wg-text-muted">
+                <span className="font-mono text-[11px] font-medium">W</span>
               </div>
               <div className="flex-1 pt-1.5">
-                <div className="mb-2 flex items-center gap-2 text-sm font-medium text-wg-honey">
+                <div className="mb-2 flex items-center gap-2 text-sm font-medium text-wg-text-primary">
                   Assistant
                   <span className="text-xs font-normal text-wg-text-muted">streaming...</span>
                 </div>
@@ -205,13 +242,24 @@ export function RunConsolePage() {
                     I understand. I need to modify the authentication middleware to replace <code className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1.5 py-0.5 font-mono text-xs text-wg-text-secondary">node-fetch</code> with the standard native <code className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1.5 py-0.5 font-mono text-xs text-wg-text-secondary">fetch</code> API.
                   </p>
 
-                  <ToolCallCard id="call_123" selected={isSelected('call_123')} mode="allow" toolName="workspace.read" summary="Reading contents of src/middleware/auth.ts" onSelect={selectToolCall} />
+                  <ToolCallCard id="call_123" selected={isSelected('call_123')} mode="allow" toolName="workspace.read" summary="Read src/middleware/auth.ts from the project workspace." targetLabel="src/middleware/auth.ts" onSelect={selectToolCall} />
 
                   <p>
                     I have read the file. I will now modify it to use the global <code className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1.5 py-0.5 font-mono text-xs text-wg-text-secondary">fetch</code> API.
                   </p>
 
-                  <ToolCallCard id="call_124" selected={isSelected('call_124')} mode="ask" toolName="workspace.patch" summary="Modifying src/middleware/auth.ts" onSelect={selectToolCall} />
+                  <ToolCallCard
+                    id="call_124"
+                    selected={isSelected('call_124')}
+                    mode="ask"
+                    toolName="workspace.patch"
+                    summary="The agent wants to modify src/middleware/auth.ts."
+                    targetLabel="src/middleware/auth.ts"
+                    onSelect={selectToolCall}
+                    onReviewDiff={reviewDiff}
+                    onApprove={() => decideFixtureApproval('approve')}
+                    onDeny={() => decideFixtureApproval('deny')}
+                  />
                 </div>
               </div>
             </div>
@@ -222,18 +270,18 @@ export function RunConsolePage() {
       <div className="z-10 flex-shrink-0 border-t border-wg-border-subtle bg-wg-bg-panel p-4" onClick={(event) => event.stopPropagation()}>
         <div className="relative mx-auto w-full max-w-4xl">
           {runActionError && <div className="mb-3 rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">{runActionError}</div>}
-          <div className="absolute left-3 top-[-10px] flex items-center gap-1.5 bg-wg-bg-panel px-1 font-mono text-[10px] uppercase tracking-wider text-wg-text-muted">
-            <span className={server.mode === 'live' ? 'h-1.5 w-1.5 animate-pulse rounded-full bg-wg-cyan' : 'h-1.5 w-1.5 animate-pulse rounded-full bg-wg-honey'} />
-            {server.mode === 'live' ? 'Create a new AgentRun through SDK' : 'Fixture mode composer disabled'}
+          <div className="absolute left-3 top-[-10px] flex items-center gap-1.5 bg-wg-bg-panel px-1 font-mono text-[10px] uppercase tracking-wider text-wg-text-faint">
+            <span className={server.mode === 'live' ? 'h-1.5 w-1.5 rounded-full bg-wg-success' : 'h-1.5 w-1.5 rounded-full bg-wg-honey'} />
+             {server.mode === 'live' ? 'Ask Waggle to start a new task' : 'Fixture mode: connect Control Plane to send tasks'}
           </div>
           <textarea
             value={composerText}
             onChange={(event) => setComposerText(event.target.value)}
-            className="h-[56px] w-full resize-none rounded-xl border border-wg-border-default bg-wg-bg-surface py-3 pl-4 pr-12 text-sm text-wg-text-primary shadow-sm transition-all focus:border-wg-honey focus:outline-none focus:ring-4 focus:ring-wg-honey/10"
-            placeholder="Type a task for a new governed AgentRun..."
+            className="h-[54px] w-full resize-none rounded-lg border border-wg-border-default bg-wg-bg-surface py-3 pl-4 pr-12 text-sm text-wg-text-primary transition-all focus:border-wg-border-strong focus:outline-none"
+            placeholder="Ask Waggle to…  Use @ to reference files or / for commands."
             disabled={server.mode === 'fixture' || creatingRun}
           />
-          <button type="button" onClick={() => void createFollowUpRun()} disabled={server.mode === 'fixture' || creatingRun || !composerText.trim()} className="absolute right-2 top-2 rounded-lg border border-wg-border-subtle bg-wg-bg-panel p-2 text-wg-text-muted transition-colors hover:text-wg-honey disabled:cursor-not-allowed disabled:opacity-60">
+          <button type="button" onClick={() => void createFollowUpRun()} disabled={server.mode === 'fixture' || creatingRun || !composerText.trim()} className="absolute right-2 top-2 rounded-md border border-wg-border-subtle bg-wg-bg-panel p-2 text-wg-text-muted transition-colors hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">
             <Send size={16} />
           </button>
         </div>

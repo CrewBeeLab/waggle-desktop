@@ -9,7 +9,7 @@ export function CompatibilityPage() {
           <h1 className="text-2xl font-medium tracking-tight">Compatibility & Doctor</h1>
           <p className="mt-1 text-sm text-wg-text-muted">Verify connection status and capability support with the Control Plane.</p>
         </div>
-        <div className="flex items-center gap-2 rounded-full border border-wg-cyan/20 bg-wg-cyan/10 px-3 py-1.5 text-xs font-medium text-wg-cyan">
+        <div className="flex items-center gap-2 rounded-full border border-wg-border-subtle bg-wg-bg-surface px-3 py-1.5 text-xs font-medium text-wg-text-secondary">
           <Activity size={14} />
           Ready
         </div>
@@ -27,7 +27,7 @@ export function CompatibilityPage() {
             </div>
             <div className="flex flex-col gap-1">
               <span className="text-xs uppercase tracking-wider text-wg-text-muted">Status</span>
-              <span className="flex items-center gap-1.5 text-sm font-medium text-wg-cyan">
+              <span className="flex items-center gap-1.5 text-sm font-medium text-wg-text-secondary">
                 <CheckCircle2 size={14} /> Connected
               </span>
             </div>
@@ -59,7 +59,7 @@ export function CompatibilityPage() {
                   <span className="text-xs text-wg-text-muted">{capability.description}</span>
                 </div>
                 {capability.status === 'ready' ? (
-                  <span className="text-wg-cyan"><CheckCircle2 size={16} /></span>
+                  <span className="text-wg-text-muted"><CheckCircle2 size={16} /></span>
                 ) : (
                   <span className="flex items-center gap-1.5 text-sm font-medium text-wg-honey"><AlertTriangle size={14} /> Not Available</span>
                 )}

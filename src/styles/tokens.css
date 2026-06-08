@@ -1,31 +1,31 @@
 @theme {
-  --color-wg-bg-app: #080b0b;
-  --color-wg-bg-shell: #0d1111;
-  --color-wg-bg-surface: #141818;
-  --color-wg-bg-panel: #1b2020;
-  --color-wg-bg-elevated: #222828;
+  --color-wg-bg-app: #0f1110;
+  --color-wg-bg-shell: #121512;
+  --color-wg-bg-surface: #151815;
+  --color-wg-bg-panel: #191c19;
+  --color-wg-bg-elevated: #1d211d;
 
-  --color-wg-text-primary: #f4efe2;
-  --color-wg-text-secondary: #c8bea9;
-  --color-wg-text-muted: #8b8375;
-  --color-wg-text-faint: #5f665f;
+  --color-wg-text-primary: #e6e1d5;
+  --color-wg-text-secondary: #aaa397;
+  --color-wg-text-muted: #747b72;
+  --color-wg-text-faint: #565d55;
 
-  --color-wg-border-subtle: #2a3030;
-  --color-wg-border-default: #363d3d;
-  --color-wg-border-strong: #505a58;
+  --color-wg-border-subtle: #272c27;
+  --color-wg-border-default: #313731;
+  --color-wg-border-strong: #444b42;
 
-  --color-wg-honey: #f2a82a;
-  --color-wg-honey-soft: #ffd77a;
-  --color-wg-amber: #c98220;
-  --color-wg-cyan: #70e4e2;
-  --color-wg-cyan-soft: #b7fffa;
-  --color-wg-danger: #f06a5f;
-  --color-wg-success: #7bcb86;
+  --color-wg-honey: #c58a2b;
+  --color-wg-honey-soft: #d7a85a;
+  --color-wg-amber: #8a642a;
+  --color-wg-cyan: #6aa6a6;
+  --color-wg-cyan-soft: #8fbcbc;
+  --color-wg-danger: #b65c50;
+  --color-wg-success: #6f8f6a;
 
   --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 20px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
 
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;

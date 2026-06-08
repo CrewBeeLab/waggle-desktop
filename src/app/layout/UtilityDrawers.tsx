@@ -125,6 +125,38 @@ function DiagnosticsDrawer() {
     }
   }, [open, refreshDiagnostics, server.mode]);
 
+  const doctorText = doctor ? JSON.stringify(doctor).toLowerCase() : '';
+  const governanceChecks = [
+    {
+      title: 'ProjectTemplate recipes',
+      description: 'desktop-default / product-provider-default are creation recipes, not runtime Project types.',
+      keywords: ['template', 'desktop-default', 'product-provider-default'],
+    },
+    {
+      title: 'Default filesystem',
+      description: 'waggle.filesystem resolves host_local or sandbox_virtual bindings for Project workspace operations.',
+      keywords: ['filesystem', 'host_local', 'sandbox_virtual', 'fileSystemBinding'.toLowerCase()],
+    },
+    {
+      title: 'Capability bindings',
+      description: 'Project behavior is derived from bound capabilities and policies.',
+      keywords: ['capability', 'capabilitybinding'],
+    },
+    {
+      title: 'Provider surface',
+      description: 'ToolProvider, ContextProvider, CallbackProvider, and ConfirmationBridge readiness.',
+      keywords: ['provider', 'toolprovider', 'contextprovider', 'callback', 'confirmationbridge'],
+    },
+    {
+      title: 'Business effect evidence',
+      description: 'Proposal, product confirmation, callback, and commit evidence pipeline.',
+      keywords: ['business', 'proposal', 'commit', 'callback'],
+    },
+  ].map((check) => ({
+    ...check,
+    status: doctorText ? (check.keywords.some((keyword) => doctorText.includes(keyword)) ? 'reported' : 'not_reported') : 'waiting',
+  }));
+
   return (
     <DrawerShell title="Connection & Runtime" subtitle="Control Plane, stream, worker, and capability status." open={open} onClose={() => setOpen(false)}>
       <div className="space-y-4">
@@ -139,7 +171,7 @@ function DiagnosticsDrawer() {
             </div>
             <div>
               <div className="text-[11px] uppercase tracking-wider text-wg-text-muted">Status</div>
-              <div className={server.status === 'connected' ? 'mt-1 flex items-center gap-1.5 text-xs font-medium text-wg-cyan' : 'mt-1 flex items-center gap-1.5 text-xs font-medium text-wg-honey'}>
+              <div className={server.status === 'connected' ? 'mt-1 flex items-center gap-1.5 text-xs font-medium text-wg-text-secondary' : 'mt-1 flex items-center gap-1.5 text-xs font-medium text-wg-honey'}>
                 {server.status === 'connected' ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
                 {server.mode === 'fixture' ? 'Fixture fallback' : server.status}
               </div>
@@ -163,7 +195,7 @@ function DiagnosticsDrawer() {
           <div className="space-y-2 text-sm">
             <div className="flex items-center justify-between rounded border border-wg-border-subtle bg-wg-bg-panel px-3 py-2">
               <span className="text-wg-text-secondary">Event stream</span>
-              <span className={server.eventStream === 'sse' ? 'font-mono text-xs text-wg-cyan' : 'font-mono text-xs text-wg-honey'}>{server.eventStream}</span>
+              <span className={server.eventStream === 'sse' ? 'font-mono text-xs text-wg-text-secondary' : 'font-mono text-xs text-wg-honey'}>{server.eventStream}</span>
             </div>
             <div className="flex items-center justify-between rounded border border-wg-border-subtle bg-wg-bg-panel px-3 py-2">
               <span className="text-wg-text-secondary">Worker</span>
@@ -187,8 +219,27 @@ function DiagnosticsDrawer() {
                   <div className="text-sm font-medium text-wg-text-primary">{capability.title}</div>
                   <div className="text-xs text-wg-text-muted">{capability.description}</div>
                 </div>
-                <span className={cn('text-xs font-medium', capability.status === 'ready' ? 'text-wg-cyan' : 'text-wg-honey')}>
+                <span className={cn('text-xs font-medium', capability.status === 'ready' ? 'text-wg-text-secondary' : 'text-wg-honey')}>
                   {capability.status === 'ready' ? 'Ready' : capability.status === 'warning' ? 'Warning' : 'Unavailable'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
+          <h3 className="mb-4 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-text-secondary">
+            <ShieldQuestion size={14} /> Governance Surface
+          </h3>
+          <div className="space-y-2">
+            {governanceChecks.map((check) => (
+              <div key={check.title} className="flex items-center justify-between gap-3 rounded border border-wg-border-subtle bg-wg-bg-panel px-3 py-2">
+                <div>
+                  <div className="text-sm font-medium text-wg-text-primary">{check.title}</div>
+                  <div className="text-xs text-wg-text-muted">{check.description}</div>
+                </div>
+                <span className={check.status === 'reported' ? 'flex-shrink-0 font-mono text-xs text-wg-text-secondary' : 'flex-shrink-0 font-mono text-xs text-wg-honey'}>
+                  {check.status === 'reported' ? 'reported' : check.status === 'waiting' ? 'waiting' : 'not reported'}
                 </span>
               </div>
             ))}

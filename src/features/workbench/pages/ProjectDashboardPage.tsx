@@ -9,6 +9,7 @@ export function ProjectDashboardPage() {
   const navigate = useNavigate();
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
+  const developerMode = useUIStore((state) => state.developerMode);
   const projects = useWaggleRuntimeStore((state) => state.projects);
   const server = useWaggleRuntimeStore((state) => state.server);
   const agentPackages = useWaggleRuntimeStore((state) => state.agentPackages);
@@ -74,7 +75,7 @@ export function ProjectDashboardPage() {
             </div>
             <h1 className="text-2xl font-medium tracking-tight text-wg-text-primary">{project.name}</h1>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-wg-text-muted">
-              Project is the public working unit. Workspace, RunWorkspaceView, evidence, and policy internals stay behind the Control Plane.
+              Start sessions, run agents, review file changes, and open Doctor when setup needs attention. Governance internals stay behind Developer Mode.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -89,42 +90,44 @@ export function ProjectDashboardPage() {
 
         <section className="grid grid-cols-3 gap-4">
           <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-4">
-            <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Project ID</div>
-            <div className="truncate font-mono text-sm text-wg-text-primary">{project.id}</div>
+            <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Files</div>
+            <div className="text-sm text-wg-text-primary">Project Files</div>
+            {developerMode && <div className="mt-1 truncate font-mono text-[10px] text-wg-text-faint">{project.id}</div>}
           </div>
           <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-4">
             <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Status</div>
-            <div className="flex items-center gap-1.5 text-sm font-medium text-wg-cyan"><Activity size={14} /> {project.status}</div>
+            <div className="flex items-center gap-1.5 text-sm font-medium text-wg-text-secondary"><Activity size={14} /> {project.status}</div>
           </div>
           <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-4">
-            <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Loaded From</div>
-            <div className="font-mono text-sm text-wg-text-primary">{project.origin === 'sdk' ? 'Control Plane' : 'Fixture'}</div>
+            <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Data</div>
+            <div className="text-sm text-wg-text-primary">{project.origin === 'sdk' ? 'Live Control Plane' : 'Fixture Mode'}</div>
           </div>
         </section>
 
         <section className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5">
           <h2 className="mb-4 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-text-secondary">
-            <ShieldCheck size={14} /> Governance Debug Surface
+            <ShieldCheck size={14} /> How this workbench is governed
           </h2>
           <div className="grid gap-3 md:grid-cols-3">
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
               <div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted"><Database size={13} /> Default Filesystem</div>
-              <div className="text-xs leading-relaxed text-wg-text-secondary">Resolved by Control Plane as a waggle.filesystem binding. Inspect concrete driver/root through run evidence or project doctor.</div>
+              <div className="text-xs leading-relaxed text-wg-text-secondary">Files are exposed through the Control Plane filesystem capability. Desktop does not read local paths directly.</div>
             </div>
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
               <div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted"><Plug size={13} /> Capabilities</div>
-              <div className="text-xs leading-relaxed text-wg-text-secondary">AgentPackage access is determined by CapabilityBinding + ToolDefinition + ProjectPolicy, not Project type.</div>
+              <div className="text-xs leading-relaxed text-wg-text-secondary">AgentPackage access is determined by bound capabilities and policies, not by Project type.</div>
             </div>
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
               <div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted"><Package size={13} /> Providers</div>
-              <div className="text-xs leading-relaxed text-wg-text-secondary">ProviderBinding and BusinessEffectProposal details appear in Evidence Bundle when the server reports them.</div>
+              <div className="text-xs leading-relaxed text-wg-text-secondary">Provider and business evidence appear in Developer Mode when the server reports them.</div>
             </div>
           </div>
+          {!developerMode && <p className="mt-3 text-xs text-wg-text-muted">Enable Developer Mode to inspect RunPermissionBoundary, trace events, provider records, and raw audit JSON.</p>}
         </section>
 
         <section className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5">
           <h2 className="mb-4 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-text-secondary">
-            <Package size={14} /> Start a governed AgentRun
+            <Package size={14} /> Start an Agent task
           </h2>
           <div className="grid gap-4 md:grid-cols-[280px_1fr]">
             <div>
@@ -151,10 +154,10 @@ export function ProjectDashboardPage() {
           {error && <div className="mt-4 rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">{error}</div>}
           <div className="mt-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs text-wg-text-muted">
-              <ShieldCheck size={14} className="text-wg-cyan" /> RunPermissionBoundary, Tool Proxy, Confirmation, Trace, and Evidence are owned by Waggle.
+              <ShieldCheck size={14} className="text-wg-text-muted" /> Waggle prepares scope, asks before high-impact actions, and records audit evidence.
             </div>
             <button type="button" onClick={() => void startRun()} disabled={server.mode === 'fixture' || creatingRun || !task.trim()} className="flex items-center gap-2 rounded border border-wg-honey/40 bg-wg-honey/10 px-4 py-2 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-60">
-              {creatingRun ? 'Creating…' : 'Create Run'} <ArrowRight size={14} />
+              {creatingRun ? 'Creating…' : 'Start Task'} <ArrowRight size={14} />
             </button>
           </div>
         </section>

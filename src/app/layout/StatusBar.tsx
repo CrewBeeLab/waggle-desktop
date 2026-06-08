@@ -13,27 +13,27 @@ export function StatusBar() {
     <div className="flex h-6 flex-shrink-0 items-center justify-between border-t border-wg-border-subtle bg-wg-bg-shell px-4 text-[11px] text-wg-text-faint">
       <div className="flex items-center gap-4">
         <button type="button" onClick={() => setDiagnosticsOpen(true)} className="flex cursor-pointer items-center gap-1.5 transition-colors hover:text-wg-text-secondary" title="Connection & Runtime diagnostics">
-          <Globe size={12} className={server.status === 'connected' ? 'text-wg-cyan' : 'text-wg-honey'} />
-          <span>{server.mode === 'fixture' ? 'Fixture Mode' : `Control Plane (${server.status})`}</span>
+          <Globe size={12} className={server.status === 'connected' ? 'text-wg-text-muted' : 'text-wg-honey'} />
+          <span>{server.mode === 'fixture' ? 'Fixture' : `Control Plane ${server.status}`}</span>
         </button>
         <div className="flex cursor-pointer items-center gap-1.5 transition-colors hover:text-wg-text-secondary">
-          <Circle size={8} className={server.eventStream === 'sse' ? 'fill-wg-cyan text-wg-cyan' : 'fill-wg-honey text-wg-honey'} />
-          <span>{server.eventStream === 'fixture' ? 'SDK fallback active' : `${server.eventStream.toUpperCase()} Stream`}</span>
+          <Circle size={8} className={server.eventStream === 'sse' ? 'fill-wg-text-muted text-wg-text-muted' : 'fill-wg-honey text-wg-honey'} />
+          <span>{server.eventStream === 'fixture' ? 'Simulated data' : `${server.eventStream.toUpperCase()} Stream`}</span>
         </div>
       </div>
 
       <div className="flex items-center gap-4">
-        <button type="button" onClick={() => setPendingActionsOpen(true)} className="flex cursor-pointer items-center gap-1.5 text-wg-honey transition-colors hover:text-wg-honey-soft" title="Pending actions appear inline in the current session">
+        <button type="button" onClick={() => setPendingActionsOpen(true)} className="flex cursor-pointer items-center gap-1.5 transition-colors hover:text-wg-text-secondary" title="Pending actions appear inline in the current session">
           <ShieldQuestion size={12} />
-          <span>{pendingActions.length} Pending Action{pendingActions.length === 1 ? '' : 's'}</span>
+          <span>{pendingActions.length} pending</span>
         </button>
         <button type="button" onClick={() => setDiagnosticsOpen(true)} className="flex cursor-pointer items-center gap-1.5 transition-colors hover:text-wg-text-secondary">
-          <AlertTriangle size={12} className="text-wg-honey" />
-          <span>{warningCount} Warning{warningCount === 1 ? '' : 's'}</span>
+          <AlertTriangle size={12} className={warningCount > 0 ? 'text-wg-honey' : 'text-wg-text-faint'} />
+          <span>{warningCount} warning{warningCount === 1 ? '' : 's'}</span>
         </button>
         <div className="flex cursor-pointer items-center gap-1.5 transition-colors hover:text-wg-text-secondary">
           <Cpu size={12} />
-          <span>SDK-only Renderer</span>
+          <span>SDK Renderer</span>
         </div>
       </div>
     </div>

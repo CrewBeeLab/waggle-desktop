@@ -1,5 +1,5 @@
 import { createWaggleInteractiveClient, type WaggleInteractiveClient } from '@crewbeelab/waggle-sdk/interactive';
-import type { ClientBootstrapResponse, ClientCompatibilityResponse, JsonObject, PublicProjectView } from '@crewbeelab/waggle-sdk/contracts';
+import type { ClientBootstrapResponse, ClientCompatibilityResponse, CreateProjectRequest, JsonObject, PublicProjectView } from '@crewbeelab/waggle-sdk/contracts';
 import { create } from 'zustand';
 import { demoCompatibilityCapabilities, demoPendingActions, demoProjects, demoServer } from '@/shared/fixtures/demo-workspace';
 
@@ -204,6 +204,11 @@ const mapProject = (project: PublicProjectView): RuntimeProject => ({
 
 const jsonString = (value: unknown, fallback = '') => (typeof value === 'string' ? value : fallback);
 
+const capabilityStatus = (value: unknown, keywords: readonly string[]): 'ready' | 'warning' => {
+  const serialized = JSON.stringify(value ?? {}).toLowerCase();
+  return keywords.some((keyword) => serialized.includes(keyword.toLowerCase())) ? 'ready' : 'warning';
+};
+
 const basenameFromPath = (value: string) => {
   const normalized = value.trim().replace(/[\\/]+$/, '');
   const parts = normalized.split(/[\\/]/).filter(Boolean);
@@ -285,6 +290,9 @@ const mapConfirmation = (confirmation: JsonObject): RuntimePendingAction => {
 
 function capabilityFromBootstrap(bootstrap: ClientBootstrapResponse, compatibility?: ClientCompatibilityResponse): RuntimeCapability[] {
   const warnings = compatibility?.warnings ?? [];
+  const capabilityRecord = jsonRecord(bootstrap.capabilities) ?? {};
+  const compatibilityRecord = jsonRecord(compatibility?.compatibility) ?? {};
+  const governanceSignal = { capabilities: capabilityRecord, compatibility: compatibilityRecord, storage: compatibility?.storage, runtime: compatibility?.runtime };
 
   return [
     {
@@ -306,6 +314,31 @@ function capabilityFromBootstrap(bootstrap: ClientBootstrapResponse, compatibili
       title: 'Runtime Doctor',
       description: warnings.length > 0 ? warnings.join(' · ') : 'Control Plane compatibility checks are available.',
       status: warnings.length > 0 ? 'warning' : 'ready',
+    },
+    {
+      title: 'ProjectTemplate Recipes',
+      description: 'desktop-default and product-provider-default create configuration recipes for typeless Projects.',
+      status: capabilityStatus(governanceSignal, ['template', 'projecttemplate', 'desktop-default', 'product-provider-default']),
+    },
+    {
+      title: 'Default Filesystem',
+      description: 'Project file work is represented by waggle.filesystem bindings, not Project source types.',
+      status: capabilityStatus(governanceSignal, ['filesystem', 'fileSystemBinding', 'waggle.filesystem', 'host_local', 'sandbox_virtual']),
+    },
+    {
+      title: 'CapabilityBinding',
+      description: 'Project differences are resolved through bound capabilities and policies.',
+      status: capabilityStatus(governanceSignal, ['capability', 'capabilityBinding', 'capabilities']),
+    },
+    {
+      title: 'Provider Surface',
+      description: 'ProviderBundle, ToolProvider, ContextProvider, CallbackProvider, and ConfirmationBridge readiness.',
+      status: capabilityStatus(governanceSignal, ['provider', 'toolprovider', 'contextprovider', 'callback', 'confirmationbridge']),
+    },
+    {
+      title: 'Business Effect Evidence',
+      description: 'BusinessEffectProposal, Product Confirmation, callback, and ProductCommit evidence pipeline.',
+      status: capabilityStatus(governanceSignal, ['business', 'proposal', 'commit', 'callback']),
     },
   ];
 }
@@ -422,7 +455,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       throw new Error('Project creation requires a live Waggle Control Plane connection.');
     }
 
-    const request = {
+    const request: CreateProjectRequest = {
       displayName: options?.displayName?.trim() || (normalizedRootPath ? basenameFromPath(normalizedRootPath) : 'Untitled Waggle Project'),
       templateId: 'desktop-default',
       metadata: {
@@ -439,16 +472,17 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
             driver: 'sandbox_virtual',
             accessMode: 'staged_write',
           },
-      policyOverrides: {
+      policy: {
+        memorySharing: 'within_project',
+        artifactSharing: 'within_project',
+        defaultAccessMode: 'staged_write',
         confirmation: {
-          defaultOwner: 'waggle',
-        },
-        shell: {
           defaultDecision: 'ask',
+          destructiveWrite: 'ask',
+          shellCommand: 'ask',
+          businessEffect: 'ask',
         },
-        network: {
-          defaultDecision: 'deny',
-        },
+        capabilities: { filesystem: 'staged_write', shell: 'ask', network: 'deny' },
       },
     };
 
