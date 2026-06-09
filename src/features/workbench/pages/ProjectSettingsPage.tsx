@@ -31,7 +31,7 @@ export function ProjectSettingsPage() {
             </div>
             <h1 className="text-2xl font-medium tracking-tight text-wg-text-primary">{project.name}</h1>
             <p className="mt-2 max-w-3xl text-sm leading-relaxed text-wg-text-muted">
-              Project settings expose configuration and governance debug surfaces without introducing Project types. Runtime permissions are derived from policy, capability bindings, provider bindings, tool definitions, AgentPackage requirements, and actor context.
+              Project settings expose configuration and governance debug surfaces without introducing Project types. Runtime permissions are derived from policy, built-in capability bindings, RunProviderSurface, tool definitions, AgentPackage requirements, and actor context.
             </p>
           </div>
           <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
@@ -81,7 +81,7 @@ export function ProjectSettingsPage() {
               <Plug size={14} /> Capabilities & Providers
             </h2>
             <p className="text-sm leading-relaxed text-wg-text-secondary">
-              CapabilityBinding, ProviderBinding, BusinessEffectProposal, and ProductCommit evidence are inspected through Run Evidence as soon as the Control Plane reports those records.
+              CapabilityBinding and ProviderAvailability describe configuration and candidate scope. RunProviderSurface is the active run capability snapshot; BusinessEffectProposal and ProductCommit evidence are inspected through Run Evidence when the Control Plane reports those records.
             </p>
           </div>
         </section>

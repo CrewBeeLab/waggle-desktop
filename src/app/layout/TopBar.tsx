@@ -1,7 +1,6 @@
 import { Activity, ChevronDown, ChevronRight, Code2, Hexagon, Search, Settings, ShieldQuestion } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
-import { demoSessions } from '@/shared/fixtures/demo-workspace';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 export function TopBar() {
@@ -12,11 +11,12 @@ export function TopBar() {
   const developerMode = useUIStore((state) => state.developerMode);
   const toggleDeveloperMode = useUIStore((state) => state.toggleDeveloperMode);
   const projects = useWaggleRuntimeStore((state) => state.projects);
+  const sessions = useWaggleRuntimeStore((state) => state.sessions);
   const server = useWaggleRuntimeStore((state) => state.server);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
   const selectedProject = projects.find((project) => project.id === selectedProjectId);
-  const activeSession = selectedRunId === 'run_8A9B1' ? demoSessions.find((session) => session.id === 'sess_2') : demoSessions[0];
-  const sessionLabel = selectedRunId && selectedRunId !== 'run_8A9B1' ? `SDK Run ${selectedRunId}` : (activeSession?.title ?? 'Session');
+  const activeSession = selectedRunId ? sessions.find((session) => session.runId === selectedRunId) : sessions[0];
+  const sessionLabel = activeSession?.title ?? (selectedRunId ? `Task ${selectedRunId}` : 'Session');
 
   return (
     <div className="drag-region flex h-11 flex-shrink-0 select-none items-center justify-between border-b border-wg-border-subtle bg-wg-bg-shell px-3">

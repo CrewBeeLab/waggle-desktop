@@ -1,10 +1,11 @@
 import { createWaggleInteractiveClient, type WaggleInteractiveClient } from '@crewbeelab/waggle-sdk/interactive';
-import type { ClientBootstrapResponse, ClientCompatibilityResponse, CreateProjectRequest, JsonObject, PublicProjectView } from '@crewbeelab/waggle-sdk/contracts';
+import type { ClientBootstrapResponse, ClientCompatibilityResponse, CreateProjectRequest, CreateProjectRunRequest, JsonObject, ProjectArtifactView, PublicProjectSessionView, PublicProjectView } from '@crewbeelab/waggle-sdk/contracts';
 import { create } from 'zustand';
-import { demoCompatibilityCapabilities, demoPendingActions, demoProjects, demoServer } from '@/shared/fixtures/demo-workspace';
+import { demoCompatibilityCapabilities, demoFiles, demoPendingActions, demoProjects, demoRunContext, demoSessions, demoServer } from '@/shared/fixtures/demo-workspace';
 
 type ConnectionMode = 'live' | 'fixture';
 type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'degraded' | 'disconnected';
+type RuntimeDataStatus = 'idle' | 'loading' | 'ready' | 'empty' | 'denied' | 'error' | 'unavailable' | 'fixture';
 
 export interface RuntimeProject {
   id: string;
@@ -49,8 +50,55 @@ export interface RuntimeAgentPackage {
   origin: 'sdk' | 'fixture' | 'env';
 }
 
+export interface RuntimeSession {
+  id: string;
+  projectId: string;
+  title: string;
+  status: 'idle' | 'running' | 'waiting_approval' | 'done' | 'failed' | 'cancelled' | string;
+  agentPackageId: string;
+  pendingActions: number;
+  lastMessagePreview?: string;
+  updatedAt: string;
+  runId?: string;
+  origin: 'sdk' | 'fixture';
+}
+
+export interface RuntimeFileNode {
+  id: string;
+  label: string;
+  path: string;
+  depth: number;
+  kind: 'directory' | 'file';
+  expanded?: boolean;
+  status?: 'M' | 'G' | 'A' | string;
+  source: 'artifact' | 'evidence' | 'fixture';
+}
+
+export interface RuntimeProjectFilesState {
+  status: RuntimeDataStatus;
+  nodes: RuntimeFileNode[];
+  message?: string;
+}
+
+export interface RuntimeChange {
+  id: string;
+  path: string;
+  status: 'pending' | 'generated' | 'modified' | 'unknown';
+  runId?: string;
+  summary: string;
+  diff?: string;
+  source: 'artifact' | 'confirmation' | 'tool_call' | 'evidence' | 'fixture';
+}
+
+export interface RuntimeChangesState {
+  status: RuntimeDataStatus;
+  changes: RuntimeChange[];
+  message?: string;
+}
+
 export interface CreateWorkbenchRunOptions {
   agentPackageId?: string;
+  sessionId?: string;
   task?: string;
 }
 
@@ -66,6 +114,9 @@ interface WaggleRuntimeState {
   compatibility?: ClientCompatibilityResponse;
   doctor?: JsonObject;
   projects: RuntimeProject[];
+  sessions: RuntimeSession[];
+  projectFiles: RuntimeProjectFilesState;
+  projectChanges: RuntimeChangesState;
   agentPackages: RuntimeAgentPackage[];
   capabilities: RuntimeCapability[];
   pendingActions: RuntimePendingAction[];
@@ -73,9 +124,14 @@ interface WaggleRuntimeState {
   setControlPlaneUrl: (url: string, options?: { authToken?: string }) => Promise<void>;
   createProject: (options?: CreateProjectOptions) => Promise<string>;
   refreshProjects: () => Promise<void>;
+  refreshProjectSessions: (projectId?: string) => Promise<void>;
+  createProjectSession: (projectId: string, options?: { agentPackageId?: string; title?: string }) => Promise<string>;
+  refreshProjectFiles: (projectId?: string, runId?: string) => Promise<void>;
+  refreshProjectChanges: (projectId?: string, runId?: string) => Promise<void>;
   refreshAgentPackages: (projectId?: string) => Promise<void>;
   refreshDiagnostics: () => Promise<void>;
   refreshPendingActions: (runId?: string) => Promise<void>;
+  decidePendingAction: (runId: string, confirmationId: string, decision: 'approve' | 'deny') => Promise<void>;
   createWorkbenchRun: (projectId: string, options?: CreateWorkbenchRunOptions) => Promise<string>;
 }
 
@@ -184,6 +240,41 @@ const fixtureCapabilities = (): RuntimeCapability[] => demoCompatibilityCapabili
 
 const fixturePendingActions = (): RuntimePendingAction[] => demoPendingActions.map((action) => ({ ...action, origin: 'fixture' }));
 
+const fixtureSessions = (): RuntimeSession[] => demoSessions.map((session) => ({
+  id: session.id,
+  projectId: demoRunContext.projectId,
+  title: session.title,
+  status: session.status === 'waiting' ? 'waiting_approval' : session.status,
+  agentPackageId: demoRunContext.packageRef,
+  pendingActions: session.status === 'waiting' ? 1 : 0,
+  lastMessagePreview: session.status === 'waiting' ? 'Review the pending file modification.' : 'Task completed.',
+  updatedAt: session.updatedAt,
+  runId: session.runPath.split('/run/').at(-1),
+  origin: 'fixture',
+}));
+
+const fixtureProjectFiles = (): RuntimeProjectFilesState => ({
+  status: 'fixture',
+  nodes: demoFiles.map((file) => ({ ...file, source: 'fixture' })),
+  message: 'Fixture file tree. Connect a Control Plane to load SDK-backed project artifacts and evidence paths.',
+});
+
+const fixtureProjectChanges = (): RuntimeChangesState => ({
+  status: 'fixture',
+  changes: [
+    {
+      id: 'fixture-change-auth',
+      path: 'src/middleware/auth.ts',
+      status: 'pending',
+      runId: demoRunContext.runId,
+      summary: 'Modify auth middleware to use the standard fetch API.',
+      diff: `- import fetch from 'node-fetch';\n+ // Uses the runtime standard fetch API.`,
+      source: 'fixture',
+    },
+  ],
+  message: 'Fixture change list. Live changes are derived from confirmations, tool calls, artifacts, and evidence.',
+});
+
 const fixtureAgentPackages = (): RuntimeAgentPackage[] => [
   {
     id: defaultAgentPackageId,
@@ -270,6 +361,118 @@ const extractPackageList = (value: unknown): RuntimeAgentPackage[] => {
   return packages;
 };
 
+const normalizeSessionStatus = (status: string): RuntimeSession['status'] => {
+  const normalized = status.toLowerCase();
+  if (normalized.includes('wait') || normalized.includes('confirm')) return 'waiting_approval';
+  if (normalized.includes('run')) return 'running';
+  if (normalized.includes('fail')) return 'failed';
+  if (normalized.includes('cancel')) return 'cancelled';
+  if (normalized.includes('succeed') || normalized.includes('done') || normalized.includes('complete')) return 'done';
+  if (normalized === 'active') return 'idle';
+  return status || 'idle';
+};
+
+const extractList = (value: unknown, keys: readonly string[]): unknown[] => {
+  if (Array.isArray(value)) return value;
+  const record = jsonRecord(value);
+  if (!record) return [];
+  for (const key of keys) {
+    const child = record[key];
+    if (Array.isArray(child)) return child;
+  }
+  return [];
+};
+
+const extractLatestRunId = (value: unknown): string | undefined => {
+  const runs = extractList(value, ['runs', 'items', 'agentRuns']).map(jsonRecord).filter((item): item is Record<string, unknown> => Boolean(item));
+  const latest = runs.at(-1);
+  return latest ? jsonString(latest.runId, jsonString(latest.id)) || undefined : undefined;
+};
+
+const mapSession = (session: PublicProjectSessionView, runId?: string): RuntimeSession => ({
+  id: session.sessionId || session.id,
+  projectId: session.projectId ?? 'project',
+  title: jsonString(session.metadata?.title, session.packageRef.id || 'Agent Session'),
+  status: normalizeSessionStatus(session.status),
+  agentPackageId: session.packageRef.id,
+  pendingActions: 0,
+  lastMessagePreview: jsonString(session.metadata?.lastMessagePreview, 'Open session to view task activity.'),
+  updatedAt: session.updatedAt,
+  runId,
+  origin: 'sdk',
+});
+
+const collectPathCandidates = (value: unknown, results = new Set<string>()): Set<string> => {
+  if (!value || results.size > 200) return results;
+  if (typeof value === 'string') {
+    const normalized = value.replace(/\\/g, '/').trim();
+    if (/^[\w@./-]+\.[A-Za-z0-9]{1,12}$/.test(normalized) && !normalized.startsWith('http')) {
+      results.add(normalized.replace(/^\.\//, ''));
+    }
+    return results;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectPathCandidates(item, results);
+    return results;
+  }
+  const record = jsonRecord(value);
+  if (!record) return results;
+  for (const [key, child] of Object.entries(record)) {
+    const normalizedKey = key.toLowerCase();
+    if (['path', 'filepath', 'file', 'target', 'targetpath', 'artifactpath', 'diffpath'].includes(normalizedKey)) {
+      collectPathCandidates(child, results);
+    } else if (typeof child === 'object') {
+      collectPathCandidates(child, results);
+    }
+  }
+  return results;
+};
+
+const createFileTree = (paths: readonly { path: string; status?: RuntimeFileNode['status']; source: RuntimeFileNode['source'] }[]): RuntimeFileNode[] => {
+  const nodes = new Map<string, RuntimeFileNode>();
+  for (const item of paths) {
+    const normalized = item.path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/');
+    const parts = normalized.split('/').filter(Boolean);
+    if (parts.length === 0) continue;
+    let current = '';
+    parts.forEach((part, index) => {
+      current = current ? `${current}/${part}` : part;
+      const isFile = index === parts.length - 1;
+      const existing = nodes.get(current);
+      nodes.set(current, {
+        id: current,
+        label: part,
+        path: current,
+        depth: index,
+        kind: isFile ? 'file' : 'directory',
+        expanded: !isFile,
+        status: isFile ? item.status : existing?.status,
+        source: isFile ? item.source : existing?.source ?? item.source,
+      });
+    });
+  }
+  return Array.from(nodes.values()).sort((a, b) => a.path.localeCompare(b.path));
+};
+
+const artifactToFilePath = (artifact: ProjectArtifactView): { path: string; status: RuntimeFileNode['status']; source: RuntimeFileNode['source'] } => ({
+  path: artifact.path,
+  status: 'G',
+  source: 'artifact',
+});
+
+const mapConfirmationToChange = (confirmation: JsonObject): RuntimeChange => {
+  const paths = Array.from(collectPathCandidates(confirmation));
+  const path = paths[0] ?? jsonString(confirmation.target, 'pending-change');
+  return {
+    id: jsonString(confirmation.id, jsonString(confirmation.confirmationId, path)),
+    path,
+    status: 'pending',
+    runId: jsonString(confirmation.runId) || undefined,
+    summary: jsonString(confirmation.summary, jsonString(confirmation.requestedAction, 'A run action requires confirmation before it can continue.')),
+    source: 'confirmation',
+  };
+};
+
 const mapConfirmation = (confirmation: JsonObject): RuntimePendingAction => {
   const runId = jsonString(confirmation.runId, 'run');
   const toolCallId = jsonString(confirmation.toolCallId, jsonString(confirmation.id, 'confirmation'));
@@ -331,9 +534,14 @@ function capabilityFromBootstrap(bootstrap: ClientBootstrapResponse, compatibili
       status: capabilityStatus(governanceSignal, ['capability', 'capabilityBinding', 'capabilities']),
     },
     {
-      title: 'Provider Surface',
-      description: 'ProviderBundle, ToolProvider, ContextProvider, CallbackProvider, and ConfirmationBridge readiness.',
-      status: capabilityStatus(governanceSignal, ['provider', 'toolprovider', 'contextprovider', 'callback', 'confirmationbridge']),
+      title: 'ProviderAvailability',
+      description: 'Provider installations can be considered by ProviderResolver, but availability is not runtime permission.',
+      status: capabilityStatus(governanceSignal, ['provideravailability', 'provider_availability', 'availability', 'provider']),
+    },
+    {
+      title: 'RunProviderSurface',
+      description: 'Run-scoped active Provider capability snapshot used by Tool Proxy, Context Packager, Callback Outbox, and ConfirmationBridge.',
+      status: capabilityStatus(governanceSignal, ['runprovidersurface', 'provider_surface', 'surface', 'providerresolver']),
     },
     {
       title: 'Business Effect Evidence',
@@ -347,6 +555,9 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   client: initialClient,
   server: resetRuntimeConnectionState(initialApiBaseUrl),
   projects: fixtureProjects(),
+  sessions: fixtureSessions(),
+  projectFiles: fixtureProjectFiles(),
+  projectChanges: fixtureProjectChanges(),
   agentPackages: fixtureAgentPackages(),
   capabilities: fixtureCapabilities(),
   pendingActions: fixturePendingActions(),
@@ -398,6 +609,9 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         compatibility,
         doctor,
         projects: projects.projects.map(mapProject),
+        sessions: [],
+        projectFiles: { status: 'idle', nodes: [] },
+        projectChanges: { status: 'idle', changes: [] },
         agentPackages: fixtureAgentPackages(),
         capabilities: capabilityFromBootstrap(bootstrap, compatibility),
         server: {
@@ -412,6 +626,9 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     } catch (error) {
       set({
         projects: fixtureProjects(),
+        sessions: fixtureSessions(),
+        projectFiles: fixtureProjectFiles(),
+        projectChanges: fixtureProjectChanges(),
         capabilities: fixtureCapabilities(),
         pendingActions: fixturePendingActions(),
         agentPackages: fixtureAgentPackages(),
@@ -441,6 +658,9 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     set({
       client: createRuntimeClient(normalizedUrl, activeAuthToken),
       projects: fixtureProjects(),
+      sessions: [],
+      projectFiles: { status: 'idle', nodes: [] },
+      projectChanges: { status: 'idle', changes: [] },
       agentPackages: fixtureAgentPackages(),
       pendingActions: [],
       server: resetRuntimeConnectionState(normalizedUrl),
@@ -501,6 +721,147 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       set((state) => ({
         server: { ...state.server, status: 'degraded', lastError: error instanceof Error ? error.message : 'Unable to refresh projects.' },
       }));
+    }
+  },
+
+  refreshProjectSessions: async (projectId) => {
+    if (get().server.mode === 'fixture') {
+      set({ sessions: fixtureSessions() });
+      return;
+    }
+    if (!projectId) {
+      set({ sessions: [] });
+      return;
+    }
+
+    try {
+      const response = await get().client.sdk.projects.listSessions(projectId);
+      const sessions = await Promise.all(response.sessions.map(async (session) => {
+        const runs = await get().client.sdk.sessions.runs(session.sessionId).catch(() => undefined);
+        return mapSession(session, extractLatestRunId(runs));
+      }));
+      set({ sessions });
+    } catch (error) {
+      set((state) => ({
+        sessions: [],
+        server: { ...state.server, status: 'degraded', lastError: error instanceof Error ? error.message : 'Unable to refresh sessions.' },
+      }));
+    }
+  },
+
+  createProjectSession: async (projectId, options) => {
+    if (get().server.mode === 'fixture') {
+      return 'sess_2';
+    }
+
+    const packageList = await get().client.listAgentPackages(projectId).catch(() => undefined);
+    const agentPackageId = options?.agentPackageId ?? extractFirstPackageId(packageList) ?? defaultAgentPackageId;
+    const response = await get().client.sdk.projects.createSession(projectId, {
+      agentPackageId,
+      actorRef: 'desktop:user',
+      metadata: {
+        title: options?.title?.trim() || 'New Session',
+        surface: 'waggle-desktop',
+        mode: 'direct',
+      },
+    });
+    const sessionRecord = jsonRecord(response);
+    const sessionId = jsonString(sessionRecord?.sessionId, jsonString(sessionRecord?.id));
+    await get().refreshProjectSessions(projectId);
+    if (!sessionId) throw new Error('Control Plane did not return a session id.');
+    return sessionId;
+  },
+
+  refreshProjectFiles: async (projectId, runId) => {
+    if (get().server.mode === 'fixture') {
+      set({ projectFiles: fixtureProjectFiles() });
+      return;
+    }
+    if (!projectId) {
+      set({ projectFiles: { status: 'idle', nodes: [] } });
+      return;
+    }
+
+    set({ projectFiles: { status: 'loading', nodes: [] } });
+    try {
+      await get().client.sdk.projects.filesystem(projectId);
+      const artifacts = await get().client.sdk.projects.artifacts(projectId).catch(() => ({ projectId, artifacts: [] }));
+      const pathRefs = artifacts.artifacts.map(artifactToFilePath);
+
+      if (runId) {
+        const [toolCalls, evidence] = await Promise.all([
+          get().client.sdk.runs.toolCalls(runId).catch(() => undefined),
+          get().client.sdk.runs.evidence(runId).catch(() => undefined),
+        ]);
+        for (const path of collectPathCandidates(toolCalls)) pathRefs.push({ path, status: 'M', source: 'evidence' });
+        for (const path of collectPathCandidates(evidence)) pathRefs.push({ path, status: 'M', source: 'evidence' });
+      }
+
+      const nodes = createFileTree(pathRefs);
+      set({
+        projectFiles: nodes.length > 0
+          ? { status: 'ready', nodes }
+          : { status: 'unavailable', nodes: [], message: 'The Control Plane SDK exposes filesystem binding and artifacts, but no public file tree/read endpoint yet. Run artifacts and evidence paths will appear here when available.' },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to load project files.';
+      set({ projectFiles: { status: message.toLowerCase().includes('denied') ? 'denied' : 'error', nodes: [], message } });
+    }
+  },
+
+  refreshProjectChanges: async (projectId, runId) => {
+    if (get().server.mode === 'fixture') {
+      set({ projectChanges: fixtureProjectChanges() });
+      return;
+    }
+    if (!projectId) {
+      set({ projectChanges: { status: 'idle', changes: [] } });
+      return;
+    }
+
+    set({ projectChanges: { status: 'loading', changes: [] } });
+    try {
+      const changes = new Map<string, RuntimeChange>();
+      const artifacts = await get().client.sdk.projects.artifacts(projectId).catch(() => ({ projectId, artifacts: [] }));
+      for (const artifact of artifacts.artifacts) {
+        changes.set(`artifact:${artifact.artifactId}`, {
+          id: `artifact:${artifact.artifactId}`,
+          path: artifact.path,
+          status: 'generated',
+          runId: artifact.runId,
+          summary: `Generated artifact from tool call ${artifact.toolCallId}.`,
+          source: 'artifact',
+        });
+      }
+
+      if (runId) {
+        const [confirmations, toolCalls, evidence] = await Promise.all([
+          get().client.listPendingConfirmations(runId).catch(() => []),
+          get().client.sdk.runs.toolCalls(runId).catch(() => undefined),
+          get().client.sdk.runs.evidence(runId).catch(() => undefined),
+        ]);
+        for (const confirmation of confirmations) {
+          const change = mapConfirmationToChange(confirmation);
+          changes.set(`confirmation:${change.id}`, change);
+        }
+        for (const path of collectPathCandidates(toolCalls)) {
+          changes.set(`tool:${path}`, { id: `tool:${path}`, path, status: 'modified', runId, summary: 'Path referenced by run tool calls.', source: 'tool_call' });
+        }
+        for (const path of collectPathCandidates(evidence)) {
+          if (!changes.has(`tool:${path}`)) {
+            changes.set(`evidence:${path}`, { id: `evidence:${path}`, path, status: 'unknown', runId, summary: 'Path referenced by run evidence.', source: 'evidence' });
+          }
+        }
+      }
+
+      const nextChanges = Array.from(changes.values());
+      set({
+        projectChanges: nextChanges.length > 0
+          ? { status: 'ready', changes: nextChanges }
+          : { status: 'empty', changes: [], message: 'No changed files or artifacts reported by the Control Plane yet.' },
+      });
+    } catch (error) {
+      set({ projectChanges: { status: 'error', changes: [], message: error instanceof Error ? error.message : 'Unable to load changes.' } });
     }
   },
 
@@ -572,6 +933,19 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     }
   },
 
+  decidePendingAction: async (runId, confirmationId, decision) => {
+    if (get().server.mode === 'fixture') {
+      throw new Error('Fixture approval is illustrative. Connect to a live Control Plane to decide confirmations.');
+    }
+    await get().client.decideConfirmation(runId, confirmationId, {
+      decision,
+      decidedBy: 'desktop:user',
+      reason: decision === 'approve' ? 'Approved once from Waggle Desktop.' : 'Denied from Waggle Desktop.',
+      metadata: { surface: 'waggle-desktop', scope: 'once' },
+    });
+    await get().refreshPendingActions(runId);
+  },
+
   createWorkbenchRun: async (projectId: string, options) => {
     if (get().server.mode === 'fixture') {
       return 'run_8A9B1';
@@ -580,18 +954,51 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     const runtimeClient = get().client;
     const packageList = await runtimeClient.listAgentPackages(projectId).catch(() => undefined);
     const agentPackageId = options?.agentPackageId ?? extractFirstPackageId(packageList) ?? defaultAgentPackageId;
-    const run = await runtimeClient.createRun({
+    if (options?.sessionId && options.sessionId !== 'sdk') {
+      const run = await runtimeClient.sdk.runs.createForSession({
+        sessionId: options.sessionId,
+        input: {
+          task: options?.task?.trim() || 'Continue this Waggle Desktop task.',
+          surface: 'waggle-desktop',
+          mode: 'direct',
+        },
+        runOptions: {
+          stream: true,
+          idempotencyKey: `waggle-desktop:${projectId}:${options.sessionId}:${Date.now()}`,
+        },
+        metadata: {
+          projectId,
+          featureArea: 'waggle-desktop-reference-client',
+        },
+      });
+      void runtimeClient.sdk.runs.execute(run.id).catch(() => undefined);
+      await get().refreshProjectSessions(projectId);
+      return run.id;
+    }
+
+    const runRequest: CreateProjectRunRequest = {
       projectId,
       agentPackageId,
       actorRef: 'desktop:user',
       input: {
         task: options?.task?.trim() || 'Open this Project Workbench and summarize the current run context for Waggle Desktop.',
         surface: 'waggle-desktop',
+        mode: 'direct',
+      },
+      providerRequest: {
+        reason: 'Waggle Desktop Direct Mode run. ProviderResolver may activate only AgentPackage-declared optional capabilities; ProviderAvailability is candidate input only.',
+      },
+      external: {
+        featureArea: 'waggle-desktop-reference-client',
+        labels: ['direct-mode', 'opencode-like', 'reference-client'],
       },
       idempotencyKey: `waggle-desktop:${projectId}:${Date.now()}`,
-    });
+    };
+
+    const run = await runtimeClient.sdk.runs.create(runRequest);
 
     void runtimeClient.executeRun(run.runId).catch(() => undefined);
+    await get().refreshProjectSessions(projectId);
     return run.runId;
   },
 }));

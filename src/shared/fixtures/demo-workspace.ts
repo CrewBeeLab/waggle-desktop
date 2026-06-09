@@ -1,3 +1,5 @@
+import type { ProviderAvailability, RunProviderSurface } from '@crewbeelab/waggle-sdk/contracts';
+
 export const demoServer = {
   url: 'http://127.0.0.1:8080',
   status: 'connected',
@@ -88,8 +90,13 @@ export const demoCompatibilityCapabilities = [
     status: 'ready',
   },
   {
-    title: 'Provider Surface',
-    description: 'ToolProvider, ContextProvider, CallbackProvider, and ConfirmationBridge are reported by Control Plane when enabled',
+    title: 'ProviderAvailability',
+    description: 'Candidate provider scope only; it never becomes a runtime tool allowlist',
+    status: 'warning',
+  },
+  {
+    title: 'RunProviderSurface',
+    description: 'Run-scoped active provider capability snapshot used by boundary and Tool Proxy',
     status: 'warning',
   },
   {
@@ -98,3 +105,107 @@ export const demoCompatibilityCapabilities = [
     status: 'unavailable',
   },
 ] as const;
+
+export const demoProviderAvailability = [
+  {
+    id: 'availability_project_demo',
+    providerInstallationId: 'install_waggle_builtin_demo',
+    scope: { type: 'project', projectId: demoRunContext.projectId },
+    allowedCapabilities: [
+      'workspace.read',
+      'workspace.search',
+      'workspace.patch',
+      'artifact.created',
+      'evidence.ready',
+    ],
+    status: 'active',
+    createdAt: 'fixture',
+    updatedAt: 'fixture',
+  },
+] satisfies readonly ProviderAvailability[];
+
+export const demoRunProviderSurface = {
+  id: 'surface_8A9B',
+  runId: demoRunContext.runId,
+  projectId: demoRunContext.projectId,
+  sessionId: demoRunContext.sessionId,
+  agentPackageId: 'waggle.reference-client',
+  actorRef: 'desktop:user',
+  providerInstallations: [
+    {
+      installationId: 'install_waggle_builtin_demo',
+      providerId: 'waggle.builtin',
+      providerVersion: '0.8.1',
+      healthAtResolution: 'ok',
+    },
+  ],
+  tools: [
+    {
+      toolName: 'workspace.read',
+      providerId: 'waggle.filesystem',
+      providerInstallationId: 'install_waggle_builtin_demo',
+      inputSchemaHash: 'sha256:fixture-read-input',
+      outputSchemaHash: 'sha256:fixture-read-output',
+      effect: 'read',
+      riskLevel: 'low',
+      defaultDecision: 'allow',
+      confirmationOwner: 'none',
+      idempotencyRequired: false,
+      agentCallable: true,
+    },
+    {
+      toolName: 'workspace.patch',
+      providerId: 'waggle.filesystem',
+      providerInstallationId: 'install_waggle_builtin_demo',
+      inputSchemaHash: 'sha256:fixture-patch-input',
+      outputSchemaHash: 'sha256:fixture-patch-output',
+      effect: 'write',
+      riskLevel: 'medium',
+      defaultDecision: 'ask',
+      confirmationOwner: 'waggle',
+      idempotencyRequired: true,
+      agentCallable: true,
+    },
+  ],
+  contexts: [
+    {
+      contextKey: 'workspace.project_tree',
+      providerId: 'waggle.filesystem',
+      providerInstallationId: 'install_waggle_builtin_demo',
+      type: 'refs',
+      outputSchemaHash: 'sha256:fixture-project-tree',
+      maxItems: 200,
+      freshness: 'run_start',
+      redactionPolicyRef: 'waggle.default',
+      evidencePolicy: 'store_summary_only',
+    },
+  ],
+  callbacks: [
+    {
+      eventType: 'evidence.ready',
+      providerId: 'waggle.builtin',
+      providerInstallationId: 'install_waggle_builtin_demo',
+      endpointRef: 'control-plane-outbox',
+      delivery: 'outbox_retry',
+      schemaHash: 'sha256:fixture-evidence-ready',
+      idempotencyRequired: true,
+    },
+  ],
+  confirmations: [],
+  policyHash: 'sha256:fixture-policy',
+  providerSchemaHash: 'sha256:fixture-provider-schema',
+  resolvedAt: 'fixture',
+  expiresAt: 'fixture',
+  explain: [
+    {
+      code: 'provider_availability_is_candidate_only',
+      level: 'info',
+      message: 'ProviderAvailability is shown as a candidate scope; this RunProviderSurface is the active runtime capability snapshot.',
+    },
+    {
+      code: 'direct_mode_waggle_confirmation',
+      level: 'info',
+      message: 'workspace.patch requires a Waggle Direct Mode ask before Tool Proxy can execute it.',
+    },
+  ],
+} satisfies RunProviderSurface;

@@ -13,10 +13,11 @@
     "dist": "npm run build && electron-builder",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "tsx scripts/verify-v13-alignment.ts"
   },
   "dependencies": {
-    "@crewbeelab/waggle-sdk": "^0.8.0",
+    "@crewbeelab/waggle-sdk": "^0.8.1",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
     "clsx": "^2.1.1",

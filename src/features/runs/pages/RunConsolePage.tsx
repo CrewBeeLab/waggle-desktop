@@ -18,6 +18,7 @@ const taskStatusLabel = (status?: string) => {
 
 const humanizeRunEvent = (type: string) => {
   const normalized = type.toLowerCase();
+  if (normalized.includes('provider') && normalized.includes('surface')) return 'Provider surface resolved';
   if (normalized.includes('boundary')) return 'Scope prepared';
   if (normalized.includes('worker')) return 'Worker started';
   if (normalized.includes('tool') && normalized.includes('started')) return 'Agent used a tool';
@@ -25,6 +26,26 @@ const humanizeRunEvent = (type: string) => {
   if (normalized.includes('evidence')) return 'Audit updated';
   if (normalized.includes('terminal') || normalized.includes('complete')) return 'Task completed';
   return type.replace(/[._-]+/g, ' ');
+};
+
+const jsonRecord = (value: unknown): Record<string, unknown> | undefined => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+};
+
+const jsonString = (value: unknown, fallback = '') => (typeof value === 'string' ? value : fallback);
+
+const confirmationPath = (confirmation: unknown) => {
+  const record = jsonRecord(confirmation);
+  const direct = jsonString(record?.path, jsonString(record?.filePath, jsonString(record?.target)));
+  if (direct) return direct;
+  const payload = jsonRecord(record?.payload);
+  return jsonString(payload?.path, jsonString(payload?.filePath, jsonString(payload?.target, 'pending-change')));
+};
+
+const confirmationSummary = (confirmation: unknown) => {
+  const record = jsonRecord(confirmation);
+  return jsonString(record?.summary, jsonString(record?.requestedAction, 'The agent wants to perform an action that needs your approval.'));
 };
 
 export function RunConsolePage() {
@@ -40,11 +61,21 @@ export function RunConsolePage() {
   const agentPackages = useWaggleRuntimeStore((state) => state.agentPackages);
   const createWorkbenchRun = useWaggleRuntimeStore((state) => state.createWorkbenchRun);
   const refreshPendingActions = useWaggleRuntimeStore((state) => state.refreshPendingActions);
+  const refreshProjectChanges = useWaggleRuntimeStore((state) => state.refreshProjectChanges);
+  const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
   const [liveRunState, setLiveRunState] = useState<RunViewState | null>(null);
   const [liveRunError, setLiveRunError] = useState<string | null>(null);
   const [composerText, setComposerText] = useState('');
   const [creatingRun, setCreatingRun] = useState(false);
   const [runActionError, setRunActionError] = useState<string | null>(null);
+  const isFixture = server.mode === 'fixture';
+  const recentEventTypes = liveRunState?.events.filter((event) => event.kind === 'run_event').map((event) => event.type.toLowerCase()) ?? [];
+  const hasProviderSurface = recentEventTypes.some((type) => type.includes('provider') && type.includes('surface'));
+  const hasBoundary = recentEventTypes.some((type) => type.includes('boundary'));
+  const hasWorker = recentEventTypes.some((type) => type.includes('worker') || type.includes('running'));
+  const needsApproval = (liveRunState?.pendingConfirmations.length ?? 0) > 0 || String(liveRunState?.status ?? '').includes('confirmation');
+  const packageLabel = isFixture ? demoRunContext.packageRef : (agentPackages[0]?.displayName ?? agentPackages[0]?.id ?? 'AgentPackage');
+  const taskTitle = selectedObject.type === 'run' && selectedObject.runId === runId ? `Task ${runId}` : 'Task Console';
 
   useEffect(() => {
     setRunId(runId);
@@ -59,6 +90,10 @@ export function RunConsolePage() {
       setLiveRunState(null);
       setLiveRunError(null);
       return;
+    }
+
+    if (projectId) {
+      void refreshProjectChanges(projectId, runId);
     }
 
     const controller = new AbortController();
@@ -83,7 +118,7 @@ export function RunConsolePage() {
     })();
 
     return () => controller.abort();
-  }, [client, refreshPendingActions, runId, server.mode]);
+  }, [client, projectId, refreshPendingActions, refreshProjectChanges, runId, server.mode]);
 
   const selectToolCall = (toolCallId: string) => {
     if (projectId && sessionId && runId) {
@@ -93,10 +128,23 @@ export function RunConsolePage() {
 
   const isSelected = (toolCallId: string) => selectedObject.type === 'toolCall' && selectedObject.toolCallId === toolCallId;
 
-  const reviewDiff = () => {
+  const reviewDiff = (path = 'src/middleware/auth.ts') => {
     setActiveSidebarTab('changes');
     if (projectId) {
-      setSelectedObject({ type: 'file', projectId, path: 'src/middleware/auth.ts' });
+      setSelectedObject({ type: 'file', projectId, path });
+    }
+  };
+
+  const decideLiveApproval = async (confirmationId: string, decision: 'approve' | 'deny') => {
+    if (!runId) return;
+    setRunActionError(null);
+    try {
+      await decidePendingAction(runId, confirmationId, decision);
+      if (projectId) {
+        await refreshProjectChanges(projectId, runId);
+      }
+    } catch (error) {
+      setRunActionError(error instanceof Error ? error.message : `Unable to ${decision} confirmation.`);
     }
   };
 
@@ -116,6 +164,7 @@ export function RunConsolePage() {
     try {
       const nextRunId = await createWorkbenchRun(projectId, {
         agentPackageId: agentPackages[0]?.id,
+        sessionId: sessionId === 'sdk' ? undefined : sessionId,
         task: composerText,
       });
       setComposerText('');
@@ -149,15 +198,15 @@ export function RunConsolePage() {
       <div className="z-10 flex h-12 flex-shrink-0 items-center justify-between border-b border-wg-border-subtle bg-wg-bg-surface px-5" onClick={(event) => event.stopPropagation()}>
         <div>
           <div className="flex items-center gap-3">
-            <span className="font-medium text-wg-text-primary">Refactor task</span>
+            <span className="font-medium text-wg-text-primary">{isFixture ? 'Refactor task' : taskTitle}</span>
             <span className="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-honey">
               <span className="h-1.5 w-1.5 rounded-full bg-wg-honey" />
-              {taskStatusLabel(liveRunState?.status)}
+              {liveRunState ? taskStatusLabel(liveRunState.status) : isFixture ? taskStatusLabel(undefined) : 'Waiting for events'}
             </span>
           </div>
           <div className="mt-0.5 text-xs text-wg-text-muted">
-            {demoRunContext.packageRef} · {liveRunState ? `${liveRunState.lastSequence} task updates` : 'Preparing scope'}
-            {developerMode && <span className="ml-2 font-mono text-wg-text-faint">run {runId} · {demoRunContext.boundaryId}</span>}
+            {packageLabel} · {liveRunState ? `${liveRunState.lastSequence} task updates` : isFixture ? 'Preparing scope' : 'Waiting for Control Plane events'}
+            {developerMode && <span className="ml-2 font-mono text-wg-text-faint">run {runId}</span>}
           </div>
         </div>
         <button type="button" onClick={() => void cancelRun()} disabled={server.mode === 'fixture'} className="flex items-center gap-1.5 rounded border border-wg-border-subtle bg-transparent px-2.5 py-1.5 text-xs font-medium text-wg-text-muted transition-colors hover:border-wg-danger/35 hover:text-wg-danger disabled:cursor-not-allowed disabled:opacity-50">
@@ -167,11 +216,13 @@ export function RunConsolePage() {
       </div>
 
       <div className="flex h-7 select-none items-center gap-2 border-b border-wg-border-subtle bg-wg-bg-panel px-5 font-mono text-[11px] text-wg-text-muted" onClick={(event) => event.stopPropagation()}>
-        <span className="flex items-center gap-1"><Check size={12} /> Scope prepared</span>
+        <span className={hasBoundary || isFixture ? 'flex items-center gap-1' : 'flex items-center gap-1 text-wg-text-faint'}><Check size={12} /> Scope prepared</span>
         <span className="text-wg-text-faint">→</span>
-        <span className="flex items-center gap-1"><Check size={12} /> Worker started</span>
+        <span className={hasProviderSurface || isFixture ? 'flex items-center gap-1' : 'flex items-center gap-1 text-wg-text-faint'}><Check size={12} /> Provider surface</span>
         <span className="text-wg-text-faint">→</span>
-        <span className="flex items-center gap-1 text-wg-honey"><span className="h-1.5 w-1.5 rounded-full bg-wg-honey" /> Needs approval</span>
+        <span className={hasWorker || isFixture ? 'flex items-center gap-1' : 'flex items-center gap-1 text-wg-text-faint'}><Check size={12} /> Worker started</span>
+        <span className="text-wg-text-faint">→</span>
+        <span className={needsApproval || isFixture ? 'flex items-center gap-1 text-wg-honey' : 'flex items-center gap-1 text-wg-text-faint'}><span className={needsApproval || isFixture ? 'h-1.5 w-1.5 rounded-full bg-wg-honey' : 'h-1.5 w-1.5 rounded-full bg-wg-border-default'} /> Needs approval</span>
       </div>
 
       {(liveRunState || liveRunError) && (
@@ -196,6 +247,34 @@ export function RunConsolePage() {
       <div className="flex-1 space-y-6 overflow-y-auto scroll-smooth p-6">
         {liveRunState && liveRunState.events.length > 0 ? (
           <div className="mx-auto w-full max-w-4xl space-y-3">
+            {liveRunState.pendingConfirmations.length > 0 && (
+              <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
+                <div className="mb-3 text-sm font-medium text-wg-text-primary">Needs approval</div>
+                <div className="space-y-2">
+                  {liveRunState.pendingConfirmations.map((confirmation, index) => {
+                    const record = jsonRecord(confirmation);
+                    const confirmationId = jsonString(record?.id, jsonString(record?.confirmationId, `confirmation-${index}`));
+                    const path = confirmationPath(confirmation);
+                    return (
+                      <div key={confirmationId}>
+                        <ToolCallCard
+                          id={confirmationId}
+                          selected={isSelected(confirmationId)}
+                          mode="ask"
+                          toolName={jsonString(record?.toolName, 'workspace.patch')}
+                          summary={confirmationSummary(confirmation)}
+                          targetLabel={path}
+                          onSelect={selectToolCall}
+                          onReviewDiff={() => reviewDiff(path)}
+                          onApprove={() => void decideLiveApproval(confirmationId, 'approve')}
+                          onDeny={() => void decideLiveApproval(confirmationId, 'deny')}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
               <div className="mb-2 flex items-center justify-between">
                 <div className="text-sm font-medium text-wg-text-primary">Conversation Timeline</div>
@@ -216,7 +295,7 @@ export function RunConsolePage() {
               </div>
             </div>
           </div>
-        ) : (
+        ) : isFixture ? (
           <>
             <div className="mx-auto flex w-full max-w-4xl gap-4">
               <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded border border-wg-border-subtle bg-wg-bg-surface text-[11px] font-medium text-wg-text-muted">U</div>
@@ -256,7 +335,7 @@ export function RunConsolePage() {
                     summary="The agent wants to modify src/middleware/auth.ts."
                     targetLabel="src/middleware/auth.ts"
                     onSelect={selectToolCall}
-                    onReviewDiff={reviewDiff}
+                    onReviewDiff={() => reviewDiff('src/middleware/auth.ts')}
                     onApprove={() => decideFixtureApproval('approve')}
                     onDeny={() => decideFixtureApproval('deny')}
                   />
@@ -264,6 +343,10 @@ export function RunConsolePage() {
               </div>
             </div>
           </>
+        ) : (
+          <div className="mx-auto w-full max-w-4xl rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-5 text-sm text-wg-text-muted">
+            {liveRunError ? 'Live task updates are unavailable. Open Doctor for connection details.' : 'Waiting for live run events from the Control Plane. No conversation, tool activity, or approval has been reported yet.'}
+          </div>
         )}
       </div>
 

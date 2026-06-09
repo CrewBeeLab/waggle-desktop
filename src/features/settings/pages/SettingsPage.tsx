@@ -174,6 +174,10 @@ export function SettingsPage() {
               <div className="text-sm text-wg-text-secondary">Waggle Desktop may show tool/path/diff risk asks; product-owned business confirmations remain outside this Desktop UI.</div>
             </div>
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+              <div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted"><Plug size={13} /> Dynamic provider surface</div>
+              <div className="text-sm text-wg-text-secondary">ProviderAvailability is candidate scope only. Tool Proxy uses the run-scoped RunProviderSurface plus RunPermissionBoundary.</div>
+            </div>
+            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
               <div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted"><Cpu size={13} /> Thin shell</div>
               <div className="text-sm text-wg-text-secondary">Renderer uses SDK HTTP/SSE only. Electron is limited to server profiles, safe token storage, dialogs, notifications, and P1 sidecar seams.</div>
             </div>
@@ -192,6 +196,10 @@ export function SettingsPage() {
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
               <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Evidence association</div>
               <div className="text-sm text-wg-text-secondary">Developer views can show BusinessEffectProposal, ProductConfirmationDecision, ProductCommitResult, callbacks, and audit links for product integration debugging.</div>
+            </div>
+            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+              <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Proposal-commit split</div>
+              <div className="text-sm text-wg-text-secondary">Agent output remains a proposal. Product Backend performs deterministic commit and reports ProductCommitRecord for evidence linkage.</div>
             </div>
           </div>
           {!developerMode && <p className="mt-3 text-xs text-wg-text-muted">Turn on Developer Mode to inspect raw reference records. Keep ordinary product UX at business language level.</p>}

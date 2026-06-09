@@ -17,7 +17,7 @@ function InitialRedirect() {
   }
 
   if (firstProject.origin === 'sdk') {
-    return <Navigate to="/start" replace />;
+    return <Navigate to={`/workbench/${firstProject.id}`} replace />;
   }
 
   return <Navigate to={`/workbench/${firstProject.id}/session/sess_2/run/run_8A9B1`} replace />;

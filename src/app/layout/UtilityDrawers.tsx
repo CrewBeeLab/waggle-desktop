@@ -143,9 +143,14 @@ function DiagnosticsDrawer() {
       keywords: ['capability', 'capabilitybinding'],
     },
     {
-      title: 'Provider surface',
-      description: 'ToolProvider, ContextProvider, CallbackProvider, and ConfirmationBridge readiness.',
-      keywords: ['provider', 'toolprovider', 'contextprovider', 'callback', 'confirmationbridge'],
+      title: 'ProviderAvailability',
+      description: 'Candidate provider scope is resolver input only, never a runtime tool allowlist.',
+      keywords: ['provideravailability', 'provider_availability', 'availability', 'provider'],
+    },
+    {
+      title: 'RunProviderSurface',
+      description: 'Run-scoped active Provider capability snapshot referenced by RunPermissionBoundary.',
+      keywords: ['runprovidersurface', 'provider_surface', 'surface', 'providerresolver'],
     },
     {
       title: 'Business effect evidence',
