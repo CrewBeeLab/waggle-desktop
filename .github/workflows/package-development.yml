@@ -1,0 +1,64 @@
+name: Package development builds
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  package-development:
+    name: Development package (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            arch: x64
+            artifact-path: release/win-unpacked/**
+          - name: macos-arm64
+            os: macos-latest
+            arch: arm64
+            artifact-path: release/mac-arm64/**
+          - name: linux-x64
+            os: ubuntu-latest
+            arch: x64
+            artifact-path: release/linux-unpacked/**
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Linux packaging dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libarchive-tools libopenjp2-tools rpm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run diagnostics and tests
+        run: npm run lint && npm test
+
+      - name: Build development package
+        run: npm run package:development
+        env:
+          npm_config_arch: ${{ matrix.arch }}
+
+      - name: Upload development package
+        uses: actions/upload-artifact@v4
+        with:
+          name: waggle-desktop-development-${{ matrix.name }}
+          path: ${{ matrix.artifact-path }}
+          if-no-files-found: error
+          retention-days: 14

@@ -2,18 +2,30 @@
   "name": "waggle-desktop",
   "private": true,
   "version": "0.0.0",
+  "description": "Waggle Desktop reference client and Direct Mode agent workbench.",
+  "author": "CrewBeeLab",
   "type": "module",
   "main": "dist-electron/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
     "dev:web": "vite --port=3000 --host=0.0.0.0",
+    "ci": "npm run typecheck && npm test && npm run build && npm run build:web",
     "build": "electron-vite build",
     "build:web": "vite build",
-    "package": "npm run build && electron-builder --dir",
-    "dist": "npm run build && electron-builder",
+    "package": "npm run package:development",
+    "package:development": "npm run build && electron-builder --dir --publish=never",
+    "package:development:win": "npm run build && electron-builder --win --dir --publish=never",
+    "package:development:mac": "npm run build && electron-builder --mac --dir --publish=never",
+    "package:development:linux": "npm run build && electron-builder --linux --dir --publish=never",
+    "package:release": "npm run build && electron-builder --publish=never",
+    "package:release:win": "npm run build && electron-builder --win nsis --publish=never",
+    "package:release:mac": "npm run build && electron-builder --mac dmg zip --publish=never",
+    "package:release:linux": "npm run build && electron-builder --linux AppImage deb --publish=never",
+    "dist": "npm run package:release",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit",
+    "clean": "node scripts/clean.mjs",
+    "typecheck": "tsc --noEmit",
+    "lint": "npm run typecheck",
     "test": "tsx scripts/verify-v13-alignment.ts"
   },
   "dependencies": {
@@ -45,6 +57,7 @@
   "build": {
     "appId": "ai.waggle.desktop",
     "productName": "Waggle Desktop",
+    "artifactName": "waggle-desktop-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "release"
     },
@@ -54,6 +67,7 @@
     ],
     "asar": true,
     "mac": {
+      "identity": null,
       "target": [
         "dmg",
         "zip"
@@ -64,7 +78,16 @@
         "nsis"
       ]
     },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Waggle Desktop"
+    },
     "linux": {
+      "category": "Development",
       "target": [
         "AppImage",
         "deb"

@@ -14,6 +14,14 @@ const packageJson = JSON.parse(await readProjectFile('package.json')) as {
 
 assert.equal(packageJson.dependencies?.['@crewbeelab/waggle-sdk'], '^0.8.1');
 assert.equal(packageJson.scripts?.test, 'tsx scripts/verify-v13-alignment.ts');
+assert.equal(packageJson.scripts?.ci, 'npm run typecheck && npm test && npm run build && npm run build:web');
+assert.equal(packageJson.scripts?.clean, 'node scripts/clean.mjs');
+assert.equal(packageJson.scripts?.typecheck, 'tsc --noEmit');
+assert.equal(packageJson.scripts?.['package:development'], 'npm run build && electron-builder --dir --publish=never');
+assert.equal(packageJson.scripts?.['package:release'], 'npm run build && electron-builder --publish=never');
+assert.ok(packageJson.scripts?.['package:release:win']?.includes('--win nsis'));
+assert.ok(packageJson.scripts?.['package:release:mac']?.includes('--mac dmg zip'));
+assert.ok(packageJson.scripts?.['package:release:linux']?.includes('--linux AppImage deb'));
 
 assert.equal(demoProviderAvailability[0]?.scope.type, 'project');
 assert.ok(demoProviderAvailability[0]?.allowedCapabilities?.includes('workspace.patch'));
@@ -63,6 +71,18 @@ assert.doesNotMatch(inspector, /<div className="text-sm font-medium text-wg-hone
 
 const app = await readProjectFile('src/app/App.tsx');
 assert.match(app, /firstProject\.origin === 'sdk'[\s\S]*workbench\/\$\{firstProject\.id\}/);
+
+const ciWorkflow = await readProjectFile('.github/workflows/ci.yml');
+const developmentWorkflow = await readProjectFile('.github/workflows/package-development.yml');
+const releaseWorkflow = await readProjectFile('.github/workflows/release.yml');
+const cicdDocs = await readProjectFile('docs/cicd.md');
+assert.match(ciWorkflow, /npm run ci/);
+assert.match(developmentWorkflow, /npm run package:development/);
+assert.match(developmentWorkflow, /upload-artifact@v4/);
+assert.match(releaseWorkflow, /npm run package:release/);
+assert.match(releaseWorkflow, /softprops\/action-gh-release@v2/);
+assert.match(cicdDocs, /Development package artifacts/);
+assert.match(cicdDocs, /Release package artifacts/);
 
 const rendererFiles = [
   'src/app/layout/ContextualInspector.tsx',
