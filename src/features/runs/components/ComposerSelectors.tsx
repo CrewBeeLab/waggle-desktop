@@ -1,5 +1,5 @@
 import { Bot, Brain, ChevronDown } from 'lucide-react';
-import { ModelSelectorPopover } from '@/app/layout/ModelControls';
+import { ModelSelectorPopover } from '@/features/models/components/ModelProviderControls';
 import { useUIStore, type ReasoningEffort } from '@/app/state/ui-store';
 
 const reasoningOptions: Array<{ id: ReasoningEffort; label: string; description: string }> = [

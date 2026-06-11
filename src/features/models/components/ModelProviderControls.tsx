@@ -1,32 +1,15 @@
 import { useMemo, useState } from 'react';
 import { Check, ChevronDown, Plus, SlidersHorizontal } from 'lucide-react';
-import { useUIStore, type ModelProviderKind, type ModelProviderViewModel } from '@/app/state/ui-store';
+import { useUIStore } from '@/app/state/ui-store';
+import { formatSelectedModelLabel, maskCredentialFingerprint, modelProviderKindLabels, type ModelProviderKind, type ModelProviderViewModel } from '@/features/models/model-provider-catalog';
 import { cn } from '@/shared/lib/cn';
-
-const providerKindLabels: Record<ModelProviderKind, string> = {
-  openai: 'OpenAI',
-  anthropic: 'Anthropic',
-  google: 'Google',
-  openrouter: 'OpenRouter',
-  'github-copilot': 'GitHub Copilot',
-  ollama: 'Ollama',
-  'openai-compatible': 'Custom OpenAI-compatible',
-};
-
-const fingerprintKey = (value: string) => {
-  const trimmed = value.trim();
-  return trimmed ? `••••${trimmed.slice(-4)}` : undefined;
-};
 
 export function useSelectedModelLabel() {
   const modelProviders = useUIStore((state) => state.modelProviders);
   const selectedModel = useUIStore((state) => state.selectedModel);
 
   return useMemo(() => {
-    const provider = modelProviders.find((item) => item.id === selectedModel.providerId);
-    const model = provider?.models.find((item) => item.modelId === selectedModel.modelId);
-    if (!provider || !model) return 'No model configured';
-    return `${provider.name} · ${model.displayName}`;
+    return formatSelectedModelLabel(modelProviders, selectedModel);
   }, [modelProviders, selectedModel.modelId, selectedModel.providerId]);
 }
 
@@ -120,7 +103,7 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
   );
 }
 
-export function ConnectProviderDialog() {
+export function ConnectModelProviderDialog() {
   const open = useUIStore((state) => state.connectProviderOpen);
   const setOpen = useUIStore((state) => state.setConnectProviderOpen);
   const upsertModelProvider = useUIStore((state) => state.upsertModelProvider);
@@ -136,11 +119,11 @@ export function ConnectProviderDialog() {
   const saveProvider = () => {
     const provider: ModelProviderViewModel = {
       id: providerId,
-      name: displayName.trim() || providerKindLabels[kind],
+      name: displayName.trim() || modelProviderKindLabels[kind],
       kind,
       status: kind === 'ollama' ? 'local' : 'connected',
       baseURL: baseURL.trim() || undefined,
-      keyFingerprint: fingerprintKey(apiKey),
+      keyFingerprint: maskCredentialFingerprint(apiKey),
       models: [
         { providerId, modelId: kind === 'ollama' ? 'llama3.1' : 'gpt-5.5', displayName: kind === 'ollama' ? 'llama3.1' : 'GPT-5.5', supportsReasoning: kind !== 'ollama', supportsTools: true },
         { providerId, modelId: kind === 'ollama' ? 'qwen2.5-coder' : 'gpt-5.5-mini', displayName: kind === 'ollama' ? 'qwen2.5-coder' : 'GPT-5.5 mini', supportsReasoning: false, supportsTools: true },
@@ -163,8 +146,8 @@ export function ConnectProviderDialog() {
         </div>
         <div className="grid gap-3">
           <label className="text-xs text-wg-text-muted">Provider type
-            <select value={kind} onChange={(event) => { const next = event.target.value as ModelProviderKind; setKind(next); setDisplayName(providerKindLabels[next]); setBaseURL(next === 'ollama' ? 'http://localhost:11434/v1' : next === 'openai-compatible' ? '' : baseURL); }} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary">
-              {Object.entries(providerKindLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            <select value={kind} onChange={(event) => { const next = event.target.value as ModelProviderKind; setKind(next); setDisplayName(modelProviderKindLabels[next]); setBaseURL(next === 'ollama' ? 'http://localhost:11434/v1' : next === 'openai-compatible' ? '' : baseURL); }} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary">
+              {Object.entries(modelProviderKindLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
             </select>
           </label>
           <label className="text-xs text-wg-text-muted">Display name

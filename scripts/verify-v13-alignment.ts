@@ -49,27 +49,31 @@ assert.doesNotMatch(runtimeStore, /policyOverrides/);
 assert.doesNotMatch(runtimeStore, /kind:\s*['"](?:coding_project|managed_project)/);
 assert.doesNotMatch(runtimeStore, /source:\s*{\s*type:/);
 
-const projectSidebar = await readProjectFile('src/features/workbench/components/ProjectSidebar.tsx');
-assert.match(projectSidebar, /refreshProjectFiles/);
-assert.match(projectSidebar, /refreshProjectChanges/);
-assert.match(projectSidebar, /Project Files/);
-assert.match(projectSidebar, /Search files/);
-assert.match(projectSidebar, /setActiveInspectorTab\(change \? 'diff' : 'file'\)/);
-assert.doesNotMatch(projectSidebar, /Teams \/ Agents/);
-assert.doesNotMatch(projectSidebar, /New Session/);
-assert.doesNotMatch(projectSidebar, /<GitPullRequest size=\{14\} \/> Changes/);
-assert.doesNotMatch(projectSidebar, /demoSessions|demoFiles/);
+const projectFilesPane = await readProjectFile('src/features/workbench/components/ProjectFilesPane.tsx');
+assert.match(projectFilesPane, /refreshProjectFiles/);
+assert.match(projectFilesPane, /refreshProjectChanges/);
+assert.match(projectFilesPane, /Project Files/);
+assert.match(projectFilesPane, /Search files/);
+assert.match(projectFilesPane, /setActiveInspectorTab\(change \? 'diff' : 'file'\)/);
+assert.doesNotMatch(projectFilesPane, /Teams \/ Agents/);
+assert.doesNotMatch(projectFilesPane, /New Session/);
+assert.doesNotMatch(projectFilesPane, /<GitPullRequest size=\{14\} \/> Changes/);
+assert.doesNotMatch(projectFilesPane, /demoSessions|demoFiles/);
+
+const uiStore = await readProjectFile('src/app/state/ui-store.ts');
+assert.doesNotMatch(uiStore, /ActivityId/);
+assert.doesNotMatch(uiStore, /activeSidebarTab/);
 
 const appShell = await readProjectFile('src/app/layout/AppShell.tsx');
 assert.doesNotMatch(appShell, /ActivityRail/);
 
-const topBar = await readProjectFile('src/app/layout/TopBar.tsx');
-assert.match(topBar, /sessions\.find/);
-assert.match(topBar, /New Session/);
-assert.match(topBar, /createProjectSession/);
-assert.match(topBar, /ModelSelectorPopover/);
-assert.match(topBar, /Command palette is coming soon/);
-assert.doesNotMatch(topBar, /demoSessions|demoFiles/);
+const topCommandBar = await readProjectFile('src/app/layout/TopCommandBar.tsx');
+assert.match(topCommandBar, /sessions\.find/);
+assert.match(topCommandBar, /New Session/);
+assert.match(topCommandBar, /createProjectSession/);
+assert.match(topCommandBar, /ModelSelectorPopover/);
+assert.match(topCommandBar, /Command palette is coming soon/);
+assert.doesNotMatch(topCommandBar, /demoSessions|demoFiles/);
 
 const runConsole = await readProjectFile('src/features/runs/pages/RunConsolePage.tsx');
 assert.match(runConsole, /pendingConfirmations/);
@@ -96,11 +100,15 @@ assert.doesNotMatch(inspector, /id: 'changes'/);
 assert.doesNotMatch(inspector, /Read files in this Project/);
 assert.doesNotMatch(inspector, /<div className="text-sm font-medium text-wg-honey">Waiting for approval<\/div>/);
 
-const modelControls = await readProjectFile('src/app/layout/ModelControls.tsx');
-assert.match(modelControls, /ConnectProviderDialog/);
-assert.match(modelControls, /ModelSettingsPopover/);
-assert.match(modelControls, /Search models/);
-assert.match(modelControls, /API keys stay out of ordinary logs/);
+const modelProviderControls = await readProjectFile('src/features/models/components/ModelProviderControls.tsx');
+assert.match(modelProviderControls, /ConnectModelProviderDialog/);
+assert.match(modelProviderControls, /ModelSettingsPopover/);
+assert.match(modelProviderControls, /Search models/);
+assert.match(modelProviderControls, /API keys stay out of ordinary logs/);
+
+const modelProviderCatalog = await readProjectFile('src/features/models/model-provider-catalog.ts');
+assert.match(modelProviderCatalog, /defaultModelProviders/);
+assert.match(modelProviderCatalog, /formatSelectedModelLabel/);
 
 const composerSelectors = await readProjectFile('src/features/runs/components/ComposerSelectors.tsx');
 assert.match(composerSelectors, /Coding-Leader/);
@@ -140,9 +148,9 @@ assert.match(cicdDocs, /Release package artifacts/);
 const rendererFiles = [
   'src/app/layout/ContextualInspector.tsx',
   'src/features/runs/pages/RunConsolePage.tsx',
-  'src/features/workbench/components/ProjectSidebar.tsx',
-  'src/app/layout/TopBar.tsx',
-  'src/app/layout/ModelControls.tsx',
+  'src/features/workbench/components/ProjectFilesPane.tsx',
+  'src/app/layout/TopCommandBar.tsx',
+  'src/features/models/components/ModelProviderControls.tsx',
   'src/features/runs/components/ComposerSelectors.tsx',
   'src/features/workbench/pages/EmptyWorkbenchPage.tsx',
   'src/features/settings/pages/SettingsPage.tsx',

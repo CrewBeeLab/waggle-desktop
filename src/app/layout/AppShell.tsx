@@ -1,9 +1,9 @@
 import { Outlet, useLocation } from 'react-router-dom';
 import { ContextualInspector } from '@/app/layout/ContextualInspector';
 import { StatusBar } from '@/app/layout/StatusBar';
-import { TopBar } from '@/app/layout/TopBar';
+import { TopCommandBar } from '@/app/layout/TopCommandBar';
 import { UtilityDrawers } from '@/app/layout/UtilityDrawers';
-import { ConnectProviderDialog, ModelSettingsPopover } from '@/app/layout/ModelControls';
+import { ConnectModelProviderDialog, ModelSettingsPopover } from '@/features/models/components/ModelProviderControls';
 
 export function AppShell() {
   const location = useLocation();
@@ -11,7 +11,7 @@ export function AppShell() {
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-wg-bg-app text-wg-text-primary">
-      <TopBar />
+      <TopCommandBar />
       <div className="flex flex-1 overflow-hidden">
         <main className="relative flex flex-1 overflow-hidden bg-wg-bg-app">
           <div className="relative flex-1 overflow-hidden">
@@ -22,7 +22,7 @@ export function AppShell() {
       </div>
       {isWorkbench && <StatusBar />}
       <UtilityDrawers />
-      <ConnectProviderDialog />
+      <ConnectModelProviderDialog />
       <ModelSettingsPopover />
     </div>
   );

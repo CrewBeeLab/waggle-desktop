@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { Activity, ChevronDown, ChevronRight, Code2, Hexagon, Plus, Search, Settings, ShieldQuestion } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
-import { ModelSelectorPopover } from '@/app/layout/ModelControls';
+import { ModelSelectorPopover } from '@/features/models/components/ModelProviderControls';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
-export function TopBar() {
+export function TopCommandBar() {
   const navigate = useNavigate();
   const selectedProjectId = useUIStore((state) => state.selectedProjectId);
   const selectedRunId = useUIStore((state) => state.selectedRunId);

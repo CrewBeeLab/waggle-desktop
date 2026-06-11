@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Outlet, useParams } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
-import { ProjectSidebar } from '@/features/workbench/components/ProjectSidebar';
+import { ProjectFilesPane } from '@/features/workbench/components/ProjectFilesPane';
 
 export function WorkbenchPage() {
   const { projectId } = useParams();
@@ -14,7 +14,7 @@ export function WorkbenchPage() {
 
   return (
     <div className="flex h-full w-full">
-      <ProjectSidebar />
+      <ProjectFilesPane />
       <div className="flex min-w-0 flex-1 flex-col bg-wg-bg-app">
         <Outlet />
       </div>

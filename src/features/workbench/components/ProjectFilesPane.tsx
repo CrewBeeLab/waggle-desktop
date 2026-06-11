@@ -5,7 +5,7 @@ import { useUIStore } from '@/app/state/ui-store';
 import { cn } from '@/shared/lib/cn';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
-export function ProjectSidebar() {
+export function ProjectFilesPane() {
   const { projectId } = useParams();
   const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
   const selectedRunId = useUIStore((state) => state.selectedRunId);

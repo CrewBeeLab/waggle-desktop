@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BookOpen, CheckCircle2, Code2, Cpu, Database, KeyRound, Plug, Server, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
-import { ModelSelectorPopover, useSelectedModelLabel } from '@/app/layout/ModelControls';
+import { ModelSelectorPopover, useSelectedModelLabel } from '@/features/models/components/ModelProviderControls';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 interface DesktopDiagnosticsView {

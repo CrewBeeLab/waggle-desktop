@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, MessageSquarePlus } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useSelectedModelLabel } from '@/app/layout/ModelControls';
+import { useSelectedModelLabel } from '@/features/models/components/ModelProviderControls';
 import { useUIStore } from '@/app/state/ui-store';
 import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';

@@ -3,7 +3,7 @@ import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Check, Send, StopCircle } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
-import { useSelectedModelLabel } from '@/app/layout/ModelControls';
+import { useSelectedModelLabel } from '@/features/models/components/ModelProviderControls';
 import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors';
 import { ToolCallCard } from '@/features/runs/components/ToolCallCard';
 import { demoRunContext } from '@/shared/fixtures/demo-workspace';
