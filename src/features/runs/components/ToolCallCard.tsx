@@ -53,18 +53,20 @@ function ToolActivityRow({ selected, label, target, status, durationMs, onOpenDe
         onOpenDetails();
       }}
       className={cn(
-        'group flex w-full items-center gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors',
-        selected ? 'border-wg-border-strong bg-wg-bg-surface' : 'border-wg-border-subtle bg-wg-bg-app/40 hover:border-wg-border-default hover:bg-wg-bg-surface/60',
+        'group flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-all',
+        selected ? 'bg-wg-bg-surface ring-1 ring-wg-border-default' : 'hover:bg-wg-bg-surface/50'
       )}
     >
-      <Check size={13} className="text-wg-success" />
+      <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-wg-bg-surface border border-wg-border-subtle">
+        <Check size={11} className="text-wg-success" />
+      </div>
       <span className="font-medium text-wg-text-secondary">{label}</span>
-      {target && <span className="min-w-0 truncate font-mono text-[11px] text-wg-text-muted">· {target}</span>}
-      <span className="ml-auto flex flex-shrink-0 items-center gap-1 font-mono text-[10px] text-wg-text-faint">
-        {status === 'running' ? <Clock size={11} /> : null}
+      {target && <span className="min-w-0 truncate font-mono text-[11.5px] text-wg-text-muted">{target}</span>}
+      <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-wg-text-faint">
+        {status === 'running' ? <Clock size={12} /> : null}
         {durationMs ? `${durationMs}ms` : status}
       </span>
-      <ChevronRight size={12} className="text-wg-text-faint opacity-0 transition-opacity group-hover:opacity-100" />
+      <ChevronRight size={14} className="text-wg-text-faint opacity-0 transition-opacity group-hover:opacity-100" />
     </button>
   );
 }
@@ -73,56 +75,61 @@ function ApprovalCard({ selected, title, summary, affectedFiles = [], riskText, 
   return (
     <div
       className={cn(
-        'rounded-lg border bg-wg-bg-surface p-3 transition-colors',
-        selected ? 'border-wg-honey/50' : 'border-wg-honey/25',
+        'relative rounded-xl border p-4 transition-all bg-wg-bg-panel/50 overflow-hidden',
+        selected ? 'border-wg-honey/60 shadow-sm shadow-wg-honey/10' : 'border-wg-border-subtle hover:border-wg-border-default'
       )}
       onClick={(event) => {
         event.stopPropagation();
         onOpenDetails();
       }}
     >
-      <div className="mb-2 flex items-start justify-between gap-3">
+      <div className="absolute left-0 top-0 bottom-0 w-1 bg-gradient-to-b from-wg-honey to-wg-honey/30"></div>
+      
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-3 pl-1">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 text-sm font-medium text-wg-text-primary">
-            <ShieldQuestion size={14} className="text-wg-honey" />
+          <div className="flex items-center gap-2 text-sm font-semibold text-wg-text-primary">
+            <ShieldQuestion size={16} className="text-wg-honey" />
             {title}
           </div>
-          <p className="mt-1 text-xs leading-relaxed text-wg-text-muted">{summary}</p>
+          <p className="mt-1 text-[13px] leading-relaxed text-wg-text-secondary">{summary}</p>
         </div>
-        <span className="badge-ask flex-shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider">Needs approval</span>
+        <span className="flex items-center gap-1.5 rounded-full bg-wg-honey/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-wg-honey border border-wg-honey/20">
+          <span className="h-1.5 w-1.5 rounded-full bg-wg-honey animate-pulse" />
+          Needs approval
+        </span>
       </div>
 
       {affectedFiles.length > 0 && (
-        <div className="mb-2 space-y-1">
+        <div className="mb-4 space-y-1.5 pl-1">
           {affectedFiles.map((file) => (
-            <div key={file} className="rounded border border-wg-border-subtle bg-wg-bg-app px-2 py-1 font-mono text-[11px] text-wg-text-secondary">
+            <div key={file} className="rounded-md border border-wg-border-subtle bg-wg-bg-surface px-2.5 py-1.5 font-mono text-[11px] text-wg-text-secondary">
               {file}
             </div>
           ))}
         </div>
       )}
 
-      {riskText && <p className="mb-3 text-xs leading-relaxed text-wg-text-muted">{riskText}</p>}
+      {riskText && <p className="mb-4 pl-1 text-[12px] leading-relaxed text-wg-text-muted">{riskText}</p>}
 
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-3 pl-1">
         <button
           type="button"
           onClick={(event) => {
             event.stopPropagation();
             onReviewDiff();
           }}
-          className="rounded border border-wg-border-default bg-wg-bg-panel px-3 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary"
+          className="rounded-md bg-wg-bg-surface px-3 py-1.5 text-xs font-medium text-wg-text-secondary transition-all hover:bg-wg-bg-elevated hover:text-wg-text-primary ring-1 ring-wg-border-subtle hover:ring-wg-border-default"
         >
           Review diff
         </button>
-        <div className="ml-auto flex gap-2">
+        <div className="flex gap-2.5">
           <button
             type="button"
             onClick={(event) => {
               event.stopPropagation();
               onDeny();
             }}
-            className="rounded border border-wg-border-default bg-transparent px-3 py-1.5 text-xs font-medium text-wg-text-muted transition-colors hover:border-wg-danger/40 hover:text-wg-danger"
+            className="rounded-md px-3 py-1.5 text-xs font-medium text-wg-text-muted transition-colors hover:bg-wg-danger/10 hover:text-wg-danger"
           >
             Deny
           </button>
@@ -132,7 +139,7 @@ function ApprovalCard({ selected, title, summary, affectedFiles = [], riskText, 
               event.stopPropagation();
               onApprove();
             }}
-            className="rounded border border-wg-honey/35 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15"
+            className="rounded-md bg-wg-honey px-3 py-1.5 text-xs font-semibold text-[#1a1510] transition-colors hover:bg-wg-honey-soft shadow-sm shadow-wg-honey/20"
           >
             Approve once
           </button>
@@ -163,7 +170,7 @@ export function ToolCallCard({ id, selected, mode, toolName, summary, targetLabe
   return (
     <ApprovalCard
       selected={selected}
-      title="Approve file modification?"
+      title="Approve file modification"
       summary={summary || 'The agent wants to modify project files.'}
       affectedFiles={target ? [target] : undefined}
       riskText="This will change project files. Review the diff before approving."

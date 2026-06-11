@@ -57,21 +57,20 @@ export function TopCommandBar() {
   };
 
   return (
-    <div className="drag-region flex h-11 flex-shrink-0 select-none items-center justify-between border-b border-wg-border-subtle bg-wg-bg-shell px-3">
-      <div className="flex min-w-0 items-center gap-2.5 text-sm">
-        <Link to="/start" className="flex items-center gap-2 text-wg-text-secondary transition-colors hover:text-wg-text-primary" title="Open start window">
-          <span className="flex h-5 w-5 items-center justify-center rounded border border-wg-border-default bg-wg-bg-surface">
-            <Hexagon size={13} className="text-wg-text-muted" />
+    <div className="drag-region flex h-11 flex-shrink-0 select-none items-center justify-between border-b border-wg-border-subtle bg-wg-bg-app px-4 backdrop-blur-md">
+      <div className="flex min-w-0 items-center gap-3 text-sm">
+        <Link to="/start" className="flex items-center gap-2 text-wg-text-primary transition-opacity hover:opacity-80" title="Open start window">
+          <span className="flex h-5 w-5 items-center justify-center rounded-[5px] bg-gradient-to-b from-wg-bg-surface to-wg-bg-panel border border-wg-border-subtle shadow-sm">
+            <Hexagon size={12} className="text-wg-honey" />
           </span>
-          <span className="font-medium tracking-tight">Waggle</span>
+          <span className="font-semibold tracking-tight text-[13px]">Waggle</span>
         </Link>
 
         {selectedProject ? (
           <>
             <ChevronRight size={14} className="text-wg-text-faint" />
-            <Link to="/start" className="flex min-w-0 items-center gap-1.5 rounded border border-transparent px-1.5 py-1 transition-colors hover:border-wg-border-subtle hover:bg-wg-bg-surface">
-              <span className="truncate font-medium text-wg-text-secondary">{selectedProject.name}</span>
-              <ChevronDown size={12} className="text-wg-text-faint" />
+            <Link to="/start" className="flex min-w-0 items-center gap-1.5 rounded-md border border-transparent px-2 py-1 transition-colors hover:bg-wg-bg-surface">
+              <span className="truncate font-medium text-[13px] text-wg-text-secondary">{selectedProject.name}</span>
             </Link>
             <ChevronRight size={14} className="text-wg-text-faint" />
             <div className="relative">

@@ -140,146 +140,136 @@ export function GatewayPage() {
   };
 
   return (
-    <div className="relative flex h-full items-center justify-center p-8">
-      <div className="z-10 grid w-full max-w-5xl grid-cols-2 gap-12">
-        <div className="flex flex-col justify-center">
-          <div className="mb-6 flex items-center gap-4">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-wg-border-default bg-wg-bg-surface">
-              <Hexagon size={20} className="text-wg-text-muted" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-medium tracking-tight">Start Window</h1>
-              <p className="text-sm text-wg-text-secondary">Open a Project Workbench and run agents within trusted boundaries.</p>
-            </div>
+    <div className="relative flex h-full items-center justify-center p-8 bg-wg-bg-app">
+      <div className="z-10 flex w-full max-w-[800px] flex-col gap-10">
+        <div className="flex flex-col items-center justify-center text-center">
+          <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-2xl border border-wg-border-subtle bg-gradient-to-b from-wg-bg-surface to-wg-bg-panel shadow-lg">
+            <Hexagon size={32} className="text-wg-honey drop-shadow-sm" />
           </div>
+          <h1 className="text-3xl font-semibold tracking-tight text-wg-text-primary">Waggle Desktop</h1>
+          <p className="mt-3 max-w-md text-sm text-wg-text-secondary leading-relaxed">
+            Open a Project Workbench to run powerful agents within trusted local boundaries.
+          </p>
+        </div>
 
-          <div className="relative mt-4 overflow-hidden rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5">
-            <h3 className="mb-4 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-text-secondary">
-              <Globe size={14} /> Connection Profile
-            </h3>
-
-            <div className="space-y-3">
-              <div>
-                <label className="mb-1 block text-[11px] text-wg-text-muted">Server URL</label>
-                <input
-                  type="text"
-                  value={serverUrlDraft}
-                  onChange={(event) => setServerUrlDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      void reconnect();
-                    }
-                  }}
-                  className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-1.5 font-mono text-xs text-wg-text-primary transition-all focus:border-wg-honey focus:outline-none"
-                />
-                <p className="mt-1 text-[11px] text-wg-text-muted">Saved locally in this Desktop client; all SDK calls use this HTTP/SSE endpoint.</p>
-              </div>
-
-              <div>
-                <label className="mb-1 flex items-center gap-1.5 text-[11px] text-wg-text-muted">
-                  <KeyRound size={12} /> Bearer token
-                </label>
-                <input
-                  type="password"
-                  value={tokenDraft}
-                  placeholder={tokenStatus === 'stored' ? 'Stored token loaded' : 'Optional Control Plane token'}
-                  onChange={(event) => setTokenDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      void reconnect();
-                    }
-                  }}
-                  className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-1.5 font-mono text-xs text-wg-text-primary transition-all focus:border-wg-honey focus:outline-none"
-                />
-                <p className="mt-1 text-[11px] text-wg-text-muted">
-                  {window.waggleDesktop
-                    ? tokenStatus === 'stored'
-                      ? 'Stored through Electron safeStorage; leave blank and save to clear it.'
-                      : 'Stored through Electron safeStorage when Save & Connect is used.'
-                    : 'Web preview keeps this token in memory only; it is not written to localStorage.'}
-                </p>
-              </div>
-
-              <div className="flex items-center justify-between gap-3 pt-2">
-                <span className={server.status === 'connected' ? 'flex items-center gap-1.5 text-xs font-medium text-wg-text-muted' : 'flex items-center gap-1.5 text-xs font-medium text-wg-honey'}>
+        <div className="grid grid-cols-5 gap-6">
+          <div className="col-span-2 space-y-4">
+            <div className="flex flex-col rounded-xl border border-wg-border-subtle bg-wg-bg-panel/50 overflow-hidden backdrop-blur-sm">
+              <div className="border-b border-wg-border-subtle bg-wg-bg-surface/50 px-4 py-3 flex items-center justify-between">
+                <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-wg-text-secondary">
+                  <Globe size={14} /> Connection
+                </h3>
+                <span className={server.status === 'connected' ? 'flex items-center gap-1.5 text-[10px] font-medium text-wg-success uppercase tracking-wider' : 'flex items-center gap-1.5 text-[10px] font-medium text-wg-honey uppercase tracking-wider'}>
                   <span className={server.status === 'connected' ? 'h-1.5 w-1.5 rounded-full bg-wg-success' : 'h-1.5 w-1.5 rounded-full bg-wg-honey'} />
-                  {server.status === 'connected' ? 'Connected to Control Plane' : 'Using SDK fixture fallback'}
+                  {server.status === 'connected' ? 'Connected' : 'Fixture'}
                 </span>
-                <div className="flex items-center gap-2">
-                  <button type="button" onClick={() => void reconnect()} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs font-medium transition-colors hover:bg-wg-border-default">
+              </div>
+
+              <div className="p-4 space-y-4">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-wg-text-secondary">Server URL</label>
+                  <input
+                    type="text"
+                    value={serverUrlDraft}
+                    onChange={(event) => setServerUrlDraft(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') void reconnect();
+                    }}
+                    className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary transition-all focus:border-wg-honey focus:ring-1 focus:ring-wg-honey/30 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-wg-text-secondary">
+                    <KeyRound size={13} /> Bearer token
+                  </label>
+                  <input
+                    type="password"
+                    value={tokenDraft}
+                    placeholder={tokenStatus === 'stored' ? 'Stored token loaded' : 'Optional Control Plane token'}
+                    onChange={(event) => setTokenDraft(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') void reconnect();
+                    }}
+                    className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary transition-all focus:border-wg-honey focus:ring-1 focus:ring-wg-honey/30 outline-none"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2 pt-2">
+                  <button type="button" onClick={() => void reconnect()} className="flex-1 rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs font-medium text-wg-text-primary transition-all hover:border-wg-honey/50 hover:bg-wg-bg-elevated hover:text-wg-honey">
                     Save & Connect
                   </button>
-                  <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs font-medium transition-colors hover:bg-wg-border-default">
-                    Diagnostics
+                  <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded-md border border-wg-border-subtle bg-wg-bg-surface p-2 text-wg-text-muted transition-colors hover:text-wg-text-primary" title="Diagnostics">
+                    <Activity size={16} />
                   </button>
                 </div>
               </div>
             </div>
+
+            <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel/50 p-4 backdrop-blur-sm">
+              <label className="mb-2 flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-wg-text-secondary">
+                Agent Package
+              </label>
+              <select
+                value={selectedAgentPackageId}
+                onChange={(event) => setSelectedAgentPackageId(event.target.value)}
+                disabled
+                className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary transition-all outline-none"
+              >
+                {agentPackages.map((agentPackage) => (
+                  <option key={agentPackage.id} value={agentPackage.id}>
+                    {agentPackage.displayName}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          <div className="relative mt-4 overflow-hidden rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5">
-            <h3 className="mb-4 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-text-secondary">
-              AgentPackage
-            </h3>
-            <select
-              value={selectedAgentPackageId}
-              onChange={(event) => setSelectedAgentPackageId(event.target.value)}
-              disabled
-              className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary transition-all focus:border-wg-honey focus:outline-none"
-            >
-              {agentPackages.map((agentPackage) => (
-                <option key={agentPackage.id} value={agentPackage.id}>
-                  {agentPackage.displayName} · {agentPackage.id}
-                </option>
-              ))}
-            </select>
-            <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">
-              MVP uses the default AgentPackage entry agent. Custom AgentPackage selection moves to a later build.
-            </p>
-          </div>
-        </div>
+          <div className="col-span-3 flex flex-col">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-wg-text-primary">Recent Projects</h3>
+              <button type="button" onClick={() => void createSandboxProject()} disabled={creatingSandboxProject} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary disabled:opacity-50">
+                <Plus size={14} /> New Sandbox
+              </button>
+            </div>
 
-        <div className="flex flex-col justify-center">
-          <div className="mb-4 flex items-center justify-between">
-            <h3 className="text-sm font-medium text-wg-text-primary">Switch Project</h3>
-            <button type="button" onClick={() => void createSandboxProject()} disabled={creatingSandboxProject} title="Create a typeless Project with the desktop-default template and sandbox virtual filesystem." className="flex items-center gap-1.5 text-xs font-medium text-wg-honey transition-colors hover:text-wg-honey-soft disabled:cursor-not-allowed disabled:opacity-60">
-              <Plus size={14} /> {creatingSandboxProject ? 'Creating…' : 'New Project'}
-            </button>
-          </div>
+            <div className="flex-1 space-y-2.5 overflow-y-auto pr-1 custom-scrollbar">
+              {openError && <div className="rounded-md border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">{openError}</div>}
+              
+              <button type="button" onClick={() => void openLocalFolder()} disabled={creatingLocalProject} className="group flex w-full items-center gap-4 rounded-xl border border-dashed border-wg-border-strong bg-wg-bg-surface/20 p-4 text-left transition-all hover:border-wg-honey/50 hover:bg-wg-bg-surface disabled:cursor-not-allowed disabled:opacity-60">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-dashed border-wg-border-strong bg-wg-bg-surface text-wg-text-muted transition-colors group-hover:border-wg-honey/50 group-hover:text-wg-honey">
+                  <FolderKanban size={18} />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-medium text-wg-text-primary">{creatingLocalProject ? 'Creating Project…' : 'Open Local Folder'}</div>
+                  <div className="mt-0.5 truncate text-xs text-wg-text-muted">Bind host_local filesystem via desktop template</div>
+                </div>
+              </button>
 
-            <div className="space-y-3">
-              {openError && <div className="rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">{openError}</div>}
               {projects.map((project) => (
                 <button
                   key={project.id}
-                onClick={() => void openProject(project.id, project.origin)}
-                disabled={openingProjectId === project.id}
-                className="group flex w-full items-center gap-4 rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-4 text-left transition-colors hover:bg-wg-bg-elevated"
-              >
-                <div className="rounded border border-wg-border-default bg-wg-bg-surface p-2 text-wg-text-secondary transition-colors group-hover:text-wg-honey">
-                  <FolderKanban size={18} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium">{project.name}</div>
-                  <div className="mt-0.5 truncate font-mono text-xs text-wg-text-muted">{project.origin === 'sdk' ? 'Control Plane Project' : 'Fixture Project'}</div>
-                </div>
-                <div className="flex items-center gap-3">
-                  {openingProjectId === project.id && <span className="font-mono text-[10px] uppercase tracking-wider text-wg-honey">creating run</span>}
-                  <Activity size={14} className={project.status === 'failed' ? 'text-wg-danger' : 'text-wg-success'} />
-                  <ChevronRight size={16} className="text-wg-text-faint transition-colors group-hover:text-wg-text-primary" />
-                </div>
-              </button>
-            ))}
-
-              <button type="button" onClick={() => void openLocalFolder()} disabled={creatingLocalProject} className="group flex w-full items-center gap-4 rounded-xl border border-dashed border-wg-border-strong bg-wg-bg-surface/30 p-4 text-left transition-colors hover:bg-wg-bg-surface disabled:cursor-not-allowed disabled:opacity-60">
-                <div className="rounded border border-dashed border-wg-border-strong bg-wg-bg-surface p-2 text-wg-text-muted transition-colors group-hover:text-wg-text-primary">
-                  <FolderKanban size={18} />
-                </div>
-                <div className="flex-1">
-                  <div className="text-sm font-medium text-wg-text-primary transition-colors group-hover:text-wg-text-primary">{creatingLocalProject ? 'Creating Project…' : 'Open Local Folder'}</div>
-                  <div className="mt-0.5 text-xs text-wg-text-muted">Bind host_local filesystem through desktop-default template</div>
-                </div>
-              </button>
+                  onClick={() => void openProject(project.id, project.origin)}
+                  disabled={openingProjectId === project.id}
+                  className="group flex w-full items-center gap-4 rounded-xl border border-wg-border-subtle bg-wg-bg-panel/50 p-4 text-left transition-all hover:border-wg-border-default hover:bg-wg-bg-elevated"
+                >
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-wg-border-subtle bg-wg-bg-surface text-wg-text-secondary transition-colors group-hover:text-wg-text-primary">
+                    <FolderKanban size={18} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium text-wg-text-primary">{project.name}</div>
+                    <div className="mt-0.5 flex items-center gap-2 truncate font-mono text-[11px] text-wg-text-muted">
+                      {project.origin === 'sdk' ? 'Control Plane' : 'Fixture Project'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {openingProjectId === project.id && <span className="font-mono text-[10px] uppercase tracking-wider text-wg-honey">opening...</span>}
+                    <Activity size={14} className={project.status === 'failed' ? 'text-wg-danger' : 'text-wg-success'} />
+                    <ChevronRight size={16} className="text-wg-text-faint transition-transform group-hover:translate-x-1 group-hover:text-wg-text-secondary" />
+                  </div>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </div>

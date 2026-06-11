@@ -283,30 +283,30 @@ export function ContextualInspector() {
   if (inspectorCollapsed) return null;
 
   return (
-    <div className="relative flex w-[380px] flex-shrink-0 flex-col border-l border-wg-border-subtle bg-wg-bg-panel">
-      <div className="z-10 flex h-10 items-center justify-between truncate border-b border-wg-border-subtle bg-wg-bg-surface px-4 text-[11px] text-wg-text-secondary">
-        <span className="font-medium uppercase tracking-wider">Inspector</span>
-        {developerMode && selectedRunId && <span className="font-mono text-wg-text-faint">{selectedRunId}</span>}
+    <div className="relative flex w-[380px] flex-shrink-0 flex-col border-l border-wg-border-subtle bg-wg-bg-app">
+      <div className="z-10 flex h-11 items-center justify-between truncate border-b border-wg-border-subtle bg-wg-bg-app px-4 text-[11px] text-wg-text-secondary font-semibold uppercase tracking-wider">
+        <span>Inspector</span>
+        {developerMode && selectedRunId && <span className="font-mono text-[10px] normal-case text-wg-text-faint">{selectedRunId}</span>}
       </div>
 
-      <div className="z-10 flex h-10 items-center justify-between border-b border-wg-border-subtle bg-wg-bg-panel px-2">
-        <div className="no-scrollbar flex items-center overflow-x-auto text-xs font-medium text-wg-text-secondary">
+      <div className="z-10 flex h-[42px] items-center justify-between border-b border-wg-border-subtle bg-wg-bg-surface/50 px-2 backdrop-blur-sm">
+        <div className="no-scrollbar flex items-center overflow-x-auto text-[13px] font-medium text-wg-text-secondary">
           {availableTabs.map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
               className={cn(
-                'flex h-10 items-center gap-1.5 whitespace-nowrap px-3 transition-colors hover:text-wg-text-primary',
-                activeTab === tab.id && 'border-b-2 border-wg-border-strong bg-wg-bg-surface text-wg-text-primary',
+                'flex h-[42px] items-center gap-2 whitespace-nowrap px-3 transition-colors hover:text-wg-text-primary border-b-2',
+                activeTab === tab.id ? 'border-wg-honey text-wg-text-primary' : 'border-transparent',
                 tab.developerOnly && 'font-mono text-[11px]',
               )}
             >
-              <tab.icon size={14} /> {tab.label}
+              <tab.icon size={14} className={activeTab === tab.id ? 'text-wg-honey' : ''} /> {tab.label}
             </button>
           ))}
         </div>
-        <button onClick={toggleInspector} className="p-2 text-wg-text-muted transition-colors hover:text-wg-text-primary">
-          <X size={16} />
+        <button onClick={toggleInspector} className="rounded-md p-1.5 text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
+          <X size={15} />
         </button>
       </div>
 

@@ -316,33 +316,35 @@ export function RunConsolePage() {
         ) : isFixture ? (
           <>
             <div className="mx-auto flex w-full max-w-4xl gap-4">
-              <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded border border-wg-border-subtle bg-wg-bg-surface text-[11px] font-medium text-wg-text-muted">U</div>
-              <div className="flex-1 pt-1.5">
-                <div className="mb-1 text-sm font-medium text-wg-text-primary">User</div>
-                <div className="inline-block rounded-md border border-wg-border-subtle bg-wg-bg-surface px-3 py-2.5 text-sm leading-relaxed text-wg-text-secondary">
+              <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-wg-bg-surface text-xs font-semibold text-wg-text-primary shadow-sm border border-wg-border-subtle">
+                U
+              </div>
+              <div className="flex-1 pt-1">
+                <div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-wg-text-muted">User</div>
+                <div className="text-[14px] leading-relaxed text-wg-text-primary">
                   Refactor the authentication middleware to use standard fetch API instead of node-fetch.
                 </div>
               </div>
             </div>
 
             <div className="mx-auto flex w-full max-w-4xl gap-4">
-              <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded border border-wg-border-subtle bg-wg-bg-surface text-wg-text-muted">
-                <span className="font-mono text-[11px] font-medium">W</span>
+              <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-b from-wg-honey/20 to-transparent border border-wg-honey/30 text-wg-honey shadow-sm">
+                <span className="font-mono text-xs font-bold">W</span>
               </div>
-              <div className="flex-1 pt-1.5">
-                <div className="mb-2 flex items-center gap-2 text-sm font-medium text-wg-text-primary">
+              <div className="flex-1 pt-1">
+                <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-wg-text-muted">
                   Assistant
-                  <span className="text-xs font-normal text-wg-text-muted">streaming...</span>
+                  <span className="text-[10px] font-medium normal-case tracking-normal text-wg-text-faint animate-pulse">streaming...</span>
                 </div>
-                <div className="space-y-4 text-sm leading-relaxed text-wg-text-primary">
+                <div className="space-y-5 text-[14px] leading-relaxed text-wg-text-primary">
                   <p>
-                    I understand. I need to modify the authentication middleware to replace <code className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1.5 py-0.5 font-mono text-xs text-wg-text-secondary">node-fetch</code> with the standard native <code className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1.5 py-0.5 font-mono text-xs text-wg-text-secondary">fetch</code> API.
+                    I understand. I need to modify the authentication middleware to replace <code className="rounded-md border border-wg-border-subtle bg-wg-bg-surface px-1.5 py-0.5 font-mono text-[13px] text-wg-text-secondary">node-fetch</code> with the standard native <code className="rounded-md border border-wg-border-subtle bg-wg-bg-surface px-1.5 py-0.5 font-mono text-[13px] text-wg-text-secondary">fetch</code> API.
                   </p>
 
                   <ToolCallCard id="call_123" selected={isSelected('call_123')} mode="allow" toolName="workspace.read" summary="Read src/middleware/auth.ts from the project workspace." targetLabel="src/middleware/auth.ts" onSelect={selectToolCall} />
 
                   <p>
-                    I have read the file. I will now modify it to use the global <code className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1.5 py-0.5 font-mono text-xs text-wg-text-secondary">fetch</code> API.
+                    I have read the file. I will now modify it to use the global <code className="rounded-md border border-wg-border-subtle bg-wg-bg-surface px-1.5 py-0.5 font-mono text-[13px] text-wg-text-secondary">fetch</code> API.
                   </p>
 
                   <ToolCallCard
@@ -368,21 +370,21 @@ export function RunConsolePage() {
         )}
       </div>
 
-      <div className="z-10 flex-shrink-0 border-t border-wg-border-subtle bg-wg-bg-panel p-4" onClick={(event) => event.stopPropagation()}>
-        <div className="relative mx-auto w-full max-w-4xl rounded-lg border border-wg-border-default bg-wg-bg-surface">
-          {runActionError && <div className="mb-3 rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">{runActionError}</div>}
-          <div className="absolute left-3 top-[-10px] flex items-center gap-1.5 bg-wg-bg-panel px-1 font-mono text-[10px] uppercase tracking-wider text-wg-text-faint">
+      <div className="z-10 flex-shrink-0 border-t border-wg-border-subtle bg-wg-bg-app p-4 pb-6" onClick={(event) => event.stopPropagation()}>
+        <div className="relative mx-auto w-full max-w-4xl rounded-xl border border-wg-border-default bg-wg-bg-surface shadow-sm focus-within:border-wg-honey/50 focus-within:ring-1 focus-within:ring-wg-honey/20 transition-all">
+          {runActionError && <div className="mb-3 mx-3 mt-3 rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">{runActionError}</div>}
+          <div className="absolute left-4 top-[-10px] flex items-center gap-1.5 bg-wg-bg-app px-2 font-mono text-[10px] uppercase tracking-wider text-wg-text-faint rounded-full border border-wg-border-subtle">
             <span className={server.mode === 'live' ? 'h-1.5 w-1.5 rounded-full bg-wg-success' : 'h-1.5 w-1.5 rounded-full bg-wg-honey'} />
-             {server.mode === 'live' ? 'Ask Waggle to start a new task' : 'Fixture mode: connect Control Plane to send tasks'}
+             {server.mode === 'live' ? 'Ask Waggle to start a new task' : 'Fixture mode: connect to send tasks'}
           </div>
           <textarea
             value={composerText}
             onChange={(event) => setComposerText(event.target.value)}
-            className="h-[62px] w-full resize-none rounded-t-lg border-0 bg-transparent py-3 pl-4 pr-12 text-sm text-wg-text-primary transition-all focus:outline-none"
+            className="h-[70px] w-full resize-none rounded-t-xl border-0 bg-transparent py-4 pl-4 pr-12 text-[14px] text-wg-text-primary transition-all focus:outline-none placeholder:text-wg-text-muted"
             placeholder="Ask Waggle to…  Use @ to reference files or / for commands."
             disabled={server.mode === 'fixture' || creatingRun}
           />
-          <button type="button" onClick={() => void createFollowUpRun()} disabled={server.mode === 'fixture' || creatingRun || !composerText.trim() || modelNeedsConnection} className="absolute right-2 top-2 rounded-md border border-wg-border-subtle bg-wg-bg-panel p-2 text-wg-text-muted transition-colors hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50" title={modelNeedsConnection ? 'Choose or connect a model' : 'Send task'}>
+          <button type="button" onClick={() => void createFollowUpRun()} disabled={server.mode === 'fixture' || creatingRun || !composerText.trim() || modelNeedsConnection} className="absolute right-3 top-3 rounded-lg bg-wg-honey p-2 text-[#1a1510] transition-colors hover:bg-wg-honey-soft disabled:cursor-not-allowed disabled:opacity-50 disabled:bg-wg-bg-panel disabled:text-wg-text-muted" title={modelNeedsConnection ? 'Choose or connect a model' : 'Send task'}>
             <Send size={16} />
           </button>
           <ComposerSelectors />

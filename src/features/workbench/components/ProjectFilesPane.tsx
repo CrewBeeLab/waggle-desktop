@@ -41,32 +41,32 @@ export function ProjectFilesPane() {
   if (sidebarCollapsed) return null;
 
   return (
-    <div className="flex w-[300px] flex-shrink-0 flex-col border-r border-wg-border-subtle bg-wg-bg-panel">
-      <div className="flex h-10 items-center justify-between border-b border-wg-border-subtle px-3">
-        <span className="flex items-center gap-2 text-xs font-medium text-wg-text-secondary"><FolderTree size={14} /> Project Files</span>
-        <button type="button" onClick={refresh} title="Refresh Project Files" className="rounded p-1 text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
+    <div className="flex w-[280px] flex-shrink-0 flex-col border-r border-wg-border-subtle bg-wg-bg-app">
+      <div className="flex h-11 items-center justify-between border-b border-wg-border-subtle px-4">
+        <span className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-wg-text-secondary"><FolderTree size={13} /> Explorer</span>
+        <button type="button" onClick={refresh} title="Refresh Project Files" className="rounded-md p-1.5 text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
           <RefreshCcw size={13} />
         </button>
       </div>
 
-      <div className="space-y-2 border-b border-wg-border-subtle p-2">
-        <label className="flex items-center gap-2 rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-1.5 text-xs text-wg-text-muted">
-          <Search size={13} />
+      <div className="space-y-2 border-b border-wg-border-subtle p-3">
+        <label className="flex items-center gap-2 rounded-md border border-wg-border-default bg-wg-bg-surface px-2.5 py-1.5 text-xs text-wg-text-muted focus-within:border-wg-honey/50 focus-within:ring-1 focus-within:ring-wg-honey/20 transition-all">
+          <Search size={14} />
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search files" className="min-w-0 flex-1 bg-transparent text-wg-text-primary outline-none placeholder:text-wg-text-faint" />
         </label>
         <button
           type="button"
           onClick={() => setChangedOnly((value) => !value)}
           className={cn(
-            'rounded border px-2 py-1 text-[11px] transition-colors',
-            changedOnly ? 'border-wg-honey/40 bg-wg-honey/10 text-wg-honey' : 'border-wg-border-subtle text-wg-text-muted hover:bg-wg-bg-surface hover:text-wg-text-secondary',
+            'w-full rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition-all text-left',
+            changedOnly ? 'border-wg-honey/40 bg-wg-honey/10 text-wg-honey' : 'border-wg-border-subtle bg-transparent text-wg-text-muted hover:border-wg-border-default hover:bg-wg-bg-surface hover:text-wg-text-secondary',
           )}
         >
-          Changed files {projectChanges.changes.length > 0 ? `(${projectChanges.changes.length})` : ''}
+          {changedOnly ? 'Showing changed files only' : 'Show changed files'} {projectChanges.changes.length > 0 ? `(${projectChanges.changes.length})` : ''}
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-2 text-sm text-wg-text-secondary">
+      <div className="flex-1 overflow-y-auto py-2 text-[13px] text-wg-text-secondary custom-scrollbar">
         {projectFiles.status === 'loading' && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">Loading project files...</div>}
         {projectFiles.status === 'empty' && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">No files yet. Artifacts and drafts will appear after a task runs.</div>}
         {projectFiles.status === 'unavailable' && <div className="rounded border border-wg-honey/30 bg-wg-honey/10 p-3 text-xs text-wg-honey">{projectFiles.message}</div>}
@@ -87,15 +87,15 @@ export function ProjectFilesPane() {
                 }
               }}
               className={cn(
-                'flex w-full cursor-pointer items-center gap-1.5 rounded px-2 py-1 text-left hover:bg-wg-bg-surface',
-                status === 'M' && 'border border-wg-border-subtle bg-wg-bg-surface text-wg-text-primary',
-                file.kind === 'directory' && 'cursor-default hover:bg-transparent',
+                'group flex w-full cursor-pointer items-center gap-2 px-3 py-1 text-left transition-colors',
+                status === 'M' ? 'bg-wg-honey/5 text-wg-honey hover:bg-wg-honey/10' : 'hover:bg-wg-bg-surface hover:text-wg-text-primary',
+                file.kind === 'directory' && 'cursor-default hover:bg-transparent font-medium text-wg-text-primary',
               )}
-              style={{ paddingLeft: `${8 + file.depth * 16}px` }}
+              style={{ paddingLeft: `${12 + file.depth * 16}px` }}
             >
-              {file.kind === 'directory' ? (file.expanded ? <ChevronDown size={14} className="text-wg-text-faint" /> : <ChevronRight size={14} className="text-wg-text-faint" />) : <FileText size={14} className="text-wg-text-faint" />}
-              <span className={cn('truncate', file.depth === 0 && 'font-medium')}>{file.label}</span>
-              {status && <span className="ml-auto rounded px-1 font-mono text-[10px] text-wg-honey">{status}</span>}
+              {file.kind === 'directory' ? (file.expanded ? <ChevronDown size={14} className="text-wg-text-faint transition-colors group-hover:text-wg-text-secondary" /> : <ChevronRight size={14} className="text-wg-text-faint transition-colors group-hover:text-wg-text-secondary" />) : <FileText size={14} className="text-wg-text-faint transition-colors group-hover:text-wg-text-secondary" />}
+              <span className="truncate">{file.label}</span>
+              {status && <span className="ml-auto rounded-full bg-wg-honey/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-wg-honey">{status}</span>}
             </button>
           );
         })}
