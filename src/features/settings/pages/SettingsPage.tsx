@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BookOpen, CheckCircle2, Code2, Cpu, Database, KeyRound, Plug, Server, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
+import { ModelSelectorPopover, useSelectedModelLabel } from '@/app/layout/ModelControls';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 interface DesktopDiagnosticsView {
@@ -14,6 +15,10 @@ export function SettingsPage() {
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const developerMode = useUIStore((state) => state.developerMode);
   const toggleDeveloperMode = useUIStore((state) => state.toggleDeveloperMode);
+  const modelProviders = useUIStore((state) => state.modelProviders);
+  const setConnectProviderOpen = useUIStore((state) => state.setConnectProviderOpen);
+  const modelLabel = useSelectedModelLabel();
+  const agentPackages = useWaggleRuntimeStore((state) => state.agentPackages);
   const server = useWaggleRuntimeStore((state) => state.server);
   const setControlPlaneUrl = useWaggleRuntimeStore((state) => state.setControlPlaneUrl);
   const [serverUrlDraft, setServerUrlDraft] = useState(server.url);
@@ -133,6 +138,60 @@ export function SettingsPage() {
           <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-4">
             <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Sidecar</div>
             <div className="font-mono text-sm text-wg-honey">P1 / not implemented in P0</div>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5">
+          <div className="mb-4 flex items-center justify-between gap-4">
+            <div>
+              <h2 className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-text-secondary">
+                <Cpu size={14} /> Models & Providers
+              </h2>
+              <p className="max-w-3xl text-sm leading-relaxed text-wg-text-muted">
+                Configure OpenCode-style model providers separately from Waggle capability providers. Current default: <span className="text-wg-text-secondary">{modelLabel}</span>.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <ModelSelectorPopover />
+              <button type="button" onClick={() => setConnectProviderOpen(true)} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15">
+                Connect provider
+              </button>
+            </div>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            {modelProviders.map((provider) => (
+              <div key={provider.id} className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-medium text-wg-text-primary">{provider.name}</div>
+                    <div className="mt-0.5 font-mono text-[10px] text-wg-text-faint">{provider.baseURL ?? provider.kind}</div>
+                  </div>
+                  <span className={provider.status === 'connected' || provider.status === 'local' ? 'rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-success' : 'rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-honey'}>{provider.status.replace('_', ' ')}</span>
+                </div>
+                <div className="mt-3 grid gap-1 text-xs text-wg-text-muted">
+                  <span>Models: {provider.models.map((model) => model.displayName).join(', ')}</span>
+                  <span>Key: {provider.keyFingerprint ?? (provider.status === 'local' ? 'local / no key' : 'not saved')}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5">
+          <h2 className="mb-4 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-text-secondary">
+            <Plug size={14} /> AgentPackage
+          </h2>
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+              <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Current entry agent</div>
+              <div className="text-sm font-medium text-wg-text-primary">Default Coding Agent · Coding-Leader</div>
+              <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">Custom AgentPackage and custom Team management are hidden in this MVP build.</p>
+            </div>
+            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+              <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Available package</div>
+              <div className="text-sm text-wg-text-secondary">{agentPackages[0]?.displayName ?? 'Waggle Reference Client'}</div>
+              <div className="mt-1 truncate font-mono text-[10px] text-wg-text-faint">{agentPackages[0]?.id ?? 'waggle.reference-client'}{agentPackages[0]?.version ? ` · ${agentPackages[0].version}` : ''}</div>
+            </div>
           </div>
         </section>
 

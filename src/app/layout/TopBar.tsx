@@ -1,11 +1,15 @@
-import { Activity, ChevronDown, ChevronRight, Code2, Hexagon, Search, Settings, ShieldQuestion } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Activity, ChevronDown, ChevronRight, Code2, Hexagon, Plus, Search, Settings, ShieldQuestion } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
+import { ModelSelectorPopover } from '@/app/layout/ModelControls';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 export function TopBar() {
+  const navigate = useNavigate();
   const selectedProjectId = useUIStore((state) => state.selectedProjectId);
   const selectedRunId = useUIStore((state) => state.selectedRunId);
+  const setSelectedObject = useUIStore((state) => state.setSelectedObject);
   const setPendingActionsOpen = useUIStore((state) => state.setPendingActionsOpen);
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const developerMode = useUIStore((state) => state.developerMode);
@@ -14,9 +18,43 @@ export function TopBar() {
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
   const server = useWaggleRuntimeStore((state) => state.server);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
+  const refreshProjectSessions = useWaggleRuntimeStore((state) => state.refreshProjectSessions);
+  const createProjectSession = useWaggleRuntimeStore((state) => state.createProjectSession);
+  const agentPackages = useWaggleRuntimeStore((state) => state.agentPackages);
+  const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const selectedProject = projects.find((project) => project.id === selectedProjectId);
   const activeSession = selectedRunId ? sessions.find((session) => session.runId === selectedRunId) : sessions[0];
   const sessionLabel = activeSession?.title ?? (selectedRunId ? `Task ${selectedRunId}` : 'Session');
+
+  useEffect(() => {
+    if (selectedProjectId) {
+      void refreshProjectSessions(selectedProjectId);
+    }
+  }, [refreshProjectSessions, selectedProjectId, server.mode]);
+
+  const openSession = (sessionId: string, runId?: string) => {
+    if (!selectedProjectId) return;
+    setSessionMenuOpen(false);
+    if (runId) {
+      navigate(`/workbench/${selectedProjectId}/session/${sessionId}/run/${runId}`);
+      return;
+    }
+    setSelectedObject({ type: 'session', projectId: selectedProjectId, sessionId });
+    navigate(`/workbench/${selectedProjectId}`);
+  };
+
+  const newSession = async () => {
+    if (!selectedProjectId) return;
+    setSessionError(null);
+    try {
+      const sessionId = await createProjectSession(selectedProjectId, { agentPackageId: agentPackages[0]?.id, title: 'New Session' });
+      await refreshProjectSessions(selectedProjectId);
+      openSession(sessionId);
+    } catch (error) {
+      setSessionError(error instanceof Error ? error.message : 'Unable to create session.');
+    }
+  };
 
   return (
     <div className="drag-region flex h-11 flex-shrink-0 select-none items-center justify-between border-b border-wg-border-subtle bg-wg-bg-shell px-3">
@@ -36,7 +74,32 @@ export function TopBar() {
               <ChevronDown size={12} className="text-wg-text-faint" />
             </Link>
             <ChevronRight size={14} className="text-wg-text-faint" />
-            <span className="truncate text-wg-text-primary">{sessionLabel}</span>
+            <div className="relative">
+              <button type="button" onClick={() => setSessionMenuOpen((open) => !open)} className="flex max-w-[220px] items-center gap-1.5 rounded border border-transparent px-1.5 py-1 text-wg-text-primary transition-colors hover:border-wg-border-subtle hover:bg-wg-bg-surface" title="Switch session">
+                <span className="truncate">{sessionLabel}</span>
+                <ChevronDown size={12} className="text-wg-text-faint" />
+              </button>
+              {sessionMenuOpen && (
+                <div className="absolute left-0 top-full z-50 mt-2 w-72 rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-2 shadow-2xl shadow-black/30">
+                  <button type="button" onClick={() => void newSession()} disabled={!selectedProjectId || server.mode === 'fixture'} className="mb-2 flex w-full items-center gap-2 rounded border border-dashed border-wg-border-default px-2 py-1.5 text-left text-xs text-wg-text-secondary transition-colors hover:border-wg-border-strong hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">
+                    <Plus size={13} /> New Session
+                  </button>
+                  {sessionError && <div className="mb-2 rounded border border-wg-honey/30 bg-wg-honey/10 px-2 py-1.5 text-xs text-wg-honey">{sessionError}</div>}
+                  <div className="max-h-72 overflow-y-auto">
+                    {sessions.length === 0 && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-2 text-xs text-wg-text-muted">No sessions yet. Start a task from the composer.</div>}
+                    {sessions.map((session) => (
+                      <button key={session.id} type="button" onClick={() => openSession(session.id, session.runId)} className="flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors hover:bg-wg-bg-surface">
+                        <span className={session.status === 'waiting_approval' ? 'mt-1 h-1.5 w-1.5 rounded-full bg-wg-honey' : 'mt-1 h-1.5 w-1.5 rounded-full bg-wg-success'} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-wg-text-primary">{session.title}</span>
+                          <span className="block truncate text-wg-text-muted">{session.status} · {session.updatedAt}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
             {pendingActions.length > 0 && (
               <button type="button" onClick={() => setPendingActionsOpen(true)} className="ml-1 flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-honey transition-colors hover:bg-wg-honey/10">
                 <span className="h-1.5 w-1.5 rounded-full bg-wg-honey" />
@@ -50,17 +113,18 @@ export function TopBar() {
       </div>
 
       <div className="flex flex-1 items-center justify-center">
-        <div className="flex w-[380px] max-w-full cursor-pointer items-center justify-center gap-2 rounded-md border border-wg-border-subtle bg-wg-bg-app/50 px-3 py-1.5 text-xs text-wg-text-muted transition-colors hover:border-wg-border-default">
+        <button type="button" disabled title="Command palette is coming soon" className="flex w-[380px] max-w-full cursor-not-allowed items-center justify-center gap-2 rounded-md border border-wg-border-subtle bg-wg-bg-app/50 px-3 py-1.5 text-xs text-wg-text-muted opacity-70">
           <Search size={13} className="text-wg-text-faint" />
-          <span>Search or run command...</span>
+          <span>Search or run command…</span>
           <div className="ml-auto flex gap-1">
             <span className="rounded bg-wg-border-subtle/50 px-1.5 font-mono text-[10px]">Cmd</span>
             <span className="rounded bg-wg-border-subtle/50 px-1.5 font-mono text-[10px]">K</span>
           </div>
-        </div>
+        </button>
       </div>
 
       <div className="flex items-center justify-end gap-2 text-wg-text-muted">
+        <ModelSelectorPopover compact />
         <button
           type="button"
           onClick={() => setDiagnosticsOpen(true)}

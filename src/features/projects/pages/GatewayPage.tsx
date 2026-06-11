@@ -13,7 +13,6 @@ export function GatewayPage() {
   const setControlPlaneUrl = useWaggleRuntimeStore((state) => state.setControlPlaneUrl);
   const createProject = useWaggleRuntimeStore((state) => state.createProject);
   const refreshAgentPackages = useWaggleRuntimeStore((state) => state.refreshAgentPackages);
-  const createWorkbenchRun = useWaggleRuntimeStore((state) => state.createWorkbenchRun);
   const [openingProjectId, setOpeningProjectId] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   const [selectedAgentPackageId, setSelectedAgentPackageId] = useState<string>('');
@@ -74,20 +73,9 @@ export function GatewayPage() {
   const openProject = async (projectId: string, origin: string) => {
     setOpenError(null);
 
-    if (origin !== 'sdk' || server.mode === 'fixture') {
-      navigate(`/workbench/${projectId}/session/sess_2/run/run_8A9B1`);
-      return;
-    }
-
     setOpeningProjectId(projectId);
-    try {
-      const runId = await createWorkbenchRun(projectId, { agentPackageId: selectedAgentPackageId || undefined });
-      navigate(`/workbench/${projectId}/session/sdk/run/${runId}`);
-    } catch (error) {
-      setOpenError(error instanceof Error ? error.message : 'Unable to create a live AgentRun for this project.');
-    } finally {
-      setOpeningProjectId(null);
-    }
+    navigate(origin !== 'sdk' || server.mode === 'fixture' ? `/workbench/${projectId}/session/sess_2/run/run_8A9B1` : `/workbench/${projectId}`);
+    setOpeningProjectId(null);
   };
 
   const reconnect = async () => {
@@ -236,6 +224,7 @@ export function GatewayPage() {
             <select
               value={selectedAgentPackageId}
               onChange={(event) => setSelectedAgentPackageId(event.target.value)}
+              disabled
               className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary transition-all focus:border-wg-honey focus:outline-none"
             >
               {agentPackages.map((agentPackage) => (
@@ -245,7 +234,7 @@ export function GatewayPage() {
               ))}
             </select>
             <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">
-              Used when opening a live Project or creating a new AgentRun from the Run Console.
+              MVP uses the default AgentPackage entry agent. Custom AgentPackage selection moves to a later build.
             </p>
           </div>
         </div>

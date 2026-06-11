@@ -98,8 +98,16 @@ export interface RuntimeChangesState {
 
 export interface CreateWorkbenchRunOptions {
   agentPackageId?: string;
+  agentId?: string;
+  teamId?: string;
   sessionId?: string;
   task?: string;
+  model?: {
+    providerId: string;
+    modelId: string;
+    source?: 'session' | 'project' | 'global';
+  };
+  reasoningEffort?: 'auto' | 'low' | 'medium' | 'high';
 }
 
 export interface CreateProjectOptions {
@@ -954,13 +962,30 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     const runtimeClient = get().client;
     const packageList = await runtimeClient.listAgentPackages(projectId).catch(() => undefined);
     const agentPackageId = options?.agentPackageId ?? extractFirstPackageId(packageList) ?? defaultAgentPackageId;
+    const taskInput = options?.task?.trim() || 'Continue this Waggle Desktop task.';
+    const modelRequest = options?.model ? {
+      providerId: options.model.providerId,
+      modelId: options.model.modelId,
+      source: options.model.source ?? 'session',
+      settings: {
+        reasoningEffort: options.reasoningEffort ?? 'auto',
+      },
+    } : undefined;
+    const agentSelection = {
+      agentId: options?.agentId ?? agentPackageId,
+      agentPackageId,
+      ...(options?.teamId ? { teamId: options.teamId } : {}),
+    };
+
     if (options?.sessionId && options.sessionId !== 'sdk') {
       const run = await runtimeClient.sdk.runs.createForSession({
         sessionId: options.sessionId,
         input: {
-          task: options?.task?.trim() || 'Continue this Waggle Desktop task.',
+          task: taskInput,
           surface: 'waggle-desktop',
           mode: 'direct',
+          agent: agentSelection,
+          ...(modelRequest ? { modelRequest } : {}),
         },
         runOptions: {
           stream: true,
@@ -968,6 +993,12 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         },
         metadata: {
           projectId,
+          agentId: agentSelection.agentId,
+          ...(modelRequest ? {
+            modelProviderId: modelRequest.providerId,
+            modelId: modelRequest.modelId,
+            reasoningEffort: modelRequest.settings.reasoningEffort,
+          } : {}),
           featureArea: 'waggle-desktop-reference-client',
         },
       });
@@ -984,13 +1015,15 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         task: options?.task?.trim() || 'Open this Project Workbench and summarize the current run context for Waggle Desktop.',
         surface: 'waggle-desktop',
         mode: 'direct',
+        agent: agentSelection,
+        ...(modelRequest ? { modelRequest } : {}),
       },
       providerRequest: {
         reason: 'Waggle Desktop Direct Mode run. ProviderResolver may activate only AgentPackage-declared optional capabilities; ProviderAvailability is candidate input only.',
       },
       external: {
         featureArea: 'waggle-desktop-reference-client',
-        labels: ['direct-mode', 'opencode-like', 'reference-client'],
+        labels: ['direct-mode', 'opencode-like', 'reference-client', `agent:${agentSelection.agentId}`, ...(modelRequest ? [`model:${modelRequest.providerId}/${modelRequest.modelId}`, `reasoning:${modelRequest.settings.reasoningEffort}`] : [])],
       },
       idempotencyKey: `waggle-desktop:${projectId}:${Date.now()}`,
     };

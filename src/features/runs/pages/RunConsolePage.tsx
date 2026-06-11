@@ -3,6 +3,8 @@ import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Check, Send, StopCircle } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
+import { useSelectedModelLabel } from '@/app/layout/ModelControls';
+import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors';
 import { ToolCallCard } from '@/features/runs/components/ToolCallCard';
 import { demoRunContext } from '@/shared/fixtures/demo-workspace';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
@@ -18,7 +20,7 @@ const taskStatusLabel = (status?: string) => {
 
 const humanizeRunEvent = (type: string) => {
   const normalized = type.toLowerCase();
-  if (normalized.includes('provider') && normalized.includes('surface')) return 'Provider surface resolved';
+  if (normalized.includes('provider') && normalized.includes('surface')) return 'Capability scope prepared';
   if (normalized.includes('boundary')) return 'Scope prepared';
   if (normalized.includes('worker')) return 'Worker started';
   if (normalized.includes('tool') && normalized.includes('started')) return 'Agent used a tool';
@@ -54,8 +56,14 @@ export function RunConsolePage() {
   const setRunId = useUIStore((state) => state.setRunId);
   const selectedObject = useUIStore((state) => state.selectedObject);
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
-  const setActiveSidebarTab = useUIStore((state) => state.setActiveSidebarTab);
+  const setActiveInspectorTab = useUIStore((state) => state.setActiveInspectorTab);
   const developerMode = useUIStore((state) => state.developerMode);
+  const selectedAgent = useUIStore((state) => state.selectedAgent);
+  const selectedModel = useUIStore((state) => state.selectedModel);
+  const reasoningEffort = useUIStore((state) => state.reasoningEffort);
+  const modelProviders = useUIStore((state) => state.modelProviders);
+  const setConnectProviderOpen = useUIStore((state) => state.setConnectProviderOpen);
+  const modelLabel = useSelectedModelLabel();
   const client = useWaggleRuntimeStore((state) => state.client);
   const server = useWaggleRuntimeStore((state) => state.server);
   const agentPackages = useWaggleRuntimeStore((state) => state.agentPackages);
@@ -70,12 +78,14 @@ export function RunConsolePage() {
   const [runActionError, setRunActionError] = useState<string | null>(null);
   const isFixture = server.mode === 'fixture';
   const recentEventTypes = liveRunState?.events.filter((event) => event.kind === 'run_event').map((event) => event.type.toLowerCase()) ?? [];
-  const hasProviderSurface = recentEventTypes.some((type) => type.includes('provider') && type.includes('surface'));
   const hasBoundary = recentEventTypes.some((type) => type.includes('boundary'));
   const hasWorker = recentEventTypes.some((type) => type.includes('worker') || type.includes('running'));
   const needsApproval = (liveRunState?.pendingConfirmations.length ?? 0) > 0 || String(liveRunState?.status ?? '').includes('confirmation');
   const packageLabel = isFixture ? demoRunContext.packageRef : (agentPackages[0]?.displayName ?? agentPackages[0]?.id ?? 'AgentPackage');
   const taskTitle = selectedObject.type === 'run' && selectedObject.runId === runId ? `Task ${runId}` : 'Task Console';
+  const currentProvider = modelProviders.find((provider) => provider.id === selectedModel.providerId);
+  const currentModel = currentProvider?.models.find((model) => model.modelId === selectedModel.modelId);
+  const modelNeedsConnection = !currentProvider || !currentModel || currentModel.disabled || currentProvider.status === 'missing_key' || currentProvider.status === 'invalid_key' || currentProvider.status === 'disabled';
 
   useEffect(() => {
     setRunId(runId);
@@ -129,7 +139,7 @@ export function RunConsolePage() {
   const isSelected = (toolCallId: string) => selectedObject.type === 'toolCall' && selectedObject.toolCallId === toolCallId;
 
   const reviewDiff = (path = 'src/middleware/auth.ts') => {
-    setActiveSidebarTab('changes');
+    setActiveInspectorTab('diff');
     if (projectId) {
       setSelectedObject({ type: 'file', projectId, path });
     }
@@ -158,14 +168,23 @@ export function RunConsolePage() {
 
   const createFollowUpRun = async () => {
     if (!projectId || !composerText.trim() || server.mode === 'fixture') return;
+    if (modelNeedsConnection) {
+      setRunActionError('Choose or connect a model before sending this task.');
+      setConnectProviderOpen(true);
+      return;
+    }
 
     setCreatingRun(true);
     setRunActionError(null);
     try {
       const nextRunId = await createWorkbenchRun(projectId, {
-        agentPackageId: agentPackages[0]?.id,
+        agentPackageId: selectedAgent.agentPackageId ?? agentPackages[0]?.id,
+        agentId: selectedAgent.agentId,
+        teamId: selectedAgent.teamId,
         sessionId: sessionId === 'sdk' ? undefined : sessionId,
         task: composerText,
+        model: selectedModel,
+        reasoningEffort,
       });
       setComposerText('');
       navigate(`/workbench/${projectId}/session/${sessionId ?? 'sdk'}/run/${nextRunId}`);
@@ -205,7 +224,8 @@ export function RunConsolePage() {
             </span>
           </div>
           <div className="mt-0.5 text-xs text-wg-text-muted">
-            {packageLabel} · {liveRunState ? `${liveRunState.lastSequence} task updates` : isFixture ? 'Preparing scope' : 'Waiting for Control Plane events'}
+            {selectedAgent.agentId} · {modelLabel} · {reasoningEffort}
+            <span className="ml-2 text-wg-text-faint">{liveRunState ? `${liveRunState.lastSequence} task updates` : isFixture ? packageLabel : 'Waiting for Control Plane events'}</span>
             {developerMode && <span className="ml-2 font-mono text-wg-text-faint">run {runId}</span>}
           </div>
         </div>
@@ -217,8 +237,6 @@ export function RunConsolePage() {
 
       <div className="flex h-7 select-none items-center gap-2 border-b border-wg-border-subtle bg-wg-bg-panel px-5 font-mono text-[11px] text-wg-text-muted" onClick={(event) => event.stopPropagation()}>
         <span className={hasBoundary || isFixture ? 'flex items-center gap-1' : 'flex items-center gap-1 text-wg-text-faint'}><Check size={12} /> Scope prepared</span>
-        <span className="text-wg-text-faint">→</span>
-        <span className={hasProviderSurface || isFixture ? 'flex items-center gap-1' : 'flex items-center gap-1 text-wg-text-faint'}><Check size={12} /> Provider surface</span>
         <span className="text-wg-text-faint">→</span>
         <span className={hasWorker || isFixture ? 'flex items-center gap-1' : 'flex items-center gap-1 text-wg-text-faint'}><Check size={12} /> Worker started</span>
         <span className="text-wg-text-faint">→</span>
@@ -351,7 +369,7 @@ export function RunConsolePage() {
       </div>
 
       <div className="z-10 flex-shrink-0 border-t border-wg-border-subtle bg-wg-bg-panel p-4" onClick={(event) => event.stopPropagation()}>
-        <div className="relative mx-auto w-full max-w-4xl">
+        <div className="relative mx-auto w-full max-w-4xl rounded-lg border border-wg-border-default bg-wg-bg-surface">
           {runActionError && <div className="mb-3 rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">{runActionError}</div>}
           <div className="absolute left-3 top-[-10px] flex items-center gap-1.5 bg-wg-bg-panel px-1 font-mono text-[10px] uppercase tracking-wider text-wg-text-faint">
             <span className={server.mode === 'live' ? 'h-1.5 w-1.5 rounded-full bg-wg-success' : 'h-1.5 w-1.5 rounded-full bg-wg-honey'} />
@@ -360,13 +378,14 @@ export function RunConsolePage() {
           <textarea
             value={composerText}
             onChange={(event) => setComposerText(event.target.value)}
-            className="h-[54px] w-full resize-none rounded-lg border border-wg-border-default bg-wg-bg-surface py-3 pl-4 pr-12 text-sm text-wg-text-primary transition-all focus:border-wg-border-strong focus:outline-none"
+            className="h-[62px] w-full resize-none rounded-t-lg border-0 bg-transparent py-3 pl-4 pr-12 text-sm text-wg-text-primary transition-all focus:outline-none"
             placeholder="Ask Waggle to…  Use @ to reference files or / for commands."
             disabled={server.mode === 'fixture' || creatingRun}
           />
-          <button type="button" onClick={() => void createFollowUpRun()} disabled={server.mode === 'fixture' || creatingRun || !composerText.trim()} className="absolute right-2 top-2 rounded-md border border-wg-border-subtle bg-wg-bg-panel p-2 text-wg-text-muted transition-colors hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">
+          <button type="button" onClick={() => void createFollowUpRun()} disabled={server.mode === 'fixture' || creatingRun || !composerText.trim() || modelNeedsConnection} className="absolute right-2 top-2 rounded-md border border-wg-border-subtle bg-wg-bg-panel p-2 text-wg-text-muted transition-colors hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50" title={modelNeedsConnection ? 'Choose or connect a model' : 'Send task'}>
             <Send size={16} />
           </button>
+          <ComposerSelectors />
         </div>
       </div>
     </div>

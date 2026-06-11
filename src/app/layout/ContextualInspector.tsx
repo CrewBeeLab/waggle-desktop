@@ -1,13 +1,11 @@
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
 import type { RunEvidenceBundle } from '@crewbeelab/waggle-sdk/interactive';
 import type { RunProviderSurface } from '@crewbeelab/waggle-sdk/contracts';
-import { Braces, Download, FileCode2, GitGraph, GitPullRequest, Info, ShieldCheck, ShieldQuestion, X } from 'lucide-react';
-import { useUIStore } from '@/app/state/ui-store';
+import { Braces, Download, FileCode2, GitPullRequest, ShieldQuestion, X } from 'lucide-react';
+import { useUIStore, type InspectorTab } from '@/app/state/ui-store';
 import { cn } from '@/shared/lib/cn';
 import { demoProviderAvailability, demoRunProviderSurface } from '@/shared/fixtures/demo-workspace';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
-
-type InspectorTab = 'file' | 'changes' | 'approval' | 'details' | 'permissions_scope' | 'activity_timeline' | 'audit_bundle' | 'developer_raw';
 
 interface InspectorTabDefinition {
   id: InspectorTab;
@@ -17,29 +15,14 @@ interface InspectorTabDefinition {
 }
 
 const baseTabs: InspectorTabDefinition[] = [
-  { id: 'details', label: 'Details', icon: Info },
-  { id: 'changes', label: 'Changes', icon: GitPullRequest },
-  { id: 'approval', label: 'Approval', icon: ShieldQuestion },
-];
-
-const fileFirstTabs: InspectorTabDefinition[] = [
   { id: 'file', label: 'File', icon: FileCode2 },
-  { id: 'changes', label: 'Changes', icon: GitPullRequest },
+  { id: 'diff', label: 'Diff', icon: GitPullRequest },
   { id: 'approval', label: 'Approval', icon: ShieldQuestion },
-  { id: 'details', label: 'Details', icon: Info },
-];
-
-const approvalFirstTabs: InspectorTabDefinition[] = [
-  { id: 'approval', label: 'Approval', icon: ShieldQuestion },
-  { id: 'changes', label: 'Changes', icon: GitPullRequest },
-  { id: 'details', label: 'Details', icon: Info },
+  { id: 'evidence', label: 'Evidence', icon: Download },
 ];
 
 const developerTabs: InspectorTabDefinition[] = [
-  { id: 'permissions_scope', label: 'Scope', icon: ShieldCheck, developerOnly: true },
-  { id: 'activity_timeline', label: 'Timeline', icon: GitGraph, developerOnly: true },
-  { id: 'audit_bundle', label: 'Audit', icon: Download, developerOnly: true },
-  { id: 'developer_raw', label: 'Raw', icon: Braces, developerOnly: true },
+  { id: 'dev', label: 'Dev', icon: Braces, developerOnly: true },
 ];
 
 const countEvidenceItems = (value: unknown, keys: readonly string[]): number => {
@@ -105,8 +88,6 @@ const evidenceRecordLabel = (record: Record<string, unknown>, fallback: string) 
   return `${String(id)}${status}`;
 };
 
-const displayString = (value: unknown, fallback: string) => (typeof value === 'string' && value.trim() ? value : fallback);
-
 const summarizeRunEvent = (event: RunEvidenceBundle['events'][number]) => {
   if (event.kind !== 'run_event') return 'Recorded an unknown activity event';
 
@@ -126,17 +107,19 @@ export function ContextualInspector() {
   const toggleInspector = useUIStore((state) => state.toggleInspector);
   const developerMode = useUIStore((state) => state.developerMode);
   const selectedObject = useUIStore((state) => state.selectedObject);
+  const activeTab = useUIStore((state) => state.activeInspectorTab);
+  const setActiveTab = useUIStore((state) => state.setActiveInspectorTab);
   const client = useWaggleRuntimeStore((state) => state.client);
   const server = useWaggleRuntimeStore((state) => state.server);
   const projectFiles = useWaggleRuntimeStore((state) => state.projectFiles);
   const projectChanges = useWaggleRuntimeStore((state) => state.projectChanges);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
   const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
-  const [activeTab, setActiveTab] = useState<InspectorTab>('details');
   const [evidence, setEvidence] = useState<RunEvidenceBundle | null>(null);
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
   const [providerSurface, setProviderSurface] = useState<RunProviderSurface | null>(null);
   const [providerSurfaceError, setProviderSurfaceError] = useState<string | null>(null);
+  const [clipboardMessage, setClipboardMessage] = useState<string | null>(null);
 
   const evidenceSummary = useMemo(() => {
     if (!evidence) return undefined;
@@ -164,33 +147,40 @@ export function ContextualInspector() {
   }, [evidence]);
 
   const availableTabs = useMemo(() => {
-    const defaults = selectedObject.type === 'file'
-      ? fileFirstTabs
-      : selectedObject.type === 'toolCall' || selectedObject.type === 'confirmation'
-        ? approvalFirstTabs
-        : baseTabs;
-    return developerMode ? [...defaults, ...developerTabs] : defaults;
-  }, [developerMode, selectedObject.type]);
+    return developerMode ? [...baseTabs, ...developerTabs] : baseTabs;
+  }, [developerMode]);
 
   useEffect(() => {
     if (selectedObject.type === 'toolCall' || selectedObject.type === 'confirmation') {
       setActiveTab('approval');
+      return;
     }
-  }, [selectedObject]);
+
+    if (selectedObject.type === 'file') {
+      setActiveTab(projectChanges.changes.some((change) => change.path === selectedObject.path) ? 'diff' : 'file');
+    }
+  }, [projectChanges.changes, selectedObject, setActiveTab]);
 
   useEffect(() => {
     if (!availableTabs.some((tab) => tab.id === activeTab)) {
-      setActiveTab(availableTabs[0]?.id ?? 'details');
+      setActiveTab(availableTabs[0]?.id ?? 'file');
     }
-  }, [activeTab, availableTabs]);
+  }, [activeTab, availableTabs, setActiveTab]);
 
   const selectedRunId = 'runId' in selectedObject ? selectedObject.runId : undefined;
   const selectedPath = selectedObject.type === 'file' ? selectedObject.path : undefined;
   const selectedFile = selectedPath ? projectFiles.nodes.find((file) => file.path === selectedPath) : undefined;
   const selectedChange = selectedPath ? projectChanges.changes.find((change) => change.path === selectedPath) : undefined;
   const activeApproval = selectedRunId ? pendingActions.find((action) => action.runId === selectedRunId) : pendingActions[0];
-  const runStatus = evidence ? displayString(evidence.run.status, 'recorded') : selectedRunId ? 'Waiting for live evidence' : 'No task selected';
-  const pendingChangeCount = projectChanges.changes.filter((change) => change.status === 'pending' || change.status === 'modified').length;
+  const copySelectedPath = async () => {
+    if (!selectedPath) return;
+    try {
+      await navigator.clipboard.writeText(selectedPath);
+      setClipboardMessage('Path copied.');
+    } catch {
+      setClipboardMessage('Clipboard is unavailable in this environment.');
+    }
+  };
 
   const decideApproval = async (decision: 'approve' | 'deny') => {
     if (!activeApproval) return;
@@ -292,12 +282,10 @@ export function ContextualInspector() {
 
   if (inspectorCollapsed) return null;
 
-  const inspectorTitle = selectedPath ? 'File Inspector' : selectedRunId ? 'Task Inspector' : 'Inspector';
-
   return (
     <div className="relative flex w-[380px] flex-shrink-0 flex-col border-l border-wg-border-subtle bg-wg-bg-panel">
       <div className="z-10 flex h-10 items-center justify-between truncate border-b border-wg-border-subtle bg-wg-bg-surface px-4 text-[11px] text-wg-text-secondary">
-        <span className="font-medium uppercase tracking-wider">{inspectorTitle}</span>
+        <span className="font-medium uppercase tracking-wider">Inspector</span>
         {developerMode && selectedRunId && <span className="font-mono text-wg-text-faint">{selectedRunId}</span>}
       </div>
 
@@ -338,7 +326,7 @@ export function ContextualInspector() {
 {selectedChange?.diff ?? `// ${selectedPath}
 // The SDK currently exposes filesystem binding, artifacts, tool calls, and evidence paths.
 // A public file content/read-range endpoint is required before Desktop can render live file contents.
-// If this path is modified by a patch ask, open Changes or export the Audit Bundle for evidence.`}
+// If this path is modified by a patch ask, open Diff or export Evidence.`}
                 </pre>
               </>
             ) : (
@@ -347,7 +335,7 @@ export function ContextualInspector() {
           </div>
         )}
 
-        {activeTab === 'changes' && (
+        {activeTab === 'diff' && (
           <div className="space-y-3 text-sm">
             {(selectedChange ? [selectedChange] : projectChanges.changes).slice(0, 6).map((change) => (
               <div key={change.id} className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
@@ -364,9 +352,10 @@ export function ContextualInspector() {
 {selectedChange?.diff ?? 'Diff content is not available from the current SDK public surface. Export Audit Bundle to inspect raw evidence, or expose a Control Plane diff endpoint.'}
             </pre>
             <div className="flex gap-2">
-              <button className="flex-1 rounded border border-wg-border-subtle bg-wg-bg-surface py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary">Copy path</button>
-              <button className="flex-1 rounded border border-wg-border-default bg-wg-bg-surface py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary">Review patch ask</button>
-            </div>
+                <button type="button" onClick={() => void copySelectedPath()} disabled={!selectedPath} className="flex-1 rounded border border-wg-border-subtle bg-wg-bg-surface py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">Copy path</button>
+                <button type="button" onClick={() => setActiveTab('approval')} disabled={!activeApproval} className="flex-1 rounded border border-wg-border-default bg-wg-bg-surface py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">Review approval</button>
+              </div>
+            {clipboardMessage && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-1.5 text-xs text-wg-text-muted">{clipboardMessage}</div>}
           </div>
         )}
 
@@ -378,7 +367,7 @@ export function ContextualInspector() {
               </div>
               <p className="text-xs leading-relaxed text-wg-text-muted">{activeApproval?.description ?? 'Pending approvals will appear here when the run requests confirmation.'}</p>
               <div className="mt-3 flex items-center justify-between gap-2">
-                <button type="button" onClick={() => setActiveTab('changes')} disabled={!activeApproval} className="rounded border border-wg-border-default bg-wg-bg-panel px-3 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">Review diff</button>
+                <button type="button" onClick={() => setActiveTab('diff')} disabled={!activeApproval} className="rounded border border-wg-border-default bg-wg-bg-panel px-3 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">Review diff</button>
                 <div className="ml-auto flex gap-2">
                   <button type="button" onClick={() => void decideApproval('deny')} disabled={!activeApproval || server.mode === 'fixture'} className="rounded border border-wg-border-default bg-transparent px-3 py-1.5 text-xs font-medium text-wg-text-muted transition-colors hover:border-wg-danger/40 hover:text-wg-danger disabled:cursor-not-allowed disabled:opacity-50">Deny</button>
                   <button type="button" onClick={() => void decideApproval('approve')} disabled={!activeApproval || server.mode === 'fixture'} className="rounded border border-wg-honey/35 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-50">Approve once</button>
@@ -391,40 +380,7 @@ export function ContextualInspector() {
           </div>
         )}
 
-        {activeTab === 'details' && (
-          <div className="space-y-3 text-sm">
-            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
-              <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Current context</div>
-              <div className="text-wg-text-primary">
-                {selectedObject.type === 'run' && 'Task details'}
-                {selectedObject.type === 'toolCall' && 'Tool activity'}
-                {selectedObject.type === 'confirmation' && 'Permission ask'}
-                {selectedObject.type === 'file' && 'File details'}
-                {selectedObject.type === 'project' && 'Project details'}
-                {selectedObject.type === 'session' && 'Session details'}
-                {selectedObject.type === 'none' && 'No item selected'}
-              </div>
-              <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">Shows what the selected item means for the current task. Developer records stay hidden unless Developer Mode is enabled.</p>
-            </div>
-
-            {selectedRunId && (
-              <div className="grid grid-cols-2 gap-2">
-                <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
-                  <div className="mb-1 text-[10px] uppercase tracking-wider text-wg-text-muted">Status</div>
-                  <div className="text-sm font-medium text-wg-honey">{runStatus}</div>
-                </div>
-                <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
-                  <div className="mb-1 text-[10px] uppercase tracking-wider text-wg-text-muted">Changes</div>
-                  <div className="text-sm font-medium text-wg-text-primary">{pendingChangeCount} reported</div>
-                </div>
-              </div>
-            )}
-
-            {selectedObject.type === 'toolCall' && <button type="button" onClick={() => setActiveTab('approval')} className="w-full rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-left text-xs text-wg-text-muted transition-colors hover:border-wg-border-default hover:text-wg-text-secondary">Needs approval. Open Approval to review the file change.</button>}
-          </div>
-        )}
-
-        {activeTab === 'permissions_scope' && developerMode && (
+        {activeTab === 'dev' && developerMode && (
           <div className="space-y-3 text-sm text-wg-text-muted">
             {evidence?.boundary ? (
               <>
@@ -486,7 +442,7 @@ export function ContextualInspector() {
           </div>
         )}
 
-        {activeTab === 'activity_timeline' && developerMode && (
+        {activeTab === 'dev' && developerMode && (
           <div className="space-y-2 text-sm text-wg-text-muted">
             {evidence?.events.length ? evidence.events.map((event, index) => (
               <div key={`${event.kind}-${event.kind === 'run_event' ? event.sequence : index}`} className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
@@ -497,7 +453,7 @@ export function ContextualInspector() {
           </div>
         )}
 
-        {activeTab === 'audit_bundle' && developerMode && (
+        {activeTab === 'evidence' && (
           <div className="space-y-3 text-sm">
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
               <div className="mb-2 text-sm font-medium text-wg-text-primary">Audit Bundle</div>
@@ -547,7 +503,7 @@ export function ContextualInspector() {
           </div>
         )}
 
-        {activeTab === 'developer_raw' && developerMode && (
+        {activeTab === 'dev' && developerMode && (
           <pre className="overflow-x-auto rounded border border-wg-border-subtle bg-wg-bg-app p-3 font-mono text-[10px] leading-relaxed text-wg-text-secondary">
             {JSON.stringify({ evidence: evidence ?? null, providerSurface, mode: server.mode, message: evidence || providerSurface ? undefined : 'Raw audit data is unavailable for the selected task.' }, null, 2)}
           </pre>
