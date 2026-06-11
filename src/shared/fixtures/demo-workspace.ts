@@ -1,4 +1,4 @@
-import type { ProviderAvailability, RunProviderSurface } from '@crewbeelab/waggle-sdk/contracts';
+import type { ProviderAvailability, RunModelSurface, RunProviderSurface } from '@crewbeelab/waggle-sdk/contracts';
 
 export const demoServer = {
   url: 'http://127.0.0.1:8080',
@@ -209,3 +209,30 @@ export const demoRunProviderSurface = {
     },
   ],
 } satisfies RunProviderSurface;
+
+export const demoRunModelSurface = {
+  id: 'model_surface_8A9B',
+  runId: demoRunContext.runId,
+  projectId: demoRunContext.projectId,
+  sessionId: demoRunContext.sessionId,
+  agentPackageId: 'waggle.reference-client',
+  actorRef: 'desktop:user',
+  providerId: 'ollama',
+  modelId: 'llama3.1',
+  smallModelId: 'llama3.1',
+  credentialSource: 'none',
+  settings: {
+    reasoningEffort: 'medium',
+  },
+  resolvedFrom: ['user_config', 'run_model_request'],
+  policyHash: 'sha256:fixture-model-policy',
+  modelSchemaHash: 'sha256:fixture-model-schema',
+  resolvedAt: 'fixture',
+  explain: [
+    {
+      decision: 'selected',
+      source: 'run_model_request',
+      message: 'Desktop selected an OpenCode-like provider/model pair; no raw model credential is present in renderer or evidence.',
+    },
+  ],
+} satisfies RunModelSurface;

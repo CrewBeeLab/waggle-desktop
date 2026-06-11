@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { demoProviderAvailability, demoRunProviderSurface } from '../src/shared/fixtures/demo-workspace.ts';
+import { demoProviderAvailability, demoRunModelSurface, demoRunProviderSurface } from '../src/shared/fixtures/demo-workspace.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const readProjectFile = (path: string) => readFile(join(root, path), 'utf8');
@@ -12,7 +12,7 @@ const packageJson = JSON.parse(await readProjectFile('package.json')) as {
   scripts?: Record<string, string>;
 };
 
-assert.equal(packageJson.dependencies?.['@crewbeelab/waggle-sdk'], '^0.8.1');
+assert.equal(packageJson.dependencies?.['@crewbeelab/waggle-sdk'], '^0.8.2');
 assert.equal(packageJson.scripts?.test, 'tsx scripts/verify-v13-alignment.ts');
 assert.equal(packageJson.scripts?.ci, 'npm run typecheck && npm test && npm run build && npm run build:web');
 assert.equal(packageJson.scripts?.clean, 'node scripts/clean.mjs');
@@ -30,6 +30,9 @@ assert.equal(demoRunProviderSurface.runId, 'run_8A9B1');
 assert.equal(demoRunProviderSurface.tools.find((tool) => tool.toolName === 'workspace.patch')?.defaultDecision, 'ask');
 assert.equal(demoRunProviderSurface.tools.find((tool) => tool.toolName === 'workspace.patch')?.confirmationOwner, 'waggle');
 assert.ok(demoRunProviderSurface.explain.some((item) => item.code === 'provider_availability_is_candidate_only'));
+assert.equal(demoRunModelSurface.runId, 'run_8A9B1');
+assert.equal(demoRunModelSurface.credentialSource, 'none');
+assert.ok(demoRunModelSurface.explain.some((item) => item.message.includes('no raw model credential')));
 
 const runtimeStore = await readProjectFile('src/shared/waggle/runtime-store.ts');
 assert.match(runtimeStore, /templateId:\s*'desktop-default'/);
@@ -41,6 +44,9 @@ assert.match(runtimeStore, /refreshProjectFiles/);
 assert.match(runtimeStore, /refreshProjectChanges/);
 assert.match(runtimeStore, /decidePendingAction/);
 assert.match(runtimeStore, /modelRequest/);
+assert.match(runtimeStore, /RunModelRequest/);
+assert.match(runtimeStore, /toRunModelReasoningEffort/);
+assert.match(runtimeStore, /Waggle Desktop Direct Mode model selection/);
 assert.match(runtimeStore, /reasoningEffort/);
 assert.match(runtimeStore, /projects\.listSessions/);
 assert.match(runtimeStore, /projects\.artifacts/);
@@ -52,7 +58,7 @@ assert.doesNotMatch(runtimeStore, /source:\s*{\s*type:/);
 const projectFilesPane = await readProjectFile('src/features/workbench/components/ProjectFilesPane.tsx');
 assert.match(projectFilesPane, /refreshProjectFiles/);
 assert.match(projectFilesPane, /refreshProjectChanges/);
-assert.match(projectFilesPane, /Project Files/);
+assert.match(projectFilesPane, /Explorer/);
 assert.match(projectFilesPane, /Search files/);
 assert.match(projectFilesPane, /setActiveInspectorTab\(change \? 'diff' : 'file'\)/);
 assert.doesNotMatch(projectFilesPane, /Teams \/ Agents/);
@@ -92,6 +98,9 @@ const inspector = await readProjectFile('src/app/layout/ContextualInspector.tsx'
 assert.match(inspector, /File/);
 assert.match(inspector, /Diff/);
 assert.match(inspector, /Evidence/);
+assert.match(inspector, /RunModelSurface/);
+assert.match(inspector, /runModelSurface/);
+assert.match(inspector, /Raw model credentials are never rendered here/);
 assert.match(inspector, /Dev/);
 assert.match(inspector, /No RunPermissionBoundary public view is loaded/);
 assert.doesNotMatch(inspector, /Task Inspector/);
@@ -123,11 +132,12 @@ assert.doesNotMatch(appRoutes, /ProjectDashboardPage/);
 assert.doesNotMatch(appRoutes, /ProjectSettingsPage/);
 
 const emptyWorkbench = await readProjectFile('src/features/workbench/pages/EmptyWorkbenchPage.tsx');
-assert.match(emptyWorkbench, /Project files stay open on the left/);
+assert.match(emptyWorkbench, /What can I help you build/);
 assert.match(emptyWorkbench, /ComposerSelectors/);
 
 const gateway = await readProjectFile('src/features/projects/pages/GatewayPage.tsx');
-assert.match(gateway, /MVP uses the default AgentPackage entry agent/);
+assert.match(gateway, /Waggle Desktop/);
+assert.match(gateway, /Agent Package/);
 assert.doesNotMatch(gateway, /createWorkbenchRun/);
 
 const app = await readProjectFile('src/app/App.tsx');
@@ -164,6 +174,7 @@ for (const file of rendererFiles) {
   assert.doesNotMatch(source, /@crewbeelab\/waggle-(?:core|runtime)/);
   assert.doesNotMatch(source, /from ['"](?:node:fs|fs)['"]/);
   assert.doesNotMatch(source, /localStorage\.setItem\([^\n)]*token/i);
+  assert.doesNotMatch(source, /apiKey\s*:/);
 }
 
 console.log('v1.3 desktop alignment smoke test passed');

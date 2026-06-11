@@ -1,5 +1,5 @@
 import { createWaggleInteractiveClient, type WaggleInteractiveClient } from '@crewbeelab/waggle-sdk/interactive';
-import type { ClientBootstrapResponse, ClientCompatibilityResponse, CreateProjectRequest, CreateProjectRunRequest, JsonObject, ProjectArtifactView, PublicProjectSessionView, PublicProjectView } from '@crewbeelab/waggle-sdk/contracts';
+import type { ClientBootstrapResponse, ClientCompatibilityResponse, CreateProjectRequest, CreateProjectRunRequest, JsonObject, ProjectArtifactView, PublicProjectSessionView, PublicProjectView, RunModelRequest } from '@crewbeelab/waggle-sdk/contracts';
 import { create } from 'zustand';
 import { demoCompatibilityCapabilities, demoFiles, demoPendingActions, demoProjects, demoRunContext, demoSessions, demoServer } from '@/shared/fixtures/demo-workspace';
 
@@ -151,6 +151,11 @@ const defaultAuthToken = env.VITE_WAGGLE_AUTH_TOKEN || '';
 const forceFixtureMode = env.VITE_WAGGLE_FIXTURE_MODE === '1';
 const defaultAgentPackageId = env.VITE_WAGGLE_AGENT_PACKAGE_ID || 'waggle.reference-client';
 const desktopDefaultProfileId = 'waggle-desktop-default';
+
+const toRunModelReasoningEffort = (effort?: CreateWorkbenchRunOptions['reasoningEffort']): NonNullable<RunModelRequest['settings']>['reasoningEffort'] | undefined => {
+  if (!effort || effort === 'auto') return undefined;
+  return effort;
+};
 
 let activeAuthToken = defaultAuthToken;
 let activeDesktopProfileId: string | undefined;
@@ -963,14 +968,15 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     const packageList = await runtimeClient.listAgentPackages(projectId).catch(() => undefined);
     const agentPackageId = options?.agentPackageId ?? extractFirstPackageId(packageList) ?? defaultAgentPackageId;
     const taskInput = options?.task?.trim() || 'Continue this Waggle Desktop task.';
-    const modelRequest = options?.model ? {
+    const modelRequest: RunModelRequest | undefined = options?.model ? {
       providerId: options.model.providerId,
       modelId: options.model.modelId,
-      source: options.model.source ?? 'session',
       settings: {
-        reasoningEffort: options.reasoningEffort ?? 'auto',
+        ...(toRunModelReasoningEffort(options.reasoningEffort) ? { reasoningEffort: toRunModelReasoningEffort(options.reasoningEffort) } : {}),
       },
+      reason: `Waggle Desktop Direct Mode model selection (${options.model.source ?? 'session'} preference). Raw model credentials stay outside renderer state and ordinary metadata.`,
     } : undefined;
+    const modelReasoningLabel = options?.reasoningEffort ?? 'auto';
     const agentSelection = {
       agentId: options?.agentId ?? agentPackageId,
       agentPackageId,
@@ -985,8 +991,8 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
           surface: 'waggle-desktop',
           mode: 'direct',
           agent: agentSelection,
-          ...(modelRequest ? { modelRequest } : {}),
         },
+        ...(modelRequest ? { modelRequest } : {}),
         runOptions: {
           stream: true,
           idempotencyKey: `waggle-desktop:${projectId}:${options.sessionId}:${Date.now()}`,
@@ -997,7 +1003,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
           ...(modelRequest ? {
             modelProviderId: modelRequest.providerId,
             modelId: modelRequest.modelId,
-            reasoningEffort: modelRequest.settings.reasoningEffort,
+            reasoningEffort: modelReasoningLabel,
           } : {}),
           featureArea: 'waggle-desktop-reference-client',
         },
@@ -1016,14 +1022,14 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         surface: 'waggle-desktop',
         mode: 'direct',
         agent: agentSelection,
-        ...(modelRequest ? { modelRequest } : {}),
       },
+      ...(modelRequest ? { modelRequest } : {}),
       providerRequest: {
         reason: 'Waggle Desktop Direct Mode run. ProviderResolver may activate only AgentPackage-declared optional capabilities; ProviderAvailability is candidate input only.',
       },
       external: {
         featureArea: 'waggle-desktop-reference-client',
-        labels: ['direct-mode', 'opencode-like', 'reference-client', `agent:${agentSelection.agentId}`, ...(modelRequest ? [`model:${modelRequest.providerId}/${modelRequest.modelId}`, `reasoning:${modelRequest.settings.reasoningEffort}`] : [])],
+        labels: ['direct-mode', 'opencode-like', 'reference-client', `agent:${agentSelection.agentId}`, ...(modelRequest ? [`model:${modelRequest.providerId}/${modelRequest.modelId}`, `reasoning:${modelReasoningLabel}`] : [])],
       },
       idempotencyKey: `waggle-desktop:${projectId}:${Date.now()}`,
     };

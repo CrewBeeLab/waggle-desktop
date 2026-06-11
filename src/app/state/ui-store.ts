@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { defaultModelProviders, type ComposerModelSelection, type ModelProviderViewModel } from '@/features/models/model-provider-catalog';
 
-export type InspectorTab = 'file' | 'diff' | 'approval' | 'evidence' | 'dev';
+export type InspectorTab = 'file' | 'diff' | 'approval' | 'model' | 'evidence' | 'dev';
 export type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high';
 
 export interface ComposerAgentSelection {

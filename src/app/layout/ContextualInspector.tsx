@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
 import type { RunEvidenceBundle } from '@crewbeelab/waggle-sdk/interactive';
-import type { RunProviderSurface } from '@crewbeelab/waggle-sdk/contracts';
-import { Braces, Download, FileCode2, GitPullRequest, ShieldQuestion, X } from 'lucide-react';
+import type { RunModelSurface, RunProviderSurface } from '@crewbeelab/waggle-sdk/contracts';
+import { Braces, Brain, Download, FileCode2, GitPullRequest, ShieldQuestion, X } from 'lucide-react';
 import { useUIStore, type InspectorTab } from '@/app/state/ui-store';
 import { cn } from '@/shared/lib/cn';
-import { demoProviderAvailability, demoRunProviderSurface } from '@/shared/fixtures/demo-workspace';
+import { demoProviderAvailability, demoRunModelSurface, demoRunProviderSurface } from '@/shared/fixtures/demo-workspace';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 interface InspectorTabDefinition {
@@ -18,6 +18,7 @@ const baseTabs: InspectorTabDefinition[] = [
   { id: 'file', label: 'File', icon: FileCode2 },
   { id: 'diff', label: 'Diff', icon: GitPullRequest },
   { id: 'approval', label: 'Approval', icon: ShieldQuestion },
+  { id: 'model', label: 'Model', icon: Brain },
   { id: 'evidence', label: 'Evidence', icon: Download },
 ];
 
@@ -119,6 +120,8 @@ export function ContextualInspector() {
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
   const [providerSurface, setProviderSurface] = useState<RunProviderSurface | null>(null);
   const [providerSurfaceError, setProviderSurfaceError] = useState<string | null>(null);
+  const [runModelSurface, setRunModelSurface] = useState<RunModelSurface | null>(null);
+  const [runModelSurfaceError, setRunModelSurfaceError] = useState<string | null>(null);
   const [clipboardMessage, setClipboardMessage] = useState<string | null>(null);
 
   const evidenceSummary = useMemo(() => {
@@ -129,6 +132,7 @@ export function ContextualInspector() {
       confirmations: evidence.confirmations.length,
       permissionDecisions: evidence.permissions.permissionDecisions.length,
       runProviderSurface: providerSurface ? 1 : countEvidenceItems(evidence, ['runProviderSurface', 'run_provider_surface', 'providerSurface', 'provider_surface']),
+      runModelSurface: runModelSurface ? 1 : countEvidenceItems(evidence, ['runModelSurface', 'run_model_surface', 'modelSurface', 'model_surface']),
       contexts: countEvidenceItems(evidence, ['contexts', 'contextRefs', 'contextFetches', 'context_fetches']),
       capabilityBindings: countEvidenceItems(evidence, ['capabilityBindings', 'capabilityBindingRefs', 'capability_binding_refs']),
       providerAvailability: countEvidenceItems(evidence, ['providerAvailability', 'providerAvailabilities', 'provider_availabilities']),
@@ -136,7 +140,7 @@ export function ContextualInspector() {
       productCommits: countEvidenceItems(evidence, ['productCommitRecords', 'product_commit_records', 'productCommits', 'commitResults']),
       callbacks: countEvidenceItems(evidence, ['callbackDeliveries', 'callback_deliveries', 'callbackOutbox', 'callback_outbox']),
     };
-  }, [evidence, providerSurface]);
+  }, [evidence, providerSurface, runModelSurface]);
 
   const evidenceRecords = useMemo(() => {
     if (!evidence) return { proposals: [], commits: [] };
@@ -212,6 +216,41 @@ export function ContextualInspector() {
         if (!cancelled) {
           setEvidence(null);
           setEvidenceError(error instanceof Error ? error.message : 'Unable to fetch audit bundle.');
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [client, selectedRunId, server.mode]);
+
+  useEffect(() => {
+    if (!selectedRunId) {
+      setRunModelSurface(null);
+      setRunModelSurfaceError(null);
+      return;
+    }
+
+    if (server.mode === 'fixture') {
+      setRunModelSurface(demoRunModelSurface);
+      setRunModelSurfaceError(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const response = await client.sdk.runs.runModelSurface(selectedRunId);
+        if (!cancelled) {
+          setRunModelSurface(response.runModelSurface);
+          setRunModelSurfaceError(null);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setRunModelSurface(null);
+          setRunModelSurfaceError(error instanceof Error ? error.message : 'Unable to fetch RunModelSurface.');
         }
       }
     })();
@@ -380,6 +419,41 @@ export function ContextualInspector() {
           </div>
         )}
 
+        {activeTab === 'model' && (
+          <div className="space-y-3 text-sm">
+            <div className="rounded-lg border border-wg-border-subtle bg-wg-bg-surface p-3">
+              <div className="mb-1 flex items-center gap-2 text-sm font-medium text-wg-text-primary">
+                <Brain size={14} className="text-wg-honey" /> RunModelSurface
+              </div>
+              <p className="text-xs leading-relaxed text-wg-text-muted">
+                Model execution is run-scoped. Desktop sends a typed modelRequest; Control Plane resolves a redacted RunModelSurface for ModelGateway.
+              </p>
+            </div>
+            {runModelSurface ? (
+              <>
+                <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+                  <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Selected model</div>
+                  <div className="font-mono text-xs text-wg-text-primary">{runModelSurface.providerId}/{runModelSurface.modelId}</div>
+                  <div className="mt-2 grid grid-cols-2 gap-2 font-mono text-[11px] text-wg-text-secondary">
+                    <span>{runModelSurface.credentialSource} credential</span>
+                    <span>{runModelSurface.smallModelId ? `${runModelSurface.smallModelId} small` : 'no small model'}</span>
+                    <span>{runModelSurface.settings.reasoningEffort ?? 'default'} reasoning</span>
+                    <span>{runModelSurface.explain.length} explain records</span>
+                  </div>
+                  {runModelSurface.credentialFingerprint && <div className="mt-2 truncate font-mono text-[10px] text-wg-text-faint">fingerprint {runModelSurface.credentialFingerprint}</div>}
+                </div>
+                <div className="rounded border border-wg-border-subtle bg-wg-bg-app p-3 text-xs leading-relaxed text-wg-text-muted">
+                  Raw model credentials are never rendered here. Evidence may include credential source and fingerprint only.
+                </div>
+              </>
+            ) : (
+              <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-xs leading-relaxed text-wg-text-muted">
+                {runModelSurfaceError ?? 'No RunModelSurface public view is loaded for this task yet.'}
+              </div>
+            )}
+          </div>
+        )}
+
         {activeTab === 'dev' && developerMode && (
           <div className="space-y-3 text-sm text-wg-text-muted">
             {evidence?.boundary ? (
@@ -468,6 +542,7 @@ export function ContextualInspector() {
                   <span>{evidenceSummary.permissionDecisions} decisions</span>
                   <span>{evidence?.boundary ? 'boundary loaded' : 'no boundary'}</span>
                   <span>{evidenceSummary.runProviderSurface} provider surface</span>
+                  <span>{evidenceSummary.runModelSurface} model surface</span>
                   <span>{evidenceSummary.providerAvailability} availability refs</span>
                   <span>{evidenceSummary.businessEffects} proposals</span>
                   <span>{evidenceSummary.productCommits} commits</span>
@@ -491,6 +566,17 @@ export function ContextualInspector() {
                 </div>
               </div>
             )}
+            {runModelSurface && (
+              <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+                <div className="mb-2 text-sm font-medium text-wg-text-primary">Model Surface Evidence</div>
+                <div className="grid grid-cols-2 gap-2 font-mono text-[11px] text-wg-text-secondary">
+                  <span>{runModelSurface.providerId}</span>
+                  <span>{runModelSurface.modelId}</span>
+                  <span>{runModelSurface.credentialSource}</span>
+                  <span>{runModelSurface.credentialFingerprint ?? 'no fingerprint'}</span>
+                </div>
+              </div>
+            )}
             {(evidenceRecords.proposals.length > 0 || evidenceRecords.commits.length > 0) && (
               <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
                 <div className="mb-2 text-sm font-medium text-wg-text-primary">Business Evidence</div>
@@ -505,7 +591,7 @@ export function ContextualInspector() {
 
         {activeTab === 'dev' && developerMode && (
           <pre className="overflow-x-auto rounded border border-wg-border-subtle bg-wg-bg-app p-3 font-mono text-[10px] leading-relaxed text-wg-text-secondary">
-            {JSON.stringify({ evidence: evidence ?? null, providerSurface, mode: server.mode, message: evidence || providerSurface ? undefined : 'Raw audit data is unavailable for the selected task.' }, null, 2)}
+            {JSON.stringify({ evidence: evidence ?? null, providerSurface, runModelSurface, mode: server.mode, message: evidence || providerSurface || runModelSurface ? undefined : 'Raw audit data is unavailable for the selected task.' }, null, 2)}
           </pre>
         )}
       </div>
