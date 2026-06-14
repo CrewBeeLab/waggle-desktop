@@ -383,11 +383,11 @@ async function driveHarness(cdp) {
   const call = (body) => cdp.eval(`(async () => { const h = ${pageHelpers}; ${body} })()`);
 
   await call(`await h.waitText('Connected', 20000); await h.waitText('Harness Project', 20000); return true;`);
-  await call(`if (!h.textOf().includes('What can I help you build?')) await h.clickText('Harness Project'); await h.waitText('What can I help you build?', 20000); await h.waitText('Sessions'); await h.waitText('Files'); await h.waitText('Changes'); return true;`);
+  await call(`if (!h.textOf().includes('Waggle Agent Workbench')) await h.clickText('Harness Project'); await h.waitText('Waggle Agent Workbench', 20000); await h.waitText('Sessions'); await h.waitText('Files'); await h.waitText('Changes'); return true;`);
   await call(`await h.setTextarea('Explain this project and identify the key entry points. Then propose a minimal safe patch.'); await h.clickSelector('button[title="Start task"]'); return true;`);
   await call(`await h.waitText('Conversation Timeline', 20000); await h.waitText('Action required', 20000); await h.waitText('${changedPath}', 20000); return true;`);
   await call(`await h.clickText('Review diff'); await h.waitText('Diff', 12000); await h.waitText('${changedPath}', 12000); return true;`);
-  await call(`await h.clickText('Approve once'); return true;`);
+  await call(`await h.clickText('Approve'); return true;`);
   await call(`await h.clickText('Changes'); await h.waitText('${changedPath}', 12000); await h.clickText('${changedPath}'); await h.waitText('Copy path', 12000); return true;`);
   await call(`await h.clickText('DEV'); await h.waitText('Scope', 12000); await h.clickText('Scope'); await h.waitText('RunPermissionBoundary', 12000); return true;`);
   await call(`await h.clickSelector('button[title="Diagnostics"]'); await h.waitText('Connection & Runtime', 12000); await h.waitText('Harness provider surface', 12000).catch(() => true); return true;`);
