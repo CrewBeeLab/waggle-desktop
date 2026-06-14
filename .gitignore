@@ -3,6 +3,7 @@ build/
 dist/
 dist-electron/
 release/
+# Legacy local artifact folder kept ignored for cleanup-only working trees.
 release-development/
 coverage/
 docs/internal/

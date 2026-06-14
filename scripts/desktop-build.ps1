@@ -1,13 +1,16 @@
 param(
+  [ValidateSet('development', 'release')]
+  [string]$Channel = 'development',
   [ValidateSet('current', 'win', 'mac', 'linux')]
   [string]$Platform = 'current',
-  [switch]$WithChecks
+  [switch]$WithChecks,
+  [switch]$SkipChecks
 )
 
 $ErrorActionPreference = 'Stop'
 
 $Root = Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')
-$OutputDir = Join-Path $Root 'release-development'
+$OutputDir = "release/local/$Channel"
 
 function Invoke-RepoCommand {
   param(
@@ -34,27 +37,33 @@ function Resolve-Platform {
 }
 
 $TargetPlatform = Resolve-Platform
+$ShouldRunCi = ($Channel -eq 'release' -and -not $SkipChecks) -or $WithChecks
 
-Write-Host "Building Waggle Desktop development installer/package for $TargetPlatform..."
+Write-Host "Building Waggle Desktop ($Channel) for $TargetPlatform..."
 Write-Host "Output: $OutputDir"
 
-if ($WithChecks) {
+if ($ShouldRunCi) {
   Invoke-RepoCommand npm run ci
 } else {
   Invoke-RepoCommand npm run build
 }
 
-$CommonConfig = @(
-  '--publish=never',
-  '--config.directories.output=release-development',
-  '--config.appId=ai.waggle.desktop.development',
-  '--config.productName=Waggle Desktop Development',
-  '--config.artifactName=waggle-desktop-development-${version}-${os}-${arch}.${ext}'
-)
+$CommonConfig = @('--publish=never', "--config.directories.output=$OutputDir")
+if ($Channel -eq 'development') {
+  $CommonConfig += @(
+    '--config.appId=ai.waggle.desktop.development',
+    '--config.productName=Waggle Desktop Development',
+    '--config.artifactName=waggle-desktop-development-${version}-${os}-${arch}.${ext}'
+  )
+}
 
 switch ($TargetPlatform) {
   'win' {
-    Invoke-RepoCommand npx electron-builder --win nsis @CommonConfig '--config.nsis.shortcutName=Waggle Desktop Development'
+    $WindowsConfig = @()
+    if ($Channel -eq 'development') {
+      $WindowsConfig += '--config.nsis.shortcutName=Waggle Desktop Development'
+    }
+    Invoke-RepoCommand npx electron-builder --win nsis @CommonConfig @WindowsConfig
   }
   'mac' {
     Invoke-RepoCommand npx electron-builder --mac dmg zip @CommonConfig
@@ -64,4 +73,4 @@ switch ($TargetPlatform) {
   }
 }
 
-Write-Host "Development build complete. Artifacts are under: $OutputDir"
+Write-Host "Desktop $Channel build complete. Artifacts are under: $OutputDir"

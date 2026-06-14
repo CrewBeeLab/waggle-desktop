@@ -2,6 +2,8 @@
 
 This repository uses a desktop-product style pipeline: fast diagnostics on every PR/push, unpacked development packages for dogfood, and installer-style release packages for tagged releases.
 
+For the developer-facing local build/install implementation plan, see [`docs/build-install-implementation.md`](./build-install-implementation.md).
+
 ## Pipelines
 
 | Workflow | Trigger | Output | Purpose |
@@ -28,24 +30,25 @@ npm run package:release
 
 ## Local desktop build and install scripts
 
-The repository also provides explicit scripts for personal-host installation. These are intended for developers who need a locally installed Waggle Desktop client to connect to a Waggle Control Plane.
+Developer-host iteration uses build and install commands. The generated `.exe` remains the actual Windows installer; the install script selects and runs that installer, then can perform an 8-second launch check.
 
-### Development build
+Fast development loop:
 
-Development builds are optimized for fast iteration and local validation. They use a separate app id, product name, output folder, shortcut name, and install directory so they can coexist with release builds.
+```bash
+npm run desktop:build
+npm run desktop:install
+npm run desktop:build-install
+```
 
 ```powershell
-# Build a Windows development installer under release-development/
-powershell -ExecutionPolicy Bypass -File scripts/build-development.ps1 -Platform win
+# Development build/install
+powershell -ExecutionPolicy Bypass -File scripts/desktop-build.ps1 -Channel development -Platform win
+powershell -ExecutionPolicy Bypass -File scripts/desktop-install.ps1 -Channel development -LaunchCheck
+powershell -ExecutionPolicy Bypass -File scripts/desktop-build-install.ps1 -Channel development -Platform win
 
-# Optional: include full diagnostics before packaging
-powershell -ExecutionPolicy Bypass -File scripts/build-development.ps1 -Platform win -WithChecks
-
-# Install to the current user's local app directory
-powershell -ExecutionPolicy Bypass -File scripts/install-development.ps1
-
-# Install and run an 8-second launch smoke test
-powershell -ExecutionPolicy Bypass -File scripts/install-development.ps1 -SmokeTest
+# Release build/install
+powershell -ExecutionPolicy Bypass -File scripts/desktop-build.ps1 -Channel release -Platform win
+powershell -ExecutionPolicy Bypass -File scripts/desktop-install.ps1 -Channel release -LaunchCheck
 ```
 
 Equivalent npm shortcuts:
@@ -53,54 +56,13 @@ Equivalent npm shortcuts:
 ```bash
 npm run desktop:build:development
 npm run desktop:install:development
-```
-
-Development defaults:
-
-| Item | Value |
-| --- | --- |
-| App id | `ai.waggle.desktop.development` |
-| Product name | `Waggle Desktop Development` |
-| Output folder | `release-development/` |
-| Windows installer | `waggle-desktop-development-<version>-win-x64.exe` |
-| Default install dir | `%LOCALAPPDATA%\Programs\Waggle Desktop Development` |
-
-### Release build
-
-Release builds are intended for formal publication or final local release verification. They run the full CI gate by default before packaging.
-
-```powershell
-# Build a Windows release installer under release/ after full CI
-powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Platform win
-
-# Optional: skip CI if it has already passed in the same workspace
-powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Platform win -SkipChecks
-
-# Install to the current user's local app directory
-powershell -ExecutionPolicy Bypass -File scripts/install-release.ps1
-
-# Install and run an 8-second launch smoke test
-powershell -ExecutionPolicy Bypass -File scripts/install-release.ps1 -SmokeTest
-```
-
-Equivalent npm shortcuts:
-
-```bash
+npm run desktop:build-install:development
 npm run desktop:build:release
 npm run desktop:install:release
+npm run desktop:build-install:release
 ```
 
-Release defaults:
-
-| Item | Value |
-| --- | --- |
-| App id | `ai.waggle.desktop` |
-| Product name | `Waggle Desktop` |
-| Output folder | `release/` |
-| Windows installer | `waggle-desktop-<version>-win-x64.exe` |
-| Default install dir | `%LOCALAPPDATA%\Programs\Waggle Desktop` |
-
-Both install scripts accept `-InstallerPath`, `-InstallDir`, `-StartAfterInstall`, and `-SmokeTest` parameters. The development installer also supports an unpacked-copy fallback for locked-down developer machines where local NSIS installers are blocked by Windows Application Control; pass `-NoUnpackedFallback` to require installer-only behavior. The install scripts are Windows/NSIS-oriented; macOS and Linux release artifacts should be installed using the platform-native package formats listed below.
+Development uses `ai.waggle.desktop.development` / `Waggle Desktop Development` and can fall back to copying `release/local/development/win-unpacked` when local unsigned NSIS installers are blocked. Release uses `ai.waggle.desktop` / `Waggle Desktop` and must validate the installer path.
 
 ## Development package artifacts
 
