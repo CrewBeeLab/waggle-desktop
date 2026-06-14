@@ -17,7 +17,6 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /handleComposerAction/);
   assert.match(runConsole, /runIsActive/);
   assert.match(runConsole, /setActiveInspectorTab\('diff'\)/);
-  assert.match(runConsole, /setActiveInspectorTab\('activity'\)/);
   assert.doesNotMatch(runConsole, /setActiveSidebarTab/);
   assert.match(runConsole, /Choose or connect a model/);
   assert.match(runConsole, /createComposerRunOptions/);

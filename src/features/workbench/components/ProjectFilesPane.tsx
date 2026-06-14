@@ -148,22 +148,29 @@ export function ProjectFilesPane() {
 
       <div className="flex-1 overflow-y-auto py-2 text-[13px] text-wg-text-secondary custom-scrollbar">
         {activeSidebarTab === 'sessions' && (
-          <div className="space-y-1 px-2">
-            {visibleSessions.map((session) => (
-              <button key={session.id} type="button" onClick={() => openSession(session)} className={cn('group flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-wg-bg-surface', selectedSessionId === session.id && 'bg-wg-bg-surface text-wg-text-primary')}>
-                <span className={cn('mt-1.5 h-1.5 w-1.5 flex-shrink-0 rounded-full', sessionStatusDotClass(session))} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{session.title}</span>
-                  <span className="mt-0.5 block truncate text-xs text-wg-text-muted">{sessionStatusLabel(session)} · {session.updatedAt}</span>
-                  {session.lastMessagePreview && <span className="mt-0.5 block truncate text-xs text-wg-text-faint">{session.lastMessagePreview}</span>}
-                </span>
-                <span className="flex flex-shrink-0 gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                  <span onClick={(event) => { event.stopPropagation(); void renameSession(session); }} className="rounded border border-transparent px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint hover:border-wg-border-default hover:text-wg-text-secondary">Rename</span>
-                  <span onClick={(event) => { event.stopPropagation(); void archiveSession(session); }} className="rounded border border-transparent px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint hover:border-wg-honey/40 hover:text-wg-honey">Archive</span>
-                </span>
-              </button>
-            ))}
-            {visibleSessions.length === 0 && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">No sessions yet. Create a session and start typing.</div>}
+          <div className="flex-1 overflow-y-auto outline-none" tabIndex={-1}>
+            {visibleSessions.length === 0 ? (
+              <div className="px-5 py-6 text-sm text-wg-text-muted">{normalizedQuery ? 'No sessions match your search.' : 'No sessions yet. Create a session and start typing.'}</div>
+            ) : (
+              <div className="space-y-0.5 p-2">
+                {visibleSessions.map((session) => (
+                  <div key={session.id} className={cn('group flex w-full items-center justify-between rounded-md px-3 py-2 text-left transition-colors cursor-pointer hover:bg-wg-bg-surface', selectedSessionId === session.id && 'bg-wg-bg-surface')} onClick={() => openSession(session)}>
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className={cn('h-1.5 w-1.5 flex-shrink-0 rounded-full', sessionStatusDotClass(session))} />
+                      <span className={cn('truncate text-[13px]', selectedSessionId === session.id ? 'font-medium text-wg-text-primary' : 'text-wg-text-secondary group-hover:text-wg-text-primary')}>{session.title}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center opacity-0 group-hover:opacity-100 transition-opacity gap-1">
+                      <button type="button" onClick={(event) => { event.stopPropagation(); void renameSession(session); }} className="rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint hover:text-wg-text-primary transition-colors" title="Rename Session">
+                        Rename
+                      </button>
+                      <button type="button" onClick={(event) => { event.stopPropagation(); void archiveSession(session); }} className="rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint hover:text-wg-danger transition-colors" title="Archive Session">
+                        Archive
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

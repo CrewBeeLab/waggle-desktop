@@ -235,15 +235,6 @@ export function RunConsolePage() {
         </div>
       </div>
 
-      <div className="flex h-8 select-none items-center gap-3 border-b border-wg-border-subtle bg-wg-bg-panel px-5 text-[11px] text-wg-text-muted" onClick={(event) => { event.stopPropagation(); setActiveInspectorTab('activity'); }}>
-        <span className={needsApproval ? 'font-medium text-wg-honey' : 'font-medium text-wg-text-secondary'}>{runLoopSummary.label}</span>
-        <span className="text-wg-text-faint">·</span>
-        <span className="truncate">{runLoopSummary.detail}</span>
-        <div className="ml-auto flex items-center gap-1.5 overflow-hidden">
-          {runLoopSummary.chips.slice(0, 3).map((chip) => <span key={chip} className="rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-0.5 font-mono text-[10px] text-wg-text-muted">{chip}</span>)}
-        </div>
-      </div>
-
       {isOffline && (
         <div className="border-b border-wg-border-subtle bg-wg-bg-surface px-6 py-3" onClick={(event) => event.stopPropagation()}>
           <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-3 rounded-md border border-wg-danger/30 bg-wg-danger/5 px-3 py-2 text-[12px] text-wg-danger">
@@ -256,20 +247,9 @@ export function RunConsolePage() {
         </div>
       )}
 
-      {(liveRunState || liveRunError) && (
+      {liveRunError && (
         <div className="border-b border-wg-border-subtle bg-wg-bg-surface px-6 py-3" onClick={(event) => event.stopPropagation()}>
-          {liveRunError ? (
-            <RunErrorNoticePanel notice={liveRunError} onOpenDiagnostics={() => setDiagnosticsOpen(true)} />
-          ) : (
-            <div className="flex items-center gap-3 overflow-x-auto text-xs text-wg-text-muted">
-              <span>Live task updates</span>
-              {liveRunState?.events.slice(-5).map((event, index) => (
-                <span key={`${event.kind}-${event.kind === 'run_event' ? event.sequence : index}`} className="rounded border border-wg-border-subtle bg-wg-bg-panel px-2 py-1 font-mono">
-                  {event.kind === 'run_event' ? `${event.sequence}:${developerMode ? event.type : humanizeRunEvent(event.type)}` : 'unknown'}
-                </span>
-              ))}
-            </div>
-          )}
+          <RunErrorNoticePanel notice={liveRunError} onOpenDiagnostics={() => setDiagnosticsOpen(true)} />
         </div>
       )}
 
