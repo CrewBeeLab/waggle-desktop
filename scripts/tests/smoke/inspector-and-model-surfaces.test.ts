@@ -75,6 +75,8 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(composerSelectors, /serverDefaultAgentValue/);
   assert.match(composerSelectors, /Project AgentPackages/);
   assert.match(composerSelectors, /agentPackageId:/);
+  assert.match(composerSelectors, /canStartRuns/);
+  assert.match(composerSelectors, /not runnable/);
   assert.match(composerSelectors, /ReasoningEffort/);
   assert.match(composerSelectors, /ModelSelectorPopover/);
   assert.doesNotMatch(composerSelectors, /Codebase Explorer/);

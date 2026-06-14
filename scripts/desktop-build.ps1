@@ -4,7 +4,8 @@ param(
   [ValidateSet('current', 'win', 'mac', 'linux')]
   [string]$Platform = 'current',
   [switch]$WithChecks,
-  [switch]$SkipChecks
+  [switch]$SkipChecks,
+  [switch]$DirOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -63,13 +64,16 @@ switch ($TargetPlatform) {
     if ($Channel -eq 'development') {
       $WindowsConfig += '--config.nsis.shortcutName=Waggle Desktop Development'
     }
-    Invoke-RepoCommand npx electron-builder --win nsis @CommonConfig @WindowsConfig
+    $WinTarget = if ($DirOnly) { 'dir' } else { 'nsis' }
+    Invoke-RepoCommand npx electron-builder --win $WinTarget @CommonConfig @WindowsConfig
   }
   'mac' {
-    Invoke-RepoCommand npx electron-builder --mac dmg zip @CommonConfig
+    $MacTarget = if ($DirOnly) { 'dir' } else { 'dmg zip' }
+    Invoke-RepoCommand npx electron-builder --mac $MacTarget @CommonConfig
   }
   'linux' {
-    Invoke-RepoCommand npx electron-builder --linux AppImage deb @CommonConfig
+    $LinuxTarget = if ($DirOnly) { 'dir' } else { 'AppImage deb' }
+    Invoke-RepoCommand npx electron-builder --linux $LinuxTarget @CommonConfig
   }
 }
 

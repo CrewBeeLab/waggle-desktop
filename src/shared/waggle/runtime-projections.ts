@@ -25,9 +25,11 @@ export const toRunModelReasoningEffort = (effort?: CreateWorkbenchRunOptions['re
 
 export const createDesktopSessionId = () => `desktop_session_${Date.now().toString(36)}`;
 
+export const isRunnableAgentPackage = (agentPackage: RuntimeAgentPackage | undefined) => Boolean(agentPackage?.canStartRuns);
+
 export const resolveAgentPackageIdForSession = (agentPackages: RuntimeAgentPackage[], explicitAgentPackageId?: string) => {
   if (explicitAgentPackageId) return explicitAgentPackageId;
-  return agentPackages.find((agentPackage) => agentPackage.origin === 'sdk')?.id;
+  return agentPackages.find(isRunnableAgentPackage)?.id;
 };
 
 export const mapProject = (project: PublicProjectView): RuntimeProject => ({
@@ -73,12 +75,23 @@ export const extractPackageList = (value: unknown): RuntimeAgentPackage[] => {
     if (!id) continue;
 
     const profile = jsonRecord(packageRecord?.profile);
+    const agents = Array.isArray(packageRecord?.agents) ? packageRecord.agents : [];
+    const defaultAgentId = jsonString(packageRecord?.defaultAgentId) || undefined;
+    const runnableAgentIds = agents.flatMap((agent) => {
+      const agentRecord = jsonRecord(agent);
+      const runnable = jsonRecord(agentRecord?.runnable);
+      const agentId = jsonString(agentRecord?.agentId, jsonString(agentRecord?.id));
+      return agentId && (runnable?.default === true || runnable?.fromRunRequest === true) ? [agentId] : [];
+    });
     packages.push({
       id,
       displayName: jsonString(packageRecord?.displayName, id),
       version: jsonString(packageRecord?.version) || undefined,
       status: jsonString(packageRecord?.status) || undefined,
       mission: jsonString(packageRecord?.mission, jsonString(profile?.mission)) || undefined,
+      defaultAgentId,
+      runnableAgentIds,
+      canStartRuns: Boolean(defaultAgentId || runnableAgentIds.length > 0),
       origin: 'sdk',
     });
   }

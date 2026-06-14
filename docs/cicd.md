@@ -57,10 +57,14 @@ Equivalent npm shortcuts:
 npm run desktop:build:development
 npm run desktop:install:development
 npm run desktop:build-install:development
+npm run desktop:start:development
 npm run desktop:build:release
 npm run desktop:install:release
 npm run desktop:build-install:release
 ```
+
+- `desktop:build` / `desktop:install`: generates or installs the local release packages.
+- `desktop:start`: the shortest path to verify production logic. Skips the NSIS installer, packages to an unpacked directory, and directly launches the EXE.
 
 Development uses `ai.waggle.desktop.development` / `Waggle Desktop Development` and can fall back to copying `release/local/development/win-unpacked` when local unsigned NSIS installers are blocked. Release uses `ai.waggle.desktop` / `Waggle Desktop` and must validate the installer path.
 

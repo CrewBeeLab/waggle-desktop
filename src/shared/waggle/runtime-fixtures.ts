@@ -71,6 +71,9 @@ export const fixtureAgentPackages = (): RuntimeAgentPackage[] => [
     version: 'env',
     status: 'available',
     mission: 'Low-risk built-in package resolved by the Control Plane when Desktop omits agentPackageId.',
+    defaultAgentId: 'default',
+    runnableAgentIds: ['default'],
+    canStartRuns: true,
     origin: 'env',
   },
 ];

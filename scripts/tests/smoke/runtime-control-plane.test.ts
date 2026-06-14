@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { demoProviderAvailability, demoRunModelSurface, demoRunProviderSurface } from '../../../src/shared/fixtures/demo-workspace.ts';
+import { extractPackageList, resolveAgentPackageIdForSession } from '../../../src/shared/waggle/runtime-projections.ts';
 import { readProjectFile } from '../helpers/project.ts';
 
 export const verifyRuntimeControlPlaneSmoke = async () => {
@@ -37,6 +38,9 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.match(runtimeArchitectureSource, /refreshProjectChanges/);
   assert.match(runtimeArchitectureSource, /decidePendingAction/);
   assert.match(runtimeArchitectureSource, /modelRequest/);
+  assert.match(runtimeArchitectureSource, /canStartRuns/);
+  assert.match(runtimeArchitectureSource, /isRunnableAgentPackage/);
+  assert.match(runtimeStore, /options\?\.agentPackageId \? resolveAgentPackageIdForSession/);
   assert.match(runtimeArchitectureSource, /RunModelRequest/);
   assert.match(runtimeArchitectureSource, /credential:\s*\{\s*type:\s*'env_ref'/);
   assert.match(runtimeArchitectureSource, /toRunModelReasoningEffort/);
@@ -67,4 +71,14 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.doesNotMatch(runtimeArchitectureSource, /policyOverrides/);
   assert.doesNotMatch(runtimeArchitectureSource, /kind:\s*['"](?:coding_project|managed_project)/);
   assert.doesNotMatch(runtimeArchitectureSource, /source:\s*\{\s*type:/);
+
+  const packages = extractPackageList({
+    packages: [
+      { packageId: 'docs.smoke', displayName: 'Docs Smoke' },
+      { packageId: 'sample.assistant', displayName: 'Sample Assistant', defaultAgentId: 'default', agents: [{ agentId: 'default', runnable: { default: true, fromRunRequest: true } }] },
+    ],
+  });
+  assert.equal(packages[0]?.canStartRuns, false);
+  assert.equal(packages[1]?.canStartRuns, true);
+  assert.equal(resolveAgentPackageIdForSession(packages), 'sample.assistant');
 };

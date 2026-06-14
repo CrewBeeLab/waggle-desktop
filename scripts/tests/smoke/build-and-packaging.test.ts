@@ -17,9 +17,11 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.equal(packageJson.scripts?.['desktop:build'], 'npm run desktop:build:development');
   assert.equal(packageJson.scripts?.['desktop:install'], 'npm run desktop:install:development');
   assert.equal(packageJson.scripts?.['desktop:build-install'], 'npm run desktop:build-install:development');
+  assert.equal(packageJson.scripts?.['desktop:start'], 'npm run desktop:start:development');
   assert.match(packageJson.scripts?.['desktop:build:development'] ?? '', /scripts\/desktop-build\.ps1 -Channel development -Platform win/);
   assert.match(packageJson.scripts?.['desktop:install:development'] ?? '', /scripts\/desktop-install\.ps1 -Channel development$/);
   assert.match(packageJson.scripts?.['desktop:build-install:development'] ?? '', /scripts\/desktop-build-install\.ps1 -Channel development -Platform win -NoLaunchCheck/);
+  assert.match(packageJson.scripts?.['desktop:start:development'] ?? '', /scripts\/desktop-start\.ps1 -Channel development/);
   assert.match(packageJson.scripts?.['desktop:build:release'] ?? '', /scripts\/desktop-build\.ps1 -Channel release -Platform win/);
   assert.match(packageJson.scripts?.['desktop:install:release'] ?? '', /scripts\/desktop-install\.ps1 -Channel release -LaunchCheck/);
   assert.match(packageJson.scripts?.['desktop:build-install:release'] ?? '', /scripts\/desktop-build-install\.ps1 -Channel release -Platform win/);
@@ -36,7 +38,8 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(desktopBuildScript, /ai\.waggle\.desktop\.development/);
   assert.match(desktopBuildScript, /Waggle Desktop Development/);
   assert.match(desktopBuildScript, /npm run ci/);
-  assert.match(desktopBuildScript, /electron-builder --win nsis/);
+  assert.match(desktopBuildScript, /electron-builder --win \$WinTarget/);
+  assert.match(desktopBuildScript, /\$WinTarget = if \(\$DirOnly\) \{ 'dir' \} else \{ 'nsis' \}/);
   assert.match(desktopInstallScript, /release\/local\/\$Channel/);
   assert.match(desktopInstallScript, /Waggle Desktop Development/);
   assert.match(desktopInstallScript, /Waggle Desktop/);

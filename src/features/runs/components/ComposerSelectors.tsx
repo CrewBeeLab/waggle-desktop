@@ -38,7 +38,7 @@ export function ComposerSelectors() {
           {agentPackages.length > 0 && (
             <optgroup label="Project AgentPackages">
               {agentPackages.map((agentPackage) => (
-                <option key={agentPackage.id} value={agentPackage.id}>{agentPackage.displayName}</option>
+                <option key={agentPackage.id} value={agentPackage.id} disabled={!agentPackage.canStartRuns}>{agentPackage.displayName}{agentPackage.canStartRuns ? '' : ' (not runnable)'}</option>
               ))}
             </optgroup>
           )}

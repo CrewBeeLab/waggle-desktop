@@ -16,21 +16,23 @@ export function RunErrorNoticePanel({ notice, onOpenDiagnostics, className = '' 
   const normalized = normalizeNotice(notice);
 
   return (
-    <div className={`rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey ${className}`}>
-      <div className="font-medium">{normalized.title}</div>
-      {normalized.reason && <div className="mt-1 leading-relaxed text-wg-text-secondary">{normalized.reason}</div>}
+    <div className={`rounded-md border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs text-wg-danger ${className}`}>
+      <div className="flex items-center gap-2">
+        <span className="font-semibold">{normalized.title}</span>
+      </div>
+      {normalized.reason && <div className="mt-1 leading-relaxed text-wg-danger/80">{normalized.reason}</div>}
       {normalized.rawError && (
-        <div className="mt-2 break-words rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-1 font-mono text-[11px] text-wg-text-muted">
-          Raw error: {normalized.rawError}
+        <div className="mt-2 break-all rounded border border-wg-danger/20 bg-wg-danger/5 px-2 py-1 font-mono text-[10px] text-wg-danger/70">
+          {normalized.rawError}
         </div>
       )}
-      {normalized.userImpact && <div className="mt-2 font-medium text-wg-honey">User impact: {normalized.userImpact}</div>}
+      {normalized.userImpact && <div className="mt-2 font-medium">Impact: {normalized.userImpact}</div>}
       {normalized.action && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-wg-text-muted">
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-wg-danger/80">
           <span>{normalized.action}</span>
           {onOpenDiagnostics && (
-            <button type="button" onClick={onOpenDiagnostics} className="rounded border border-wg-honey/40 px-2 py-1 font-medium text-wg-honey hover:bg-wg-honey/10">
-              Open Diagnostics
+            <button type="button" onClick={onOpenDiagnostics} className="rounded border border-wg-danger/40 bg-wg-danger/5 px-2 py-1 font-medium hover:bg-wg-danger/20 transition-colors">
+              Diagnostics
             </button>
           )}
         </div>

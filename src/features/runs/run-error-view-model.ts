@@ -35,30 +35,30 @@ const composerFailureReasonForMessage = (message: string) => {
   const status = httpStatusFromMessage(message);
 
   if (status === '500') {
-    return 'The Control Plane returned an internal server error while creating or starting the agent run. Your request reached the server, but the server could not finish run setup. Common causes are a failing agent runtime, unavailable model or provider configuration, or a server-side dependency failure.';
+    return 'Run setup failed on the Control Plane.';
   }
 
   if (status === '401' || status === '403') {
-    return 'The Control Plane rejected the request because the current connection is not authorized. Reconnect with a valid Control Plane token, then try again.';
+    return 'The Control Plane rejected the current connection.';
   }
 
   if (status === '404') {
-    return 'The Control Plane endpoint needed to start this run was not found. Verify the server URL and Control Plane version in Diagnostics.';
+    return 'The run endpoint was not found.';
   }
 
   if (status === '429') {
-    return 'The Control Plane or model provider is rate limiting new work. Wait a moment, then send the message again.';
+    return 'New work is being rate limited.';
   }
 
   if (status === '400' || status === '422') {
-    return 'The Control Plane could not accept the run request. Check the selected project, session, agent, and model, then try again.';
+    return 'The run request was not accepted.';
   }
 
   if (normalized.includes('failed to fetch') || normalized.includes('network') || normalized.includes('timeout')) {
-    return 'Waggle Desktop could not reach the Control Plane reliably. Check that the server is running and the URL is correct.';
+    return 'Waggle Desktop could not reach the Control Plane.';
   }
 
-  return 'Waggle Desktop could not create the agent run from this composer request.';
+  return 'Waggle Desktop could not create the run.';
 };
 
 const liveRunFailureReasonForMessage = (message: string) => {
@@ -66,19 +66,19 @@ const liveRunFailureReasonForMessage = (message: string) => {
   const status = httpStatusFromMessage(message);
 
   if (status === '500') {
-    return 'The Control Plane returned an internal server error while streaming this run. The run may have failed on the server, or the server-side event stream may be unhealthy.';
+    return 'Run updates failed on the Control Plane.';
   }
 
   if (status === '401' || status === '403') {
-    return 'The Control Plane rejected the live update request because the current connection is not authorized.';
+    return 'The Control Plane rejected the update request.';
   }
 
   if (status === '404') {
-    return 'The Control Plane could not find this run or its live update endpoint. The run may no longer exist, or the desktop app may be connected to the wrong server.';
+    return 'The run or update endpoint was not found.';
   }
 
   if (normalized.includes('failed to fetch') || normalized.includes('network') || normalized.includes('timeout')) {
-    return 'Waggle Desktop could not keep a reliable connection to the Control Plane event stream.';
+    return 'Waggle Desktop lost the run update stream.';
   }
 
   return 'Waggle Desktop could not load live updates for this run.';
@@ -90,7 +90,7 @@ export const describeComposerSendError = (error: unknown, surface: ComposerSendS
     title: titleForMessage(detail),
     reason: composerFailureReasonForMessage(detail),
     userImpact: userImpactForSurface(surface),
-    action: 'Open Diagnostics and check the Control Plane logs for the exact server exception, then retry after the server-side issue is fixed.',
+    action: 'Open Diagnostics or check Control Plane logs.',
     rawError: detail,
   };
 };
@@ -101,7 +101,7 @@ export const describeLiveRunError = (error: unknown): RunErrorNotice => {
     title: titleForMessage(detail),
     reason: liveRunFailureReasonForMessage(detail),
     userImpact: 'Live task updates are unavailable.',
-    action: 'Open Diagnostics and inspect Control Plane logs for this run. You can retry after the server or event stream recovers.',
+    action: 'Open Diagnostics or check Control Plane logs.',
     rawError: detail,
   };
 };

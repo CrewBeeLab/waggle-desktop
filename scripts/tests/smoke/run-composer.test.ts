@@ -47,7 +47,7 @@ export const verifyRunComposerSmoke = async () => {
   assert.doesNotMatch(runConsole, /<span className="font-medium text-wg-text-primary">Refactor task<\/span>/);
 
   const emptyWorkbench = await readProjectFile('src/features/workbench/pages/EmptyWorkbenchPage.tsx');
-  assert.match(emptyWorkbench, /What can I help you build/);
+  assert.match(emptyWorkbench, /Waggle Agent Workbench/);
   assert.match(emptyWorkbench, /ComposerSelectors/);
   assert.match(emptyWorkbench, /createComposerRunOptions/);
   assert.match(emptyWorkbench, /describeComposerSendError\(nextError, 'new-task'\)/);
@@ -70,19 +70,19 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runErrorViewModel, /Control Plane request failed: 500 Internal Server Error/);
   const composerServerError = describeComposerSendError(new Error('Waggle API request failed: 500 Internal Server Error'), 'follow-up');
   assert.equal(composerServerError.title, 'Control Plane request failed: 500 Internal Server Error');
-  assert.match(composerServerError.reason, /internal server error/);
-  assert.match(composerServerError.reason, /server could not finish run setup/);
+  assert.equal(composerServerError.reason, 'Run setup failed on the Control Plane.');
+  assert.equal(composerServerError.action, 'Open Diagnostics or check Control Plane logs.');
   assert.equal(composerServerError.rawError, 'Waggle API request failed: 500 Internal Server Error');
   assert.equal(composerServerError.userImpact, 'Message was not sent.');
 
   const liveServerError = describeLiveRunError(new Error('Waggle API request failed: 500 Internal Server Error'));
   assert.equal(liveServerError.title, 'Control Plane request failed: 500 Internal Server Error');
-  assert.match(liveServerError.reason, /internal server error while streaming this run/);
+  assert.equal(liveServerError.reason, 'Run updates failed on the Control Plane.');
   assert.equal(liveServerError.rawError, 'Waggle API request failed: 500 Internal Server Error');
   assert.equal(liveServerError.userImpact, 'Live task updates are unavailable.');
 
   const runErrorNoticePanel = await readProjectFile('src/features/runs/components/RunErrorNoticePanel.tsx');
-  assert.match(runErrorNoticePanel, /Raw error:/);
-  assert.match(runErrorNoticePanel, /User impact:/);
+  assert.match(runErrorNoticePanel, /normalized\.rawError/);
+  assert.match(runErrorNoticePanel, /Impact:/);
   assert.doesNotMatch(runErrorNoticePanel, /<details/);
 };

@@ -49,6 +49,9 @@ export interface RuntimeAgentPackage {
   version?: string;
   status?: string;
   mission?: string;
+  defaultAgentId?: string;
+  runnableAgentIds: string[];
+  canStartRuns: boolean;
   origin: 'sdk' | 'fixture' | 'env';
 }
 

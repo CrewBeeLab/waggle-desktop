@@ -243,12 +243,12 @@ export function RunConsolePage() {
 
       {isOffline && (
         <div className="border-b border-wg-border-subtle bg-wg-bg-surface px-6 py-3" onClick={(event) => event.stopPropagation()}>
-          <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-3 rounded-lg border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">
+          <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-3 rounded-md border border-wg-danger/30 bg-wg-danger/5 px-3 py-2 text-[12px] text-wg-danger">
             <span className="font-medium">Waggle Control Plane is not connected.</span>
-            <span className="text-wg-text-secondary">Connect before sending tasks.</span>
-            <button type="button" onClick={() => setConnectControlPlaneOpen(true)} className="ml-auto rounded border border-wg-honey/40 px-2 py-1 font-medium hover:bg-wg-honey/10">Connect Control Plane</button>
-            <button type="button" onClick={() => setConnectControlPlaneOpen(true)} className="rounded border border-wg-border-subtle px-2 py-1 text-wg-text-secondary hover:bg-wg-bg-surface">Edit Server URL</button>
-            <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded border border-wg-border-subtle px-2 py-1 text-wg-text-secondary hover:bg-wg-bg-surface">Diagnostics</button>
+            <span className="text-wg-danger/80">Connect before sending tasks.</span>
+            <button type="button" onClick={() => setConnectControlPlaneOpen(true)} className="ml-auto rounded border border-wg-danger/40 bg-wg-danger/10 px-2 py-1 font-medium hover:bg-wg-danger/20 transition-colors">Connect Control Plane</button>
+            <button type="button" onClick={() => setConnectControlPlaneOpen(true)} className="rounded border border-wg-border-subtle px-2 py-1 text-wg-text-secondary hover:bg-wg-bg-surface transition-colors">Edit Server URL</button>
+            <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded border border-wg-border-subtle px-2 py-1 text-wg-text-secondary hover:bg-wg-bg-surface transition-colors">Diagnostics</button>
           </div>
         </div>
       )}
@@ -300,20 +300,20 @@ export function RunConsolePage() {
                 </div>
               </div>
             )}
-            <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
+            <div className="rounded-md border border-wg-border-subtle bg-wg-bg-surface p-3">
               <div className="mb-2 flex items-center justify-between">
-                <div className="text-sm font-medium text-wg-text-primary">Conversation Timeline</div>
+                <div className="text-[12px] font-medium text-wg-text-primary">Conversation Timeline</div>
                 <span className="text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">{taskStatusLabel(liveRunState.status)}</span>
               </div>
-              <div className="space-y-2">
+              <div className="space-y-1">
                 {liveRunState.events.map((event, index) => {
                   const eventText = extractRunEventText(event);
                   return (
-                  <button key={`${event.kind}-${event.kind === 'run_event' ? event.sequence : index}`} type="button" className="flex w-full items-start gap-3 rounded border border-wg-border-subtle bg-wg-bg-panel px-3 py-2 text-left transition-colors hover:border-wg-border-default">
-                      <span className="mt-0.5 w-10 flex-shrink-0 font-mono text-[10px] text-wg-text-faint">{event.kind === 'run_event' ? `#${event.sequence}` : '#?'}</span>
+                  <button key={`${event.kind}-${event.kind === 'run_event' ? event.sequence : index}`} type="button" className="flex w-full items-start gap-3 rounded border border-transparent bg-wg-bg-panel px-2 py-1.5 text-left transition-colors hover:border-wg-border-default">
+                      <span className="mt-0.5 w-8 flex-shrink-0 font-mono text-[10px] text-wg-text-faint">{event.kind === 'run_event' ? `#${event.sequence}` : '#?'}</span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium text-wg-text-primary">{event.kind === 'run_event' ? humanizeRunEvent(event.type) : 'Unknown activity'}</span>
-                        <span className={eventText ? 'mt-1 block whitespace-pre-wrap text-[13px] leading-relaxed text-wg-text-secondary' : 'mt-0.5 block truncate font-mono text-[11px] text-wg-text-muted'}>
+                        <span className="block truncate text-[12px] font-medium text-wg-text-primary">{event.kind === 'run_event' ? humanizeRunEvent(event.type) : 'Unknown activity'}</span>
+                        <span className={eventText ? 'mt-0.5 block whitespace-pre-wrap text-[12px] leading-relaxed text-wg-text-secondary' : 'mt-0.5 block truncate font-mono text-[10px] text-wg-text-muted'}>
                           {eventText || (developerMode && event.kind === 'run_event' ? JSON.stringify(event.payload) : 'Waiting for agent output details.')}
                         </span>
                       </span>
@@ -326,35 +326,29 @@ export function RunConsolePage() {
         ) : isFixture ? (
           <>
             <div className="mx-auto flex w-full max-w-4xl gap-4">
-              <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-wg-bg-surface text-xs font-semibold text-wg-text-primary shadow-sm border border-wg-border-subtle">
-                U
-              </div>
-              <div className="flex-1 pt-1">
-                <div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-wg-text-muted">User</div>
-                <div className="text-[14px] leading-relaxed text-wg-text-primary">
+              <div className="flex-1">
+                <div className="mb-1 text-[11px] font-medium uppercase tracking-wider text-wg-text-muted">User</div>
+                <div className="text-[13px] leading-relaxed text-wg-text-primary">
                   Refactor the authentication middleware to use standard fetch API instead of node-fetch.
                 </div>
               </div>
             </div>
 
             <div className="mx-auto flex w-full max-w-4xl gap-4">
-              <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-b from-wg-honey/20 to-transparent border border-wg-honey/30 text-wg-honey shadow-sm">
-                <span className="font-mono text-xs font-bold">W</span>
-              </div>
-              <div className="flex-1 pt-1">
-                <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-wg-text-muted">
+              <div className="flex-1">
+                <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-wider text-wg-text-muted">
                   Assistant
                   <span className="text-[10px] font-medium normal-case tracking-normal text-wg-text-faint animate-pulse">streaming...</span>
                 </div>
-                <div className="space-y-5 text-[14px] leading-relaxed text-wg-text-primary">
+                <div className="space-y-4 text-[13px] leading-relaxed text-wg-text-primary">
                   <p>
-                    I understand. I need to modify the authentication middleware to replace <code className="rounded-md border border-wg-border-subtle bg-wg-bg-surface px-1.5 py-0.5 font-mono text-[13px] text-wg-text-secondary">node-fetch</code> with the standard native <code className="rounded-md border border-wg-border-subtle bg-wg-bg-surface px-1.5 py-0.5 font-mono text-[13px] text-wg-text-secondary">fetch</code> API.
+                    I understand. I need to modify the authentication middleware to replace <code className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1 py-0.5 font-mono text-[12px] text-wg-text-secondary">node-fetch</code> with the standard native <code className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1 py-0.5 font-mono text-[12px] text-wg-text-secondary">fetch</code> API.
                   </p>
 
                   <ToolCallCard id="call_123" selected={isSelected('call_123')} mode="allow" toolName="workspace.read" summary="Read src/middleware/auth.ts from the project workspace." targetLabel="src/middleware/auth.ts" onSelect={selectToolCall} />
 
                   <p>
-                    I have read the file. I will now modify it to use the global <code className="rounded-md border border-wg-border-subtle bg-wg-bg-surface px-1.5 py-0.5 font-mono text-[13px] text-wg-text-secondary">fetch</code> API.
+                    I have read the file. I will now modify it to use the global <code className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1 py-0.5 font-mono text-[12px] text-wg-text-secondary">fetch</code> API.
                   </p>
 
                   <ToolCallCard
@@ -381,18 +375,18 @@ export function RunConsolePage() {
       </div>
 
       <div className="z-10 flex-shrink-0 border-t border-wg-border-subtle bg-wg-bg-app p-4 pb-6" onClick={(event) => event.stopPropagation()}>
-        <div className="relative mx-auto w-full max-w-4xl rounded-xl border border-wg-border-default bg-wg-bg-surface shadow-sm focus-within:border-wg-honey/50 focus-within:ring-1 focus-within:ring-wg-honey/20 transition-all">
-          {runActionError && <RunErrorNoticePanel notice={runActionError} onOpenDiagnostics={() => setDiagnosticsOpen(true)} className="mb-3 mx-3 mt-3" />}
+        <div className="relative mx-auto w-full max-w-4xl rounded-md border border-wg-border-default bg-wg-bg-surface shadow-sm focus-within:border-wg-border-strong focus-within:ring-1 focus-within:ring-wg-border-strong transition-all">
+          {runActionError && <RunErrorNoticePanel notice={runActionError} onOpenDiagnostics={() => setDiagnosticsOpen(true)} className="m-2 mb-0" />}
           <textarea
             value={composerText}
             onChange={(event) => setComposerText(event.target.value)}
             onKeyDown={sendFollowUpOnEnter}
-            className="h-[70px] w-full resize-none rounded-t-xl border-0 bg-transparent py-4 pl-4 pr-12 text-[14px] text-wg-text-primary transition-all focus:outline-none placeholder:text-wg-text-muted"
+            className="h-[70px] w-full resize-none rounded-t-md border-0 bg-transparent py-3 pl-3 pr-12 text-[13px] text-wg-text-primary transition-all focus:outline-none placeholder:text-wg-text-muted"
             placeholder={isOffline ? 'Draft a task. Connect to send it.' : 'Ask Waggle to…  Use @ to reference files or / for commands.'}
             disabled={creatingRun}
           />
-          <button type="button" onClick={handleComposerAction} disabled={!runIsActive && !canSubmitFollowUp} className={runIsActive ? 'absolute right-3 top-3 rounded-lg border border-wg-honey/40 bg-wg-honey/10 p-2 text-wg-honey transition-colors hover:bg-wg-honey/15' : isOffline ? 'absolute right-3 top-3 rounded-lg border border-wg-honey/40 bg-wg-honey/10 px-3 py-2 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-50' : 'absolute right-3 top-3 rounded-lg bg-wg-honey p-2 text-[#1a1510] transition-colors hover:bg-wg-honey-soft disabled:cursor-not-allowed disabled:opacity-50 disabled:bg-wg-bg-panel disabled:text-wg-text-muted'} title={runIsActive ? 'Stop current response' : isOffline ? 'Connect Control Plane' : modelNeedsConnection ? 'Choose or connect a model' : 'Send message'}>
-            {runIsActive ? <StopCircle size={16} /> : isOffline ? 'Connect' : <Send size={16} />}
+          <button type="button" onClick={handleComposerAction} disabled={!runIsActive && !canSubmitFollowUp} className={runIsActive ? 'absolute right-3 top-3 rounded-md border border-wg-danger/40 bg-wg-danger/5 p-1.5 text-wg-danger transition-colors hover:bg-wg-danger/10' : isOffline ? 'absolute right-3 top-3 rounded-md border border-wg-danger/40 bg-wg-danger/5 px-3 py-1.5 text-[11px] font-medium text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-50' : 'absolute right-3 top-3 rounded-md border border-wg-border-subtle bg-wg-bg-panel p-1.5 text-wg-text-primary transition-colors hover:bg-wg-border-default disabled:cursor-not-allowed disabled:opacity-50 disabled:text-wg-text-muted'} title={runIsActive ? 'Stop current response' : isOffline ? 'Connect Control Plane' : modelNeedsConnection ? 'Choose or connect a model' : 'Send message'}>
+            {runIsActive ? <StopCircle size={14} /> : isOffline ? 'Connect' : <Send size={14} />}
           </button>
           <ComposerSelectors />
         </div>

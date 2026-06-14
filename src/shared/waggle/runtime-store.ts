@@ -38,6 +38,7 @@ import {
   createFileTree,
   extractLatestRunId,
   extractPackageList,
+  isRunnableAgentPackage,
   jsonRecord,
   mapConfirmation,
   mapConfirmationToChange,
@@ -272,6 +273,10 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     const agentPackageId = resolveAgentPackageIdForSession(get().agentPackages, options?.agentPackageId);
     if (!agentPackageId) {
       throw new Error('A project AgentPackage is required to create a persistent session. Start a task with the Control Plane default agent, or bind/select an AgentPackage for session management.');
+    }
+    const selectedAgentPackage = get().agentPackages.find((agentPackage) => agentPackage.id === agentPackageId);
+    if (selectedAgentPackage && !isRunnableAgentPackage(selectedAgentPackage)) {
+      throw new Error(`AgentPackage ${selectedAgentPackage.displayName} cannot start runs because it does not declare a default runnable agent.`);
     }
 
     const sessionId = createDesktopSessionId();
@@ -549,7 +554,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
 
     const explicitSessionId = options?.sessionId && options.sessionId !== 'sdk' ? options.sessionId : undefined;
     let sessionId = explicitSessionId;
-    const sessionAgentPackageId = resolveAgentPackageIdForSession(get().agentPackages, options?.agentPackageId);
+    const sessionAgentPackageId = options?.agentPackageId ? resolveAgentPackageIdForSession(get().agentPackages, options.agentPackageId) : undefined;
 
     if (!sessionId && sessionAgentPackageId) {
       sessionId = await get().createProjectSession(projectId, { agentPackageId: sessionAgentPackageId, title: taskInput.slice(0, 80) });
