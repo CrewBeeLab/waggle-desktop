@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
 import type { RunEvidenceBundle } from '@crewbeelab/waggle-sdk/interactive';
-import type { RunModelSurface, RunProviderSurface } from '@crewbeelab/waggle-sdk/contracts';
-import { Braces, Brain, Download, FileCode2, GitPullRequest, ShieldQuestion, X } from 'lucide-react';
+import type { JsonObject, RunModelSurface, RunPermissionBoundaryView, RunProviderSurface } from '@crewbeelab/waggle-sdk/contracts';
+import { Activity, Braces, Download, FileCode2, GitPullRequest, ShieldQuestion, X } from 'lucide-react';
 import { useUIStore, type InspectorTab } from '@/app/state/ui-store';
 import { cn } from '@/shared/lib/cn';
 import { demoProviderAvailability, demoRunModelSurface, demoRunProviderSurface } from '@/shared/fixtures/demo-workspace';
@@ -18,12 +18,15 @@ const baseTabs: InspectorTabDefinition[] = [
   { id: 'file', label: 'File', icon: FileCode2 },
   { id: 'diff', label: 'Diff', icon: GitPullRequest },
   { id: 'approval', label: 'Approval', icon: ShieldQuestion },
-  { id: 'model', label: 'Model', icon: Brain },
-  { id: 'evidence', label: 'Evidence', icon: Download },
+  { id: 'activity', label: 'Activity', icon: Activity },
 ];
 
 const developerTabs: InspectorTabDefinition[] = [
-  { id: 'dev', label: 'Dev', icon: Braces, developerOnly: true },
+  { id: 'scope', label: 'Scope', icon: ShieldQuestion, developerOnly: true },
+  { id: 'trace', label: 'Trace', icon: Activity, developerOnly: true },
+  { id: 'evidence', label: 'Evidence', icon: Download, developerOnly: true },
+  { id: 'raw', label: 'Raw', icon: Braces, developerOnly: true },
+  { id: 'provider', label: 'Provider', icon: Braces, developerOnly: true },
 ];
 
 const countEvidenceItems = (value: unknown, keys: readonly string[]): number => {
@@ -50,43 +53,12 @@ const countEvidenceItems = (value: unknown, keys: readonly string[]): number => 
   return count;
 };
 
-const collectEvidenceRecords = (value: unknown, keys: readonly string[], limit = 3, records: Record<string, unknown>[] = []): Record<string, unknown>[] => {
-  if (records.length >= limit || !value || typeof value !== 'object') return records;
-
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      collectEvidenceRecords(item, keys, limit, records);
-      if (records.length >= limit) break;
-    }
-    return records;
+const settledValue = async <T,>(request: Promise<T>): Promise<{ value: T | null; error: string | null }> => {
+  try {
+    return { value: await request, error: null };
+  } catch (error) {
+    return { value: null, error: error instanceof Error ? error.message : 'Record is unavailable from the Control Plane.' };
   }
-
-  const record = value as Record<string, unknown>;
-  for (const [key, child] of Object.entries(record)) {
-    const normalizedKey = key.toLowerCase();
-    const matched = keys.some((candidate) => normalizedKey === candidate.toLowerCase());
-
-    if (matched) {
-      const children = Array.isArray(child) ? child : [child];
-      for (const item of children) {
-        if (item && typeof item === 'object' && !Array.isArray(item)) {
-          records.push(item as Record<string, unknown>);
-          if (records.length >= limit) return records;
-        }
-      }
-    }
-
-    collectEvidenceRecords(child, keys, limit, records);
-    if (records.length >= limit) break;
-  }
-
-  return records;
-};
-
-const evidenceRecordLabel = (record: Record<string, unknown>, fallback: string) => {
-  const id = record.proposalId ?? record.productCommitId ?? record.confirmationId ?? record.id ?? record.type ?? fallback;
-  const status = record.status ? ` · ${String(record.status)}` : '';
-  return `${String(id)}${status}`;
 };
 
 const summarizeRunEvent = (event: RunEvidenceBundle['events'][number]) => {
@@ -120,8 +92,18 @@ export function ContextualInspector() {
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
   const [providerSurface, setProviderSurface] = useState<RunProviderSurface | null>(null);
   const [providerSurfaceError, setProviderSurfaceError] = useState<string | null>(null);
+  const [providerSurfaceExplain, setProviderSurfaceExplain] = useState<unknown>(null);
+  const [providerSurfaceExplainError, setProviderSurfaceExplainError] = useState<string | null>(null);
   const [runModelSurface, setRunModelSurface] = useState<RunModelSurface | null>(null);
   const [runModelSurfaceError, setRunModelSurfaceError] = useState<string | null>(null);
+  const [runModelSurfaceExplain, setRunModelSurfaceExplain] = useState<unknown>(null);
+  const [runModelSurfaceExplainError, setRunModelSurfaceExplainError] = useState<string | null>(null);
+  const [runPermissionBoundary, setRunPermissionBoundary] = useState<RunPermissionBoundaryView | null>(null);
+  const [runPermissionBoundaryError, setRunPermissionBoundaryError] = useState<string | null>(null);
+  const [runTrace, setRunTrace] = useState<JsonObject | null>(null);
+  const [runTraceError, setRunTraceError] = useState<string | null>(null);
+  const [runAudit, setRunAudit] = useState<JsonObject | null>(null);
+  const [runAuditError, setRunAuditError] = useState<string | null>(null);
   const [clipboardMessage, setClipboardMessage] = useState<string | null>(null);
 
   const evidenceSummary = useMemo(() => {
@@ -131,6 +113,9 @@ export function ContextualInspector() {
       events: evidence.events.length,
       confirmations: evidence.confirmations.length,
       permissionDecisions: evidence.permissions.permissionDecisions.length,
+      runPermissionBoundary: runPermissionBoundary || evidence.boundary ? 1 : 0,
+      trace: runTrace ? 1 : 0,
+      audit: runAudit ? 1 : 0,
       runProviderSurface: providerSurface ? 1 : countEvidenceItems(evidence, ['runProviderSurface', 'run_provider_surface', 'providerSurface', 'provider_surface']),
       runModelSurface: runModelSurface ? 1 : countEvidenceItems(evidence, ['runModelSurface', 'run_model_surface', 'modelSurface', 'model_surface']),
       contexts: countEvidenceItems(evidence, ['contexts', 'contextRefs', 'contextFetches', 'context_fetches']),
@@ -140,15 +125,7 @@ export function ContextualInspector() {
       productCommits: countEvidenceItems(evidence, ['productCommitRecords', 'product_commit_records', 'productCommits', 'commitResults']),
       callbacks: countEvidenceItems(evidence, ['callbackDeliveries', 'callback_deliveries', 'callbackOutbox', 'callback_outbox']),
     };
-  }, [evidence, providerSurface, runModelSurface]);
-
-  const evidenceRecords = useMemo(() => {
-    if (!evidence) return { proposals: [], commits: [] };
-    return {
-      proposals: collectEvidenceRecords(evidence, ['businessEffectProposals', 'business_effect_proposals', 'businessEffects', 'proposals']),
-      commits: collectEvidenceRecords(evidence, ['productCommitRecords', 'product_commit_records', 'productCommits', 'commitResults']),
-    };
-  }, [evidence]);
+  }, [evidence, providerSurface, runAudit, runModelSurface, runPermissionBoundary, runTrace]);
 
   const availableTabs = useMemo(() => {
     return developerMode ? [...baseTabs, ...developerTabs] : baseTabs;
@@ -176,6 +153,8 @@ export function ContextualInspector() {
   const selectedFile = selectedPath ? projectFiles.nodes.find((file) => file.path === selectedPath) : undefined;
   const selectedChange = selectedPath ? projectChanges.changes.find((change) => change.path === selectedPath) : undefined;
   const activeApproval = selectedRunId ? pendingActions.find((action) => action.runId === selectedRunId) : pendingActions[0];
+  const activeBoundary = runPermissionBoundary ?? evidence?.boundary ?? null;
+  const canExportAuditBundle = Boolean(selectedRunId && (evidence || providerSurface || runModelSurface || runTrace || runAudit || activeBoundary));
   const copySelectedPath = async () => {
     if (!selectedPath) return;
     try {
@@ -200,24 +179,35 @@ export function ContextualInspector() {
     if (!selectedRunId || server.mode === 'fixture') {
       setEvidence(null);
       setEvidenceError(null);
+      setRunPermissionBoundary(null);
+      setRunPermissionBoundaryError(null);
+      setRunTrace(null);
+      setRunTraceError(null);
+      setRunAudit(null);
+      setRunAuditError(null);
       return;
     }
 
     let cancelled = false;
 
     void (async () => {
-      try {
-        const nextEvidence = await client.fetchEvidence(selectedRunId);
-        if (!cancelled) {
-          setEvidence(nextEvidence);
-          setEvidenceError(null);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setEvidence(null);
-          setEvidenceError(error instanceof Error ? error.message : 'Unable to fetch audit bundle.');
-        }
-      }
+      const [nextEvidence, nextBoundary, nextTrace, nextAudit] = await Promise.all([
+        settledValue(client.fetchEvidence(selectedRunId)),
+        settledValue(client.sdk.runs.runPermissionBoundary(selectedRunId)),
+        settledValue(client.sdk.runs.trace(selectedRunId)),
+        settledValue(client.sdk.runs.audit(selectedRunId)),
+      ]);
+
+      if (cancelled) return;
+
+      setEvidence(nextEvidence.value);
+      setEvidenceError(nextEvidence.error);
+      setRunPermissionBoundary(nextBoundary.value ?? nextEvidence.value?.boundary ?? null);
+      setRunPermissionBoundaryError(nextBoundary.error);
+      setRunTrace(nextTrace.value ?? nextEvidence.value?.trace ?? null);
+      setRunTraceError(nextTrace.error);
+      setRunAudit(nextAudit.value ?? nextEvidence.value?.audit ?? null);
+      setRunAuditError(nextAudit.error);
     })();
 
     return () => {
@@ -229,30 +219,33 @@ export function ContextualInspector() {
     if (!selectedRunId) {
       setRunModelSurface(null);
       setRunModelSurfaceError(null);
+      setRunModelSurfaceExplain(null);
+      setRunModelSurfaceExplainError(null);
       return;
     }
 
     if (server.mode === 'fixture') {
       setRunModelSurface(demoRunModelSurface);
       setRunModelSurfaceError(null);
+      setRunModelSurfaceExplain(null);
+      setRunModelSurfaceExplainError(null);
       return;
     }
 
     let cancelled = false;
 
     void (async () => {
-      try {
-        const response = await client.sdk.runs.runModelSurface(selectedRunId);
-        if (!cancelled) {
-          setRunModelSurface(response.runModelSurface);
-          setRunModelSurfaceError(null);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setRunModelSurface(null);
-          setRunModelSurfaceError(error instanceof Error ? error.message : 'Unable to fetch RunModelSurface.');
-        }
-      }
+      const [surface, explain] = await Promise.all([
+        settledValue(client.sdk.runs.runModelSurface(selectedRunId)),
+        settledValue(client.sdk.runs.runModelSurfaceExplain(selectedRunId)),
+      ]);
+
+      if (cancelled) return;
+
+      setRunModelSurface(surface.value?.runModelSurface ?? null);
+      setRunModelSurfaceError(surface.error);
+      setRunModelSurfaceExplain(explain.value);
+      setRunModelSurfaceExplainError(explain.error);
     })();
 
     return () => {
@@ -264,30 +257,33 @@ export function ContextualInspector() {
     if (!selectedRunId) {
       setProviderSurface(null);
       setProviderSurfaceError(null);
+      setProviderSurfaceExplain(null);
+      setProviderSurfaceExplainError(null);
       return;
     }
 
     if (server.mode === 'fixture') {
       setProviderSurface(demoRunProviderSurface);
       setProviderSurfaceError(null);
+      setProviderSurfaceExplain(null);
+      setProviderSurfaceExplainError(null);
       return;
     }
 
     let cancelled = false;
 
     void (async () => {
-      try {
-        const response = await client.sdk.runs.providerSurface(selectedRunId);
-        if (!cancelled) {
-          setProviderSurface(response.runProviderSurface);
-          setProviderSurfaceError(null);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setProviderSurface(null);
-          setProviderSurfaceError(error instanceof Error ? error.message : 'Unable to fetch RunProviderSurface.');
-        }
-      }
+      const [surface, explain] = await Promise.all([
+        settledValue(client.sdk.runs.providerSurface(selectedRunId)),
+        settledValue(client.sdk.runs.providerSurfaceExplain(selectedRunId)),
+      ]);
+
+      if (cancelled) return;
+
+      setProviderSurface(surface.value?.runProviderSurface ?? null);
+      setProviderSurfaceError(surface.error);
+      setProviderSurfaceExplain(explain.value);
+      setProviderSurfaceExplainError(explain.error);
     })();
 
     return () => {
@@ -296,9 +292,33 @@ export function ContextualInspector() {
   }, [client, selectedRunId, server.mode]);
 
   const exportEvidence = async () => {
-    if (!evidence || !selectedRunId) return;
+    if (!selectedRunId) return;
 
-    const content = JSON.stringify(evidence, null, 2);
+    const content = JSON.stringify({
+      schema: 'waggle.desktop.auditBundle.v1',
+      exportedAt: new Date().toISOString(),
+      runId: selectedRunId,
+      records: {
+        evidence,
+        runPermissionBoundary: runPermissionBoundary ?? evidence?.boundary ?? null,
+        trace: runTrace ?? evidence?.trace ?? null,
+        audit: runAudit ?? evidence?.audit ?? null,
+        runProviderSurface: providerSurface,
+        runProviderSurfaceExplain: providerSurfaceExplain,
+        runModelSurface,
+        runModelSurfaceExplain,
+      },
+      unavailable: {
+        evidence: evidenceError,
+        runPermissionBoundary: runPermissionBoundaryError,
+        trace: runTraceError,
+        audit: runAuditError,
+        runProviderSurface: providerSurfaceError,
+        runProviderSurfaceExplain: providerSurfaceExplainError,
+        runModelSurface: runModelSurfaceError,
+        runModelSurfaceExplain: runModelSurfaceExplainError,
+      },
+    }, null, 2);
     const defaultPath = `waggle-audit-${selectedRunId}.json`;
 
     try {
@@ -419,78 +439,67 @@ export function ContextualInspector() {
           </div>
         )}
 
-        {activeTab === 'model' && (
+        {activeTab === 'activity' && (
           <div className="space-y-3 text-sm">
-            <div className="rounded-lg border border-wg-border-subtle bg-wg-bg-surface p-3">
-              <div className="mb-1 flex items-center gap-2 text-sm font-medium text-wg-text-primary">
-                <Brain size={14} className="text-wg-honey" /> RunModelSurface
-              </div>
-              <p className="text-xs leading-relaxed text-wg-text-muted">
-                Model execution is run-scoped. Desktop sends a typed modelRequest; Control Plane resolves a redacted RunModelSurface for ModelGateway.
-              </p>
+            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-sm text-wg-text-muted">
+              {selectedObject.type === 'none' && 'Select a file, diff, approval, or activity item to inspect.'}
+              {selectedObject.type === 'project' && 'Select an item in Sessions, Files, Changes, or the conversation to inspect it.'}
+              {selectedObject.type === 'session' && 'This session is ready for messages. Use the composer in the center panel to continue.'}
+              {selectedObject.type === 'run' && 'Current response activity appears here when Waggle reports events or asks for approval.'}
+              {selectedObject.type === 'toolCall' && 'Operation details are summarized in the conversation. Developer Mode can show raw activity records.'}
+              {selectedObject.type === 'confirmation' && 'Review the proposed change before approving or denying this request.'}
+              {selectedObject.type === 'boundary' && 'Scope details are available in Developer Mode.'}
+              {selectedObject.type === 'traceEvent' && 'Trace details are available in Developer Mode.'}
+              {selectedObject.type === 'file' && 'Open File or Diff to inspect this path.'}
             </div>
-            {runModelSurface ? (
-              <>
-                <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
-                  <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Selected model</div>
-                  <div className="font-mono text-xs text-wg-text-primary">{runModelSurface.providerId}/{runModelSurface.modelId}</div>
-                  <div className="mt-2 grid grid-cols-2 gap-2 font-mono text-[11px] text-wg-text-secondary">
-                    <span>{runModelSurface.credentialSource} credential</span>
-                    <span>{runModelSurface.smallModelId ? `${runModelSurface.smallModelId} small` : 'no small model'}</span>
-                    <span>{runModelSurface.settings.reasoningEffort ?? 'default'} reasoning</span>
-                    <span>{runModelSurface.explain.length} explain records</span>
-                  </div>
-                  {runModelSurface.credentialFingerprint && <div className="mt-2 truncate font-mono text-[10px] text-wg-text-faint">fingerprint {runModelSurface.credentialFingerprint}</div>}
-                </div>
-                <div className="rounded border border-wg-border-subtle bg-wg-bg-app p-3 text-xs leading-relaxed text-wg-text-muted">
-                  Raw model credentials are never rendered here. Evidence may include credential source and fingerprint only.
-                </div>
-              </>
-            ) : (
-              <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-xs leading-relaxed text-wg-text-muted">
-                {runModelSurfaceError ?? 'No RunModelSurface public view is loaded for this task yet.'}
-              </div>
-            )}
           </div>
         )}
 
-        {activeTab === 'dev' && developerMode && (
+        {activeTab === 'scope' && developerMode && (
           <div className="space-y-3 text-sm text-wg-text-muted">
-            {evidence?.boundary ? (
+            {activeBoundary ? (
               <>
                 <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
                   <div className="mb-2 text-sm font-medium text-wg-text-primary">Allowed tools</div>
                   <ul className="list-inside list-disc space-y-1 text-xs">
-                    {evidence.boundary.allowedTools.length > 0 ? evidence.boundary.allowedTools.map((tool) => <li key={tool} className="font-mono">{tool}</li>) : <li>No allowed tools reported.</li>}
+                    {activeBoundary.allowedTools.length > 0 ? activeBoundary.allowedTools.map((tool) => <li key={tool} className="font-mono">{tool}</li>) : <li>No allowed tools reported.</li>}
                   </ul>
                 </div>
                 <div className="rounded border border-wg-honey/30 bg-wg-bg-surface p-3">
-                  <div className="mb-2 text-sm font-medium text-wg-honey">Needs approval</div>
+                  <div className="mb-2 text-sm font-medium text-wg-honey">Ask before running</div>
                   <ul className="list-inside list-disc space-y-1 text-xs">
-                    {evidence.boundary.askTools.length > 0 ? evidence.boundary.askTools.map((tool) => <li key={tool} className="font-mono">{tool}</li>) : <li>No ask tools reported.</li>}
+                    {activeBoundary.askTools.length > 0 ? activeBoundary.askTools.map((tool) => <li key={tool} className="font-mono">{tool}</li>) : <li>No ask tools reported.</li>}
                   </ul>
                 </div>
                 <div className="rounded border border-wg-danger/30 bg-wg-bg-surface p-3">
                   <div className="mb-2 text-sm font-medium text-wg-danger">Denied tools</div>
                   <ul className="list-inside list-disc space-y-1 text-xs">
-                    {evidence.boundary.deniedTools.length > 0 ? evidence.boundary.deniedTools.map((tool) => <li key={tool} className="font-mono">{tool}</li>) : <li>No denied tools reported.</li>}
+                    {activeBoundary.deniedTools.length > 0 ? activeBoundary.deniedTools.map((tool) => <li key={tool} className="font-mono">{tool}</li>) : <li>No denied tools reported.</li>}
                   </ul>
                 </div>
               </>
             ) : (
               <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-xs leading-relaxed text-wg-text-muted">No RunPermissionBoundary public view is loaded for this task yet. Select a live run with evidence or open Raw after the Control Plane reports boundary data.</div>
             )}
-            {evidence?.boundary && (
+            {activeBoundary && (
               <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
                 <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">RunPermissionBoundary</div>
-                <div className="font-mono text-xs text-wg-text-primary">{evidence.boundary.boundaryId}</div>
+                <div className="font-mono text-xs text-wg-text-primary">{activeBoundary.boundaryId}</div>
                 <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-[11px]">
-                  <span className="text-wg-text-muted">{evidence.boundary.allowedTools.length} allow</span>
-                  <span className="text-wg-honey">{evidence.boundary.askTools.length} ask</span>
-                  <span className="text-wg-danger">{evidence.boundary.deniedTools.length} deny</span>
+                  <span className="text-wg-text-muted">{activeBoundary.allowedTools.length} allow</span>
+                  <span className="text-wg-honey">{activeBoundary.askTools.length} ask</span>
+                  <span className="text-wg-danger">{activeBoundary.deniedTools.length} deny</span>
                 </div>
               </div>
             )}
+            {runPermissionBoundaryError && <div className="rounded border border-wg-honey/30 bg-wg-honey/10 p-3 text-xs text-wg-honey">{runPermissionBoundaryError}</div>}
+            {runTraceError && <div className="rounded border border-wg-honey/30 bg-wg-honey/10 p-3 text-xs text-wg-honey">Trace unavailable: {runTraceError}</div>}
+            {runAuditError && <div className="rounded border border-wg-honey/30 bg-wg-honey/10 p-3 text-xs text-wg-honey">Audit unavailable: {runAuditError}</div>}
+          </div>
+        )}
+
+        {activeTab === 'provider' && developerMode && (
+          <div className="space-y-3 text-sm text-wg-text-muted">
             {providerSurface && (
               <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
                 <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">RunProviderSurface</div>
@@ -507,6 +516,7 @@ export function ContextualInspector() {
               </div>
             )}
             {providerSurfaceError && <div className="rounded border border-wg-honey/30 bg-wg-honey/10 p-3 text-xs text-wg-honey">{providerSurfaceError}</div>}
+            {providerSurfaceExplainError && <div className="rounded border border-wg-honey/30 bg-wg-honey/10 p-3 text-xs text-wg-honey">{providerSurfaceExplainError}</div>}
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
               <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">ProviderAvailability</div>
               <p className="text-xs leading-relaxed text-wg-text-muted">
@@ -516,7 +526,7 @@ export function ContextualInspector() {
           </div>
         )}
 
-        {activeTab === 'dev' && developerMode && (
+        {activeTab === 'trace' && developerMode && (
           <div className="space-y-2 text-sm text-wg-text-muted">
             {evidence?.events.length ? evidence.events.map((event, index) => (
               <div key={`${event.kind}-${event.kind === 'run_event' ? event.sequence : index}`} className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
@@ -527,72 +537,51 @@ export function ContextualInspector() {
           </div>
         )}
 
-        {activeTab === 'evidence' && (
-          <div className="space-y-3 text-sm">
-            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
-              <div className="mb-2 text-sm font-medium text-wg-text-primary">Audit Bundle</div>
-              <p className="text-xs leading-relaxed text-wg-text-muted">Audit evidence is available after a task records events. It can include task records, permission decisions, tool calls, file operations, diffs, artifacts, provider records, and redaction summaries.</p>
+        {activeTab === 'evidence' && developerMode && (
+          <div className="space-y-3">
+            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">
+              <div className="mb-2 text-sm font-medium text-wg-text-primary">Developer audit</div>
+              <div className="mb-2 grid grid-cols-2 gap-2 font-mono text-[11px] text-wg-text-secondary">
+                <span>{evidenceSummary?.events ?? 0} events</span>
+                <span>{evidenceSummary?.confirmations ?? 0} confirmations</span>
+                <span>{evidenceSummary?.runPermissionBoundary ?? 0} scope</span>
+                <span>{evidenceSummary?.audit ?? 0} audit</span>
+              </div>
+              <button type="button" onClick={() => void exportEvidence()} disabled={!canExportAuditBundle} className="flex w-full items-center justify-center gap-1 rounded border border-wg-border-subtle px-2 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">
+                <Download size={13} /> Export audit bundle
+              </button>
+              {evidenceError && <div className="mt-2 rounded border border-wg-honey/30 bg-wg-honey/10 p-2 text-xs text-wg-honey">{evidenceError}</div>}
             </div>
-            {evidenceError && <div className="rounded border border-wg-honey/30 bg-wg-honey/10 p-3 text-xs text-wg-honey">{evidenceError}</div>}
-            {evidenceSummary ? (
-              <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
-                <div className="mb-2 grid grid-cols-2 gap-2 font-mono text-[11px] text-wg-text-secondary">
-                  <span>{evidenceSummary.events} events</span>
-                  <span>{evidenceSummary.confirmations} confirmations</span>
-                  <span>{evidenceSummary.permissionDecisions} decisions</span>
-                  <span>{evidence?.boundary ? 'boundary loaded' : 'no boundary'}</span>
-                  <span>{evidenceSummary.runProviderSurface} provider surface</span>
-                  <span>{evidenceSummary.runModelSurface} model surface</span>
-                  <span>{evidenceSummary.providerAvailability} availability refs</span>
-                  <span>{evidenceSummary.businessEffects} proposals</span>
-                  <span>{evidenceSummary.productCommits} commits</span>
-                  <span>{evidenceSummary.callbacks} callbacks</span>
-                </div>
-                <button type="button" onClick={() => void exportEvidence()} className="mt-2 flex w-full items-center justify-center gap-1 rounded border border-wg-border-subtle px-2 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">
-                  <Download size={13} /> Export audit bundle
-                </button>
-              </div>
-            ) : (
-              <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-xs leading-relaxed text-wg-text-muted">No audit events yet. Run a task or select a completed task to view the audit bundle.</div>
-            )}
-            {providerSurface && (
-              <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
-                <div className="mb-2 text-sm font-medium text-wg-text-primary">Provider Surface Evidence</div>
-                <div className="grid grid-cols-2 gap-2 font-mono text-[11px] text-wg-text-secondary">
-                  <span>{providerSurface.id}</span>
-                  <span>{providerSurface.providerInstallations.length} installations</span>
-                  <span>{providerSurface.policyHash}</span>
-                  <span>{providerSurface.explain.length} explain records</span>
-                </div>
-              </div>
-            )}
-            {runModelSurface && (
-              <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
-                <div className="mb-2 text-sm font-medium text-wg-text-primary">Model Surface Evidence</div>
-                <div className="grid grid-cols-2 gap-2 font-mono text-[11px] text-wg-text-secondary">
-                  <span>{runModelSurface.providerId}</span>
-                  <span>{runModelSurface.modelId}</span>
-                  <span>{runModelSurface.credentialSource}</span>
-                  <span>{runModelSurface.credentialFingerprint ?? 'no fingerprint'}</span>
-                </div>
-              </div>
-            )}
-            {(evidenceRecords.proposals.length > 0 || evidenceRecords.commits.length > 0) && (
-              <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
-                <div className="mb-2 text-sm font-medium text-wg-text-primary">Business Evidence</div>
-                <div className="space-y-2 text-xs text-wg-text-muted">
-                  {evidenceRecords.proposals.map((record, index) => <div key={`proposal-${index}`}>proposal · {evidenceRecordLabel(record, `proposal-${index}`)}</div>)}
-                  {evidenceRecords.commits.map((record, index) => <div key={`commit-${index}`}>commit · {evidenceRecordLabel(record, `commit-${index}`)}</div>)}
-                </div>
-              </div>
-            )}
           </div>
         )}
 
-        {activeTab === 'dev' && developerMode && (
+        {activeTab === 'raw' && developerMode && (
+          <div className="space-y-3">
           <pre className="overflow-x-auto rounded border border-wg-border-subtle bg-wg-bg-app p-3 font-mono text-[10px] leading-relaxed text-wg-text-secondary">
-            {JSON.stringify({ evidence: evidence ?? null, providerSurface, runModelSurface, mode: server.mode, message: evidence || providerSurface || runModelSurface ? undefined : 'Raw audit data is unavailable for the selected task.' }, null, 2)}
+            {JSON.stringify({
+              evidence: evidence ?? null,
+              runPermissionBoundary: runPermissionBoundary ?? evidence?.boundary ?? null,
+              trace: runTrace ?? evidence?.trace ?? null,
+              audit: runAudit ?? evidence?.audit ?? null,
+              providerSurface,
+              providerSurfaceExplain,
+              runModelSurface,
+              runModelSurfaceExplain,
+              errors: {
+                evidence: evidenceError,
+                runPermissionBoundary: runPermissionBoundaryError,
+                trace: runTraceError,
+                audit: runAuditError,
+                providerSurface: providerSurfaceError,
+                providerSurfaceExplain: providerSurfaceExplainError,
+                runModelSurface: runModelSurfaceError,
+                runModelSurfaceExplain: runModelSurfaceExplainError,
+              },
+              mode: server.mode,
+              message: evidence || providerSurface || runModelSurface || runTrace || runAudit ? undefined : 'Raw audit data is unavailable for the selected task.',
+            }, null, 2)}
           </pre>
+          </div>
         )}
       </div>
     </div>

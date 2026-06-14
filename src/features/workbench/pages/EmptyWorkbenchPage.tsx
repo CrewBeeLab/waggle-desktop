@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
 import { ArrowRight, MessageSquarePlus } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useSelectedModelLabel } from '@/features/models/components/ModelProviderControls';
 import { useUIStore } from '@/app/state/ui-store';
 import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
@@ -14,7 +13,7 @@ const quickPrompts = [
 ];
 
 export function EmptyWorkbenchPage() {
-  const { projectId } = useParams();
+  const { projectId, sessionId: routeSessionId } = useParams();
   const navigate = useNavigate();
   const selectedObject = useUIStore((state) => state.selectedObject);
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
@@ -23,7 +22,8 @@ export function EmptyWorkbenchPage() {
   const reasoningEffort = useUIStore((state) => state.reasoningEffort);
   const modelProviders = useUIStore((state) => state.modelProviders);
   const setConnectProviderOpen = useUIStore((state) => state.setConnectProviderOpen);
-  const modelLabel = useSelectedModelLabel();
+  const setConnectControlPlaneOpen = useUIStore((state) => state.setConnectControlPlaneOpen);
+  const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const server = useWaggleRuntimeStore((state) => state.server);
   const projects = useWaggleRuntimeStore((state) => state.projects);
   const createWorkbenchRun = useWaggleRuntimeStore((state) => state.createWorkbenchRun);
@@ -31,19 +31,31 @@ export function EmptyWorkbenchPage() {
   const [creatingRun, setCreatingRun] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const project = projects.find((item) => item.id === projectId);
-  const sessionId = selectedObject.type === 'session' && selectedObject.projectId === projectId ? selectedObject.sessionId : undefined;
+  const sessionId = routeSessionId ?? (selectedObject.type === 'session' && selectedObject.projectId === projectId ? selectedObject.sessionId : undefined);
   const currentProvider = modelProviders.find((provider) => provider.id === selectedModel.providerId);
   const currentModel = currentProvider?.models.find((model) => model.modelId === selectedModel.modelId);
   const modelNeedsConnection = !currentProvider || !currentModel || currentModel.disabled || currentProvider.status === 'missing_key' || currentProvider.status === 'invalid_key' || currentProvider.status === 'disabled';
+  const isOffline = server.mode === 'fixture' || server.status !== 'connected';
+  const canSubmit = (isOffline || Boolean(text.trim())) && !creatingRun;
 
   useEffect(() => {
+    if (projectId && routeSessionId) {
+      setSelectedObject({ type: 'session', projectId, sessionId: routeSessionId });
+      return;
+    }
+
     if (projectId && selectedObject.type === 'none') {
       setSelectedObject({ type: 'project', projectId });
     }
-  }, [projectId, selectedObject.type, setSelectedObject]);
+  }, [projectId, routeSessionId, selectedObject.type, setSelectedObject]);
 
   const startTask = async () => {
-    if (!projectId || !text.trim() || server.mode === 'fixture') return;
+    if (!projectId || !text.trim() || creatingRun) return;
+    if (isOffline) {
+      setError('Waggle Control Plane is not connected. Connect before sending tasks.');
+      setConnectControlPlaneOpen(true);
+      return;
+    }
     if (modelNeedsConnection) {
       setError('Choose or connect a model before starting this task.');
       setConnectProviderOpen(true);
@@ -74,6 +86,12 @@ export function EmptyWorkbenchPage() {
     }
   };
 
+  const sendOnEnter = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    void startTask();
+  };
+
   return (
     <div className="flex h-full flex-col bg-wg-bg-app">
       <div className="flex-1 overflow-y-auto p-8 flex items-center justify-center">
@@ -87,6 +105,18 @@ export function EmptyWorkbenchPage() {
               Start a new task in {project?.name || 'this project'}. Waggle will analyze your files and run agents safely.
             </p>
           </header>
+
+          {isOffline && (
+            <section className="rounded-xl border border-wg-honey/30 bg-wg-honey/10 p-4 text-sm text-wg-text-secondary">
+              <div className="font-medium text-wg-honey">Waggle Control Plane is not connected.</div>
+              <p className="mt-1 text-xs leading-relaxed text-wg-text-muted">Connect before sending tasks. Your draft can stay in the composer while you configure the server.</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" onClick={() => setConnectControlPlaneOpen(true)} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey hover:bg-wg-honey/15">Connect Control Plane</button>
+                <button type="button" onClick={() => setConnectControlPlaneOpen(true)} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary hover:bg-wg-bg-surface">Edit Server URL</button>
+                <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary hover:bg-wg-bg-surface">Diagnostics</button>
+              </div>
+            </section>
+          )}
 
           <section className="grid gap-3 sm:grid-cols-2">
             {quickPrompts.map((prompt) => (
@@ -105,17 +135,15 @@ export function EmptyWorkbenchPage() {
           <textarea
             value={text}
             onChange={(event) => setText(event.target.value)}
+            onKeyDown={sendOnEnter}
             className="h-[84px] w-full resize-none rounded-t-xl border-0 bg-transparent py-4 pl-4 pr-12 text-[14px] text-wg-text-primary focus:outline-none placeholder:text-wg-text-muted"
-            placeholder="Ask Waggle to inspect, edit, test, or explain the code..."
-            disabled={server.mode === 'fixture' || creatingRun}
+            placeholder={isOffline ? 'Draft a task. Connect to send it.' : 'Ask Waggle to inspect, edit, test, or explain the code...'}
+            disabled={creatingRun}
           />
-          <button type="button" onClick={() => void startTask()} disabled={server.mode === 'fixture' || creatingRun || !text.trim() || modelNeedsConnection} title={modelNeedsConnection ? 'Choose or connect a model' : 'Start task'} className="absolute right-3 top-3 rounded-lg bg-wg-honey p-2 text-[#1a1510] transition-colors hover:bg-wg-honey-soft disabled:cursor-not-allowed disabled:opacity-50 disabled:bg-wg-bg-panel disabled:text-wg-text-muted">
-            <ArrowRight size={16} />
+          <button type="button" onClick={isOffline ? () => setConnectControlPlaneOpen(true) : () => void startTask()} disabled={!canSubmit} title={isOffline ? 'Connect Control Plane' : modelNeedsConnection ? 'Choose or connect a model' : 'Start task'} className={isOffline ? 'absolute right-3 top-3 rounded-lg border border-wg-honey/40 bg-wg-honey/10 px-3 py-2 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-50' : 'absolute right-3 top-3 rounded-lg bg-wg-honey p-2 text-[#1a1510] transition-colors hover:bg-wg-honey-soft disabled:cursor-not-allowed disabled:opacity-50 disabled:bg-wg-bg-panel disabled:text-wg-text-muted'}>
+            {isOffline ? 'Connect' : <ArrowRight size={16} />}
           </button>
           <ComposerSelectors />
-        </div>
-        <div className="mt-4 text-center text-xs text-wg-text-muted">
-          Current profile: <span className="font-medium text-wg-text-secondary">{selectedAgent.agentId ?? 'Control Plane default agent'}</span> · {modelLabel} · {reasoningEffort}
         </div>
       </div>
     </div>

@@ -145,6 +145,7 @@ interface WaggleRuntimeState {
   createProject: (options?: CreateProjectOptions) => Promise<string>;
   archiveProject: (projectId: string) => Promise<void>;
   createProjectSession: (projectId: string, options?: CreateProjectSessionOptions) => Promise<string>;
+  updateProjectSessionTitle: (projectId: string, sessionId: string, title: string) => Promise<void>;
   closeProjectSession: (projectId: string, sessionId: string) => Promise<void>;
   refreshProjects: () => Promise<void>;
   refreshProjectSessions: (projectId?: string) => Promise<void>;
@@ -160,7 +161,7 @@ interface WaggleRuntimeState {
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 
 const controlPlaneUrlStorageKey = 'waggle.desktop.controlPlaneUrl';
-const defaultApiBaseUrl = env.VITE_WAGGLE_CONTROL_PLANE_URL || demoServer.url.replace(':8080', ':8787');
+const defaultApiBaseUrl = env.VITE_WAGGLE_CONTROL_PLANE_URL || demoServer.url;
 const defaultAuthToken = env.VITE_WAGGLE_AUTH_TOKEN || '';
 const forceFixtureMode = env.VITE_WAGGLE_FIXTURE_MODE === '1';
 const fixtureDefaultAgentPackageId = 'waggle.default-assistant';
@@ -180,8 +181,15 @@ const resolveAgentPackageIdForSession = (agentPackages: RuntimeAgentPackage[], e
 
 let activeAuthToken = defaultAuthToken;
 let activeDesktopProfileId: string | undefined;
+let skipDesktopConnectionReadOnce = false;
 
 const normalizeControlPlaneUrl = (url: string) => url.trim().replace(/\/$/, '');
+
+const formatControlPlaneConnectionError = (error: unknown, apiBaseUrl: string) => {
+  const baseMessage = error instanceof Error ? error.message : 'Unable to reach Waggle Control Plane.';
+  const healthUrl = `${apiBaseUrl}/waggle/v1/health`;
+  return `${baseMessage} Target: ${apiBaseUrl}. Waggle Control Plane default port is 8787; verify the server is running and health check passes at ${healthUrl}.`;
+};
 
 const getDesktopApi = () => {
   if (typeof window === 'undefined') return undefined;
@@ -290,7 +298,7 @@ const fixtureSessions = (): RuntimeSession[] => demoSessions.map((session) => ({
 const fixtureProjectFiles = (): RuntimeProjectFilesState => ({
   status: 'fixture',
   nodes: demoFiles.map((file) => ({ ...file, source: 'fixture' })),
-  message: 'Fixture file tree. Connect a Control Plane to load SDK-backed project artifacts and evidence paths.',
+  message: 'Demo file tree. Connect Control Plane to load SDK-backed project artifacts and evidence paths.',
 });
 
 const fixtureProjectChanges = (): RuntimeChangesState => ({
@@ -306,7 +314,7 @@ const fixtureProjectChanges = (): RuntimeChangesState => ({
       source: 'fixture',
     },
   ],
-  message: 'Fixture change list. Live changes are derived from confirmations, tool calls, artifacts, and evidence.',
+  message: 'Demo change list. Live changes are derived from confirmations, tool calls, artifacts, and evidence.',
 });
 
 const fixtureAgentPackages = (): RuntimeAgentPackage[] => [
@@ -580,12 +588,13 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   initialize: async () => {
     if (forceFixtureMode) {
       set((state) => ({
-        server: { ...state.server, status: 'degraded', mode: 'fixture', lastError: 'Fixture mode forced by VITE_WAGGLE_FIXTURE_MODE=1.' },
+        server: { ...state.server, status: 'degraded', mode: 'fixture', lastError: 'Demo mode forced by VITE_WAGGLE_FIXTURE_MODE=1.' },
       }));
       return;
     }
 
-    const desktopConnection = await readDesktopControlPlaneConnection();
+    const desktopConnection = skipDesktopConnectionReadOnce ? undefined : await readDesktopControlPlaneConnection();
+    skipDesktopConnectionReadOnce = false;
     if (desktopConnection?.apiBaseUrl) {
       activeAuthToken = desktopConnection.authToken;
       activeDesktopProfileId = desktopConnection.profileId;
@@ -640,12 +649,12 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       });
     } catch (error) {
       set({
-        projects: fixtureProjects(),
-        sessions: fixtureSessions(),
-        projectFiles: fixtureProjectFiles(),
-        projectChanges: fixtureProjectChanges(),
+        projects: [],
+        sessions: [],
+        projectFiles: { status: 'idle', nodes: [], message: 'Connect to a live Control Plane to load project files.' },
+        projectChanges: { status: 'idle', changes: [], message: 'Connect to a live Control Plane to load changes.' },
         capabilities: fixtureCapabilities(),
-        pendingActions: fixturePendingActions(),
+        pendingActions: [],
         agentPackages: fixtureAgentPackages(),
         server: {
           url: serverUrl,
@@ -654,7 +663,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
           version: demoServer.version,
           protocolVersion: demoServer.protocolVersion,
           eventStream: 'fixture',
-          lastError: error instanceof Error ? error.message : 'Unable to reach Waggle Control Plane.',
+          lastError: formatControlPlaneConnectionError(error, serverUrl),
         },
       });
     }
@@ -664,15 +673,14 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     const normalizedUrl = normalizeControlPlaneUrl(url);
     if (!normalizedUrl) return;
 
+    const previousAuthToken = activeAuthToken;
     if (options?.authToken !== undefined) {
       activeAuthToken = options.authToken.trim();
     }
 
-    await persistControlPlaneConnection(normalizedUrl, options?.authToken);
-
     set({
       client: createRuntimeClient(normalizedUrl, activeAuthToken),
-      projects: fixtureProjects(),
+      projects: [],
       sessions: [],
       projectFiles: { status: 'idle', nodes: [] },
       projectChanges: { status: 'idle', changes: [] },
@@ -681,7 +689,18 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       server: resetRuntimeConnectionState(normalizedUrl),
     });
 
-    await get().initialize();
+    try {
+      skipDesktopConnectionReadOnce = true;
+      await get().initialize();
+      const nextServer = get().server;
+      if (nextServer.mode !== 'live' || nextServer.status !== 'connected') {
+        throw new Error(nextServer.lastError ?? `Unable to connect to Waggle Control Plane at ${normalizedUrl}.`);
+      }
+      await persistControlPlaneConnection(normalizedUrl, options?.authToken);
+    } catch (error) {
+      activeAuthToken = previousAuthToken;
+      throw error;
+    }
   },
 
   createProject: async (options) => {
@@ -779,6 +798,32 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       throw new Error('Session close requires a live Waggle Control Plane connection.');
     }
     await get().client.sdk.projects.closeSession(projectId, sessionId, { closedBy: 'desktop:user' });
+    await get().refreshProjectSessions(projectId);
+  },
+
+  updateProjectSessionTitle: async (projectId, sessionId, title) => {
+    if (get().server.mode === 'fixture') {
+      throw new Error('Session rename requires a live Waggle Control Plane connection.');
+    }
+
+    const normalizedTitle = title.trim();
+    if (!normalizedTitle) {
+      throw new Error('Session title cannot be empty.');
+    }
+
+    const currentSession = await get().client.sdk.projects.getSession(projectId, sessionId);
+    const currentSessionRecord = jsonRecord(currentSession);
+    const nestedSessionRecord = jsonRecord(currentSessionRecord?.session);
+    const existingMetadata = jsonRecord(currentSessionRecord?.metadata) ?? jsonRecord(nestedSessionRecord?.metadata) ?? {};
+
+    await get().client.sdk.sessions.update(sessionId, {
+      metadata: {
+        ...existingMetadata,
+        title: normalizedTitle,
+        surface: 'waggle-desktop',
+        updatedBy: 'desktop:user',
+      },
+    });
     await get().refreshProjectSessions(projectId);
   },
 
@@ -970,7 +1015,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
 
   decidePendingAction: async (runId, confirmationId, decision) => {
     if (get().server.mode === 'fixture') {
-      throw new Error('Fixture approval is illustrative. Connect to a live Control Plane to decide confirmations.');
+      throw new Error('Demo approval is illustrative. Connect Control Plane to decide confirmations.');
     }
     await get().client.decideConfirmation(runId, confirmationId, {
       decision,
@@ -983,7 +1028,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
 
   createWorkbenchRun: async (projectId: string, options) => {
     if (get().server.mode === 'fixture') {
-      return { runId: 'run_8A9B1', sessionId: 'sess_2' };
+      throw new Error('Sending requires a live Waggle Control Plane connection.');
     }
 
     const runtimeClient = get().client;

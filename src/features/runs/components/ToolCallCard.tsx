@@ -20,7 +20,7 @@ interface ToolActivityRowProps {
   target?: string;
   status: 'running' | 'allowed' | 'denied' | 'failed' | 'done';
   durationMs?: number;
-  onOpenDetails: () => void;
+  onOpenActivity: () => void;
 }
 
 interface ApprovalCardProps {
@@ -29,7 +29,7 @@ interface ApprovalCardProps {
   summary: string;
   affectedFiles?: string[];
   riskText?: string;
-  onOpenDetails: () => void;
+  onOpenActivity: () => void;
   onReviewDiff: () => void;
   onApprove: () => void;
   onDeny: () => void;
@@ -44,13 +44,13 @@ const humanToolLabel = (toolName: string) => {
   return 'Tool activity';
 };
 
-function ToolActivityRow({ selected, label, target, status, durationMs, onOpenDetails }: ToolActivityRowProps) {
+function ToolActivityRow({ selected, label, target, status, durationMs, onOpenActivity }: ToolActivityRowProps) {
   return (
     <button
       type="button"
       onClick={(event) => {
         event.stopPropagation();
-        onOpenDetails();
+        onOpenActivity();
       }}
       className={cn(
         'group flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-all',
@@ -71,7 +71,7 @@ function ToolActivityRow({ selected, label, target, status, durationMs, onOpenDe
   );
 }
 
-function ApprovalCard({ selected, title, summary, affectedFiles = [], riskText, onOpenDetails, onReviewDiff, onApprove, onDeny }: ApprovalCardProps) {
+function ApprovalCard({ selected, title, summary, affectedFiles = [], riskText, onOpenActivity, onReviewDiff, onApprove, onDeny }: ApprovalCardProps) {
   return (
     <div
       className={cn(
@@ -80,7 +80,7 @@ function ApprovalCard({ selected, title, summary, affectedFiles = [], riskText, 
       )}
       onClick={(event) => {
         event.stopPropagation();
-        onOpenDetails();
+        onOpenActivity();
       }}
     >
       <div className="absolute left-0 top-0 bottom-0 w-1 bg-gradient-to-b from-wg-honey to-wg-honey/30"></div>
@@ -95,7 +95,7 @@ function ApprovalCard({ selected, title, summary, affectedFiles = [], riskText, 
         </div>
         <span className="flex items-center gap-1.5 rounded-full bg-wg-honey/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-wg-honey border border-wg-honey/20">
           <span className="h-1.5 w-1.5 rounded-full bg-wg-honey animate-pulse" />
-          Needs approval
+          Action required
         </span>
       </div>
 
@@ -152,7 +152,7 @@ function ApprovalCard({ selected, title, summary, affectedFiles = [], riskText, 
 export function ToolCallCard({ id, selected, mode, toolName, summary, targetLabel, onSelect, onReviewDiff, onApprove, onDeny }: ToolCallCardProps) {
   const isAsk = mode === 'ask';
   const target = targetLabel ?? (toolName.includes('patch') || toolName.includes('read') ? 'src/middleware/auth.ts' : undefined);
-  const openDetails = () => onSelect(id);
+  const openActivity = () => onSelect(id);
 
   if (!isAsk) {
     return (
@@ -162,7 +162,7 @@ export function ToolCallCard({ id, selected, mode, toolName, summary, targetLabe
         target={target}
         status="done"
         durationMs={145}
-        onOpenDetails={openDetails}
+        onOpenActivity={openActivity}
       />
     );
   }
@@ -174,10 +174,10 @@ export function ToolCallCard({ id, selected, mode, toolName, summary, targetLabe
       summary={summary || 'The agent wants to modify project files.'}
       affectedFiles={target ? [target] : undefined}
       riskText="This will change project files. Review the diff before approving."
-      onOpenDetails={openDetails}
-      onReviewDiff={onReviewDiff ?? openDetails}
-      onApprove={onApprove ?? openDetails}
-      onDeny={onDeny ?? openDetails}
+      onOpenActivity={openActivity}
+      onReviewDiff={onReviewDiff ?? openActivity}
+      onApprove={onApprove ?? openActivity}
+      onDeny={onDeny ?? openActivity}
     />
   );
 }

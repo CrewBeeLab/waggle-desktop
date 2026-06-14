@@ -125,7 +125,7 @@ export function SettingsPage() {
         <section className="grid gap-4 md:grid-cols-3">
           <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-4">
             <div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted"><Cpu size={13} /> Runtime</div>
-            <div className="font-mono text-sm text-wg-text-primary">{server.mode === 'fixture' ? 'Fixture fallback' : 'SDK over HTTP/SSE'}</div>
+            <div className="font-mono text-sm text-wg-text-primary">{server.mode === 'fixture' ? 'Demo data' : 'SDK over HTTP/SSE'}</div>
           </div>
           <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-4">
             <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Secure token store</div>

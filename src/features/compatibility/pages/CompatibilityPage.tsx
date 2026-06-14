@@ -24,7 +24,7 @@ export function CompatibilityPage() {
         </div>
         <div className={connected ? 'flex items-center gap-2 rounded-full border border-wg-border-subtle bg-wg-bg-surface px-3 py-1.5 text-xs font-medium text-wg-text-secondary' : 'flex items-center gap-2 rounded-full border border-wg-honey/30 bg-wg-bg-surface px-3 py-1.5 text-xs font-medium text-wg-honey'}>
           <Activity size={14} />
-          {server.mode === 'live' ? server.status : 'Fixture'}
+          {server.mode === 'live' ? server.status : 'Demo data'}
         </div>
       </div>
 

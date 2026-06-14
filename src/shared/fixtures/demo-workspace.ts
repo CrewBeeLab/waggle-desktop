@@ -1,7 +1,7 @@
 import type { ProviderAvailability, RunModelSurface, RunProviderSurface } from '@crewbeelab/waggle-sdk/contracts';
 
 export const demoServer = {
-  url: 'http://127.0.0.1:8080',
+  url: 'http://127.0.0.1:8787',
   status: 'connected',
   version: 'v1.0.0-rc.4',
   protocolVersion: 'v1',

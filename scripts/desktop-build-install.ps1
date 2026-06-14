@@ -28,7 +28,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $InstallArgs = @('-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'desktop-install.ps1'), '-Channel', $Channel, '-InstallDir', $InstallDir)
-if (-not $NoLaunchCheck) { $InstallArgs += '-LaunchCheck' }
+if (-not $NoLaunchCheck -and $Channel -ne 'development') { $InstallArgs += '-LaunchCheck' }
 
 Write-Host "Build-install: installing Waggle Desktop ($Channel)."
 & powershell @InstallArgs

@@ -17,8 +17,12 @@ export function GatewayPage() {
   const [serverUrlDraft, setServerUrlDraft] = useState(server.url);
   const [tokenDraft, setTokenDraft] = useState('');
   const [tokenStatus, setTokenStatus] = useState<'loading' | 'stored' | 'empty' | 'web' | 'error'>('loading');
+  const [connecting, setConnecting] = useState(false);
+  const [connectionMessage, setConnectionMessage] = useState<string | null>(null);
   const [creatingLocalProject, setCreatingLocalProject] = useState(false);
   const [creatingSandboxProject, setCreatingSandboxProject] = useState(false);
+  const isConnected = server.mode === 'live' && server.status === 'connected';
+  const liveProjects = projects.filter((project) => project.origin === 'sdk');
 
   useEffect(() => {
     setServerUrlDraft(server.url);
@@ -59,31 +63,42 @@ export function GatewayPage() {
   const openProject = async (projectId: string, origin: string) => {
     setOpenError(null);
 
+    if (!isConnected || origin !== 'sdk') {
+      setOpenError('Connect Control Plane before opening a Project Workbench. Use the Connection panel on this page.');
+      return;
+    }
+
     setOpeningProjectId(projectId);
-    navigate(origin !== 'sdk' || server.mode === 'fixture' ? `/workbench/${projectId}/session/sess_2/run/run_8A9B1` : `/workbench/${projectId}`);
+    navigate(`/workbench/${projectId}`);
     setOpeningProjectId(null);
   };
 
   const reconnect = async () => {
     setOpenError(null);
+    setConnectionMessage(null);
     const nextUrl = serverUrlDraft.trim();
     if (!nextUrl) {
       setOpenError('Control Plane server URL is required.');
       return;
     }
 
+    setConnecting(true);
     try {
       await setControlPlaneUrl(nextUrl, { authToken: tokenDraft });
+      setConnectionMessage('Connected. Your Control Plane URL is saved and will be reused next time.');
     } catch (error) {
+      setConnectionMessage(null);
       setOpenError(error instanceof Error ? error.message : 'Unable to connect to Waggle Control Plane.');
+    } finally {
+      setConnecting(false);
     }
   };
 
   const createSandboxProject = async () => {
     setOpenError(null);
 
-    if (server.mode === 'fixture') {
-      setOpenError('Connect to a live Waggle Control Plane before creating a Project.');
+    if (!isConnected) {
+      setOpenError('Connect Control Plane before creating a Project. Use the Connection panel on this page.');
       return;
     }
 
@@ -100,8 +115,8 @@ export function GatewayPage() {
 
   const archiveExistingProject = async (projectId: string) => {
     setOpenError(null);
-    if (server.mode === 'fixture') {
-      setOpenError('Connect to a live Waggle Control Plane before archiving a Project.');
+    if (!isConnected) {
+      setOpenError('Connect Control Plane before archiving a Project. Use the Connection panel on this page.');
       return;
     }
 
@@ -120,8 +135,8 @@ export function GatewayPage() {
       return;
     }
 
-    if (server.mode === 'fixture') {
-      setOpenError('Connect to a live Waggle Control Plane before creating a Project from a local folder.');
+    if (!isConnected) {
+      setOpenError('Connect Control Plane before creating a Project from a local folder. Use the Connection panel on this page.');
       return;
     }
 
@@ -161,7 +176,7 @@ export function GatewayPage() {
                 </h3>
                 <span className={server.status === 'connected' ? 'flex items-center gap-1.5 text-[10px] font-medium text-wg-success uppercase tracking-wider' : 'flex items-center gap-1.5 text-[10px] font-medium text-wg-honey uppercase tracking-wider'}>
                   <span className={server.status === 'connected' ? 'h-1.5 w-1.5 rounded-full bg-wg-success' : 'h-1.5 w-1.5 rounded-full bg-wg-honey'} />
-                  {server.status === 'connected' ? 'Connected' : 'Fixture'}
+                  {connecting || server.status === 'connecting' ? 'Connecting' : isConnected ? 'Connected' : 'Not connected'}
                 </span>
               </div>
 
@@ -196,13 +211,20 @@ export function GatewayPage() {
                 </div>
 
                 <div className="flex items-center gap-2 pt-2">
-                  <button type="button" onClick={() => void reconnect()} className="flex-1 rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs font-medium text-wg-text-primary transition-all hover:border-wg-honey/50 hover:bg-wg-bg-elevated hover:text-wg-honey">
-                    Save & Connect
+                  <button type="button" onClick={() => void reconnect()} disabled={connecting || server.status === 'connecting'} className="flex-1 rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs font-medium text-wg-text-primary transition-all hover:border-wg-honey/50 hover:bg-wg-bg-elevated hover:text-wg-honey disabled:cursor-wait disabled:opacity-60">
+                    {connecting || server.status === 'connecting' ? 'Connecting…' : 'Save & Connect'}
                   </button>
                   <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded-md border border-wg-border-subtle bg-wg-bg-surface p-2 text-wg-text-muted transition-colors hover:text-wg-text-primary" title="Diagnostics">
                     <Activity size={16} />
                   </button>
                 </div>
+                {connectionMessage && <div className="rounded-md border border-wg-success/30 bg-wg-success/10 px-3 py-2 text-xs text-wg-success">{connectionMessage}</div>}
+                {openError && <div className="rounded-md border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">{openError}</div>}
+                {!isConnected && !openError && (
+                  <div className="rounded-md border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-xs leading-relaxed text-wg-text-muted">
+                    Connect first to open or create real Projects. The default URL is cached after a successful connection.
+                  </div>
+                )}
               </div>
             </div>
 
@@ -222,15 +244,13 @@ export function GatewayPage() {
           <div className="col-span-3 flex flex-col">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-wg-text-primary">Recent Projects</h3>
-              <button type="button" onClick={() => void createSandboxProject()} disabled={creatingSandboxProject} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary disabled:opacity-50">
+              <button type="button" onClick={() => void createSandboxProject()} disabled={!isConnected || creatingSandboxProject} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">
                 <Plus size={14} /> New Sandbox
               </button>
             </div>
 
             <div className="flex-1 space-y-2.5 overflow-y-auto pr-1 custom-scrollbar">
-              {openError && <div className="rounded-md border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">{openError}</div>}
-              
-              <button type="button" onClick={() => void openLocalFolder()} disabled={creatingLocalProject} className="group flex w-full items-center gap-4 rounded-xl border border-dashed border-wg-border-strong bg-wg-bg-surface/20 p-4 text-left transition-all hover:border-wg-honey/50 hover:bg-wg-bg-surface disabled:cursor-not-allowed disabled:opacity-60">
+              <button type="button" onClick={() => void openLocalFolder()} disabled={!isConnected || creatingLocalProject} className="group flex w-full items-center gap-4 rounded-xl border border-dashed border-wg-border-strong bg-wg-bg-surface/20 p-4 text-left transition-all hover:border-wg-honey/50 hover:bg-wg-bg-surface disabled:cursor-not-allowed disabled:opacity-60">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-dashed border-wg-border-strong bg-wg-bg-surface text-wg-text-muted transition-colors group-hover:border-wg-honey/50 group-hover:text-wg-honey">
                   <FolderKanban size={18} />
                 </div>
@@ -240,7 +260,19 @@ export function GatewayPage() {
                 </div>
               </button>
 
-              {projects.map((project) => (
+              {!isConnected && (
+                <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel/50 p-5 text-sm text-wg-text-muted">
+                  Save a Control Plane connection to load real Projects. Workbench actions are hidden until the connection succeeds.
+                </div>
+              )}
+
+              {isConnected && liveProjects.length === 0 && (
+                <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel/50 p-5 text-sm text-wg-text-muted">
+                  Connected. Create a sandbox or open a local folder to start your first Project.
+                </div>
+              )}
+
+              {liveProjects.map((project) => (
                 <button
                   key={project.id}
                   onClick={() => void openProject(project.id, project.origin)}
@@ -253,7 +285,7 @@ export function GatewayPage() {
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium text-wg-text-primary">{project.name}</div>
                     <div className="mt-0.5 flex items-center gap-2 truncate font-mono text-[11px] text-wg-text-muted">
-                      {project.origin === 'sdk' ? 'Control Plane' : 'Fixture Project'}
+                      Control Plane Project
                     </div>
                   </div>
                   <div className="flex items-center gap-3 shrink-0">

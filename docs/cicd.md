@@ -30,7 +30,7 @@ npm run package:release
 
 ## Local desktop build and install scripts
 
-Developer-host iteration uses build and install commands. The generated `.exe` remains the actual Windows installer; the install script selects and runs that installer, then can perform an 8-second launch check.
+Developer-host iteration uses build and install commands. The generated `.exe` remains the actual Windows installer; the install script selects and runs that installer, then can perform an 8-second launch check. Development shortcuts do not launch the unsigned local EXE by default, because Windows Smart App Control can block unsigned/untrusted development builds before reputation is established.
 
 Fast development loop:
 
@@ -43,8 +43,8 @@ npm run desktop:build-install
 ```powershell
 # Development build/install
 powershell -ExecutionPolicy Bypass -File scripts/desktop-build.ps1 -Channel development -Platform win
-powershell -ExecutionPolicy Bypass -File scripts/desktop-install.ps1 -Channel development -LaunchCheck
-powershell -ExecutionPolicy Bypass -File scripts/desktop-build-install.ps1 -Channel development -Platform win
+powershell -ExecutionPolicy Bypass -File scripts/desktop-install.ps1 -Channel development
+powershell -ExecutionPolicy Bypass -File scripts/desktop-build-install.ps1 -Channel development -Platform win -NoLaunchCheck
 
 # Release build/install
 powershell -ExecutionPolicy Bypass -File scripts/desktop-build.ps1 -Channel release -Platform win
@@ -63,6 +63,8 @@ npm run desktop:build-install:release
 ```
 
 Development uses `ai.waggle.desktop.development` / `Waggle Desktop Development` and can fall back to copying `release/local/development/win-unpacked` when local unsigned NSIS installers are blocked. Release uses `ai.waggle.desktop` / `Waggle Desktop` and must validate the installer path.
+
+If Smart App Control blocks `Waggle Desktop Development.exe`, treat it as a host trust policy issue for unsigned development artifacts. Use `npm run desktop:build-install` to validate build/install file placement without auto-launching, or run `scripts/desktop-install.ps1 -Channel development -LaunchCheck` only on a trusted/signing-enabled host. Public release quality requires code signing / reputation outside this P0 local loop.
 
 ## Development package artifacts
 

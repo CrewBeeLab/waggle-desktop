@@ -1,13 +1,20 @@
 import { create } from 'zustand';
 import { defaultModelProviders, type ComposerModelSelection, type ModelProviderViewModel } from '@/features/models/model-provider-catalog';
 
-export type InspectorTab = 'file' | 'diff' | 'approval' | 'model' | 'evidence' | 'dev';
+export type InspectorTab = 'file' | 'diff' | 'approval' | 'activity' | 'scope' | 'trace' | 'evidence' | 'raw' | 'provider';
+export type SidebarTab = 'sessions' | 'files' | 'changes';
 export type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high';
 
 export interface ComposerAgentSelection {
   agentId?: string;
   agentPackageId?: string;
   teamId?: string;
+}
+
+export interface LastWorkbenchSelection {
+  projectId?: string;
+  sessionId?: string;
+  runId?: string;
 }
 
 export type SelectedObject =
@@ -26,11 +33,14 @@ interface UIState {
   inspectorCollapsed: boolean;
   developerMode: boolean;
   activeInspectorTab: InspectorTab;
+  activeSidebarTab: SidebarTab;
   pendingActionsOpen: boolean;
   diagnosticsOpen: boolean;
+  connectControlPlaneOpen: boolean;
   connectProviderOpen: boolean;
   modelSettingsOpen: boolean;
   selectedProjectId?: string;
+  selectedSessionId?: string;
   selectedRunId?: string;
   selectedObject: SelectedObject;
   modelProviders: ModelProviderViewModel[];
@@ -42,11 +52,14 @@ interface UIState {
   toggleDeveloperMode: () => void;
   setDeveloperMode: (enabled: boolean) => void;
   setActiveInspectorTab: (tab: InspectorTab) => void;
+  setActiveSidebarTab: (tab: SidebarTab) => void;
   setPendingActionsOpen: (open: boolean) => void;
   setDiagnosticsOpen: (open: boolean) => void;
+  setConnectControlPlaneOpen: (open: boolean) => void;
   setConnectProviderOpen: (open: boolean) => void;
   setModelSettingsOpen: (open: boolean) => void;
   setProjectId: (id: string | undefined) => void;
+  setSessionId: (id: string | undefined) => void;
   setRunId: (id: string | undefined) => void;
   setSelectedObject: (obj: SelectedObject) => void;
   setSelectedAgent: (agent: ComposerAgentSelection) => void;
@@ -58,6 +71,41 @@ interface UIState {
 const developerModeStorageKey = 'waggle.desktop.developerMode';
 const modelPreferenceStorageKey = 'waggle.desktop.modelPreference';
 const modelProvidersStorageKey = 'waggle.desktop.modelProviders';
+const lastWorkbenchSelectionStorageKey = 'waggle.desktop.lastWorkbenchSelection';
+
+const stringField = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+
+export const readLastWorkbenchSelection = (): LastWorkbenchSelection => {
+  try {
+    const raw = globalThis.localStorage?.getItem(lastWorkbenchSelectionStorageKey);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      projectId: stringField(parsed.projectId),
+      sessionId: stringField(parsed.sessionId),
+      runId: stringField(parsed.runId),
+    };
+  } catch (error) {
+    console.debug('Unable to read last workbench selection.', error);
+    return {};
+  }
+};
+
+const persistLastWorkbenchSelection = (selection: LastWorkbenchSelection) => {
+  try {
+    if (!selection.projectId) return;
+    globalThis.localStorage?.setItem(lastWorkbenchSelectionStorageKey, JSON.stringify(selection));
+  } catch (error) {
+    console.debug('Unable to persist last workbench selection.', error);
+  }
+};
+
+const lastSelectionFromObject = (obj: SelectedObject): LastWorkbenchSelection | undefined => {
+  if (obj.type === 'none') return undefined;
+  if (obj.type === 'project' || obj.type === 'file') return { projectId: obj.projectId };
+  if (obj.type === 'session') return { projectId: obj.projectId, sessionId: obj.sessionId };
+  return { projectId: obj.projectId, sessionId: obj.sessionId, runId: obj.runId };
+};
 
 const readDeveloperModePreference = () => {
   try {
@@ -124,11 +172,14 @@ export const useUIStore = create<UIState>((set) => ({
   inspectorCollapsed: false,
   developerMode: readDeveloperModePreference(),
   activeInspectorTab: 'file',
+  activeSidebarTab: 'sessions',
   pendingActionsOpen: false,
   diagnosticsOpen: false,
+  connectControlPlaneOpen: false,
   connectProviderOpen: false,
   modelSettingsOpen: false,
   selectedProjectId: undefined,
+  selectedSessionId: undefined,
   selectedRunId: undefined,
   selectedObject: { type: 'none' },
   modelProviders: readModelProviders(),
@@ -147,13 +198,43 @@ export const useUIStore = create<UIState>((set) => ({
     set({ developerMode });
   },
   setActiveInspectorTab: (activeInspectorTab) => set({ activeInspectorTab }),
+  setActiveSidebarTab: (activeSidebarTab) => set({ activeSidebarTab }),
   setPendingActionsOpen: (open) => set({ pendingActionsOpen: open }),
   setDiagnosticsOpen: (open) => set({ diagnosticsOpen: open }),
+  setConnectControlPlaneOpen: (open) => set({ connectControlPlaneOpen: open }),
   setConnectProviderOpen: (open) => set({ connectProviderOpen: open }),
   setModelSettingsOpen: (open) => set({ modelSettingsOpen: open }),
-  setProjectId: (id) => set({ selectedProjectId: id }),
-  setRunId: (id) => set({ selectedRunId: id }),
-  setSelectedObject: (obj) => set({ selectedObject: obj }),
+  setProjectId: (id) => set((state) => {
+    const sameProject = Boolean(id && state.selectedProjectId === id);
+    if (id) {
+      persistLastWorkbenchSelection({ projectId: id, ...(sameProject ? { sessionId: state.selectedSessionId, runId: state.selectedRunId } : {}) });
+    }
+    return sameProject ? { selectedProjectId: id } : { selectedProjectId: id, selectedSessionId: undefined, selectedRunId: undefined };
+  }),
+  setSessionId: (id) => set((state) => {
+    if (state.selectedProjectId && id) {
+      persistLastWorkbenchSelection({ projectId: state.selectedProjectId, sessionId: id, runId: state.selectedRunId });
+    }
+    return { selectedSessionId: id };
+  }),
+  setRunId: (id) => set((state) => {
+    if (state.selectedProjectId && state.selectedSessionId && id) {
+      persistLastWorkbenchSelection({ projectId: state.selectedProjectId, sessionId: state.selectedSessionId, runId: id });
+    }
+    return { selectedRunId: id };
+  }),
+  setSelectedObject: (obj) => set(() => {
+    const selection = lastSelectionFromObject(obj);
+    if (selection?.projectId) persistLastWorkbenchSelection(selection);
+    return {
+      selectedObject: obj,
+      ...(selection ? {
+        selectedProjectId: selection.projectId,
+        selectedSessionId: selection.sessionId,
+        selectedRunId: selection.runId,
+      } : {}),
+    };
+  }),
   setSelectedAgent: (selectedAgent) => set({ selectedAgent }),
   setSelectedModel: (selectedModel) => set((state) => {
     persistModelPreference(selectedModel, state.reasoningEffort);

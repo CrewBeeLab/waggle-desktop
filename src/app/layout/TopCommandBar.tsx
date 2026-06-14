@@ -1,31 +1,42 @@
 import { useEffect, useState } from 'react';
-import { Activity, ChevronDown, ChevronRight, Code2, Hexagon, Plus, Search, Settings, ShieldQuestion } from 'lucide-react';
+import { Activity, ChevronDown, ChevronRight, Hexagon, Plus, Search, Settings } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
-import { ModelSelectorPopover } from '@/features/models/components/ModelProviderControls';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
+
+const sessionStatusLabel = (status: string) => {
+  const normalized = status.toLowerCase();
+  if (normalized.includes('wait') || normalized.includes('confirm')) return 'action required';
+  if (normalized.includes('run')) return 'working';
+  if (normalized.includes('fail')) return 'failed';
+  if (normalized.includes('cancel')) return 'stopped';
+  if (normalized.includes('done') || normalized.includes('succeed') || normalized.includes('complete')) return 'done';
+  return 'ready';
+};
 
 export function TopCommandBar() {
   const navigate = useNavigate();
   const selectedProjectId = useUIStore((state) => state.selectedProjectId);
+  const selectedSessionId = useUIStore((state) => state.selectedSessionId);
   const selectedRunId = useUIStore((state) => state.selectedRunId);
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
-  const setPendingActionsOpen = useUIStore((state) => state.setPendingActionsOpen);
+  const setSessionId = useUIStore((state) => state.setSessionId);
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
+  const setConnectControlPlaneOpen = useUIStore((state) => state.setConnectControlPlaneOpen);
   const developerMode = useUIStore((state) => state.developerMode);
   const toggleDeveloperMode = useUIStore((state) => state.toggleDeveloperMode);
   const projects = useWaggleRuntimeStore((state) => state.projects);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
   const server = useWaggleRuntimeStore((state) => state.server);
-  const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
   const refreshProjectSessions = useWaggleRuntimeStore((state) => state.refreshProjectSessions);
   const createProjectSession = useWaggleRuntimeStore((state) => state.createProjectSession);
+  const updateProjectSessionTitle = useWaggleRuntimeStore((state) => state.updateProjectSessionTitle);
   const closeProjectSession = useWaggleRuntimeStore((state) => state.closeProjectSession);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const selectedProject = projects.find((project) => project.id === selectedProjectId);
-  const activeSession = selectedRunId ? sessions.find((session) => session.runId === selectedRunId) : sessions[0];
-  const sessionLabel = activeSession?.title ?? (selectedRunId ? `Task ${selectedRunId}` : 'Session');
+  const activeSession = selectedRunId ? sessions.find((session) => session.runId === selectedRunId) : selectedSessionId ? sessions.find((session) => session.id === selectedSessionId) : sessions[0];
+  const sessionLabel = activeSession?.title ?? 'No session';
 
   useEffect(() => {
     if (selectedProjectId) {
@@ -40,6 +51,7 @@ export function TopCommandBar() {
       navigate(`/workbench/${selectedProjectId}/session/${sessionId}/run/${runId}`);
       return;
     }
+    setSessionId(sessionId);
     setSelectedObject({ type: 'session', projectId: selectedProjectId, sessionId });
     navigate(`/workbench/${selectedProjectId}`);
   };
@@ -49,9 +61,9 @@ export function TopCommandBar() {
     setSessionError(null);
     setSessionMenuOpen(false);
     try {
-      const sessionId = await createProjectSession(selectedProjectId, { title: 'New Waggle task' });
+      const sessionId = await createProjectSession(selectedProjectId, { title: 'Untitled Session' });
       setSelectedObject({ type: 'session', projectId: selectedProjectId, sessionId });
-      navigate(`/workbench/${selectedProjectId}`);
+      navigate(`/workbench/${selectedProjectId}/session/${sessionId}`);
     } catch (error) {
       setSessionError(error instanceof Error ? error.message : 'Unable to create session.');
       setSelectedObject({ type: 'project', projectId: selectedProjectId });
@@ -68,6 +80,20 @@ export function TopCommandBar() {
       navigate(`/workbench/${selectedProjectId}`);
     } catch (error) {
       setSessionError(error instanceof Error ? error.message : 'Unable to close session.');
+      setSessionMenuOpen(true);
+    }
+  };
+
+  const renameSession = async (sessionId: string, currentTitle: string) => {
+    if (!selectedProjectId) return;
+    const nextTitle = window.prompt('Rename session', currentTitle)?.trim();
+    if (!nextTitle || nextTitle === currentTitle) return;
+
+    setSessionError(null);
+    try {
+      await updateProjectSessionTitle(selectedProjectId, sessionId, nextTitle);
+    } catch (error) {
+      setSessionError(error instanceof Error ? error.message : 'Unable to rename session.');
       setSessionMenuOpen(true);
     }
   };
@@ -97,7 +123,7 @@ export function TopCommandBar() {
               {sessionMenuOpen && (
                 <div className="absolute left-0 top-full z-50 mt-2 w-72 rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-2 shadow-2xl shadow-black/30">
                   <button type="button" onClick={() => void newSession()} disabled={!selectedProjectId} className="mb-2 flex w-full items-center gap-2 rounded border border-dashed border-wg-border-default px-2 py-1.5 text-left text-xs text-wg-text-secondary transition-colors hover:border-wg-border-strong hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">
-                    <Plus size={13} /> New task with default agent
+                    <Plus size={13} /> New Session
                   </button>
                   {sessionError && <div className="mb-2 rounded border border-wg-honey/30 bg-wg-honey/10 px-2 py-1.5 text-xs text-wg-honey">{sessionError}</div>}
                   <div className="max-h-72 overflow-y-auto">
@@ -107,7 +133,10 @@ export function TopCommandBar() {
                         <span className={session.status === 'waiting_approval' ? 'mt-1 h-1.5 w-1.5 rounded-full bg-wg-honey' : 'mt-1 h-1.5 w-1.5 rounded-full bg-wg-success'} />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-wg-text-primary">{session.title}</span>
-                          <span className="block truncate text-wg-text-muted">{session.status} · {session.updatedAt}</span>
+                          <span className="block truncate text-wg-text-muted">{sessionStatusLabel(session.status)} · {session.updatedAt}</span>
+                        </span>
+                        <span onClick={(event) => { event.stopPropagation(); void renameSession(session.id, session.title); }} className="rounded border border-transparent px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint opacity-0 transition-opacity hover:border-wg-border-default hover:text-wg-text-secondary group-hover/session:opacity-100">
+                          Rename
                         </span>
                         <span onClick={(event) => { event.stopPropagation(); void closeSession(session.id); }} className="rounded border border-transparent px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint opacity-0 transition-opacity hover:border-wg-honey/40 hover:text-wg-honey group-hover/session:opacity-100">
                           Close
@@ -118,12 +147,6 @@ export function TopCommandBar() {
                 </div>
               )}
             </div>
-            {pendingActions.length > 0 && (
-              <button type="button" onClick={() => setPendingActionsOpen(true)} className="ml-1 flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-honey transition-colors hover:bg-wg-honey/10">
-                <span className="h-1.5 w-1.5 rounded-full bg-wg-honey" />
-                {pendingActions.length} pending
-              </button>
-            )}
           </>
         ) : (
           <span className="text-wg-text-muted">Start Window</span>
@@ -142,30 +165,20 @@ export function TopCommandBar() {
       </div>
 
       <div className="flex items-center justify-end gap-2 text-wg-text-muted">
-        <ModelSelectorPopover compact />
         <button
           type="button"
-          onClick={() => setDiagnosticsOpen(true)}
+          onClick={() => server.status === 'connected' ? setDiagnosticsOpen(true) : setConnectControlPlaneOpen(true)}
           className="flex items-center gap-1 rounded px-1.5 py-1 text-xs transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary"
-          title="Connection & Runtime"
+          title={server.status === 'connected' ? 'Connection & Runtime' : 'Connect Control Plane'}
         >
           <span className={server.status === 'connected' ? 'h-1.5 w-1.5 rounded-full bg-wg-success' : 'h-1.5 w-1.5 rounded-full bg-wg-honey'} />
-          <span className="text-[11px] text-wg-text-muted">{server.mode === 'fixture' ? 'Fixture' : server.status}</span>
+          <span className="text-[11px] text-wg-text-muted">{server.status === 'connected' ? 'Connected' : server.status === 'connecting' ? 'Connecting…' : 'Disconnected'}</span>
         </button>
-        <button
-          type="button"
-          onClick={toggleDeveloperMode}
-          className={developerMode ? 'flex items-center gap-1 rounded border border-wg-border-default bg-wg-bg-surface px-1.5 py-1 font-mono text-[10px] uppercase tracking-wider text-wg-text-secondary' : 'flex items-center gap-1 rounded px-1.5 py-1 font-mono text-[10px] uppercase tracking-wider text-wg-text-faint transition-colors hover:bg-wg-bg-surface hover:text-wg-text-secondary'}
-          title="Developer Mode shows RunPermissionBoundary, trace, evidence, provider debug, and raw events."
-        >
-          <Code2 size={13} /> Dev
+        <button type="button" onClick={toggleDeveloperMode} title="Developer Mode" className={developerMode ? 'rounded border border-wg-border-default bg-wg-bg-surface px-1.5 py-1 font-mono text-[10px] text-wg-honey' : 'rounded border border-transparent px-1.5 py-1 font-mono text-[10px] text-wg-text-faint transition-colors hover:border-wg-border-subtle hover:bg-wg-bg-surface hover:text-wg-text-primary'}>
+          DEV
         </button>
         <button type="button" onClick={() => setDiagnosticsOpen(true)} title="Diagnostics" className="rounded p-1 transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
           <Activity size={15} />
-        </button>
-        <button type="button" onClick={() => setPendingActionsOpen(true)} title="Pending actions" className="relative rounded p-1 transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
-          <ShieldQuestion size={15} />
-          {pendingActions.length > 0 && <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-wg-honey" />}
         </button>
         <Link to="/settings" title="Settings" className="rounded p-1 transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
           <Settings size={15} />
