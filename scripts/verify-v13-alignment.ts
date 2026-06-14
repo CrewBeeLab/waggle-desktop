@@ -71,53 +71,58 @@ assert.equal(demoRunModelSurface.credentialSource, 'none');
 assert.ok(demoRunModelSurface.explain.some((item) => item.message.includes('no raw model credential')));
 
 const runtimeStore = await readProjectFile('src/shared/waggle/runtime-store.ts');
+const runtimeConnection = await readProjectFile('src/shared/waggle/runtime-connection.ts');
+const runtimeFixtures = await readProjectFile('src/shared/waggle/runtime-fixtures.ts');
+const runtimeModels = await readProjectFile('src/shared/waggle/runtime-models.ts');
+const runtimeProjections = await readProjectFile('src/shared/waggle/runtime-projections.ts');
+const runtimeArchitectureSource = [runtimeStore, runtimeConnection, runtimeFixtures, runtimeModels, runtimeProjections].join('\n');
 const demoWorkspace = await readProjectFile('src/shared/fixtures/demo-workspace.ts');
-assert.match(runtimeStore, /templateId:\s*'desktop-default'/);
-assert.match(runtimeStore, /filesystem:\s*normalizedRootPath/);
-assert.match(runtimeStore, /policy:\s*{/);
-assert.match(runtimeStore, /providerRequest:\s*{/);
-assert.match(runtimeStore, /refreshProjectSessions/);
-assert.match(runtimeStore, /createProjectSession/);
-assert.match(runtimeStore, /updateProjectSessionTitle/);
-assert.match(runtimeStore, /sessions\.update/);
-assert.match(runtimeStore, /projects\.getSession\(projectId, sessionId\)/);
-assert.match(runtimeStore, /existingMetadata/);
-assert.doesNotMatch(runtimeStore, /projects\.getSession\(projectId, sessionId\)\.catch/);
-assert.match(runtimeStore, /createForSession/);
-assert.match(runtimeStore, /refreshProjectFiles/);
-assert.match(runtimeStore, /refreshProjectChanges/);
-assert.match(runtimeStore, /decidePendingAction/);
-assert.match(runtimeStore, /modelRequest/);
-assert.match(runtimeStore, /RunModelRequest/);
-assert.match(runtimeStore, /credential:\s*\{\s*type:\s*'env_ref'/);
-assert.match(runtimeStore, /toRunModelReasoningEffort/);
-assert.match(runtimeStore, /controlPlaneUrlStorageKey/);
-assert.match(runtimeStore, /defaultApiBaseUrl/);
-assert.match(runtimeStore, /env\.VITE_WAGGLE_CONTROL_PLANE_URL \|\| demoServer\.url/);
-assert.match(runtimeStore, /Waggle Control Plane default port is 8787/);
-assert.doesNotMatch(runtimeStore, /8080/);
+assert.match(runtimeArchitectureSource, /templateId:\s*'desktop-default'/);
+assert.match(runtimeArchitectureSource, /filesystem:\s*normalizedRootPath/);
+assert.match(runtimeArchitectureSource, /policy:\s*{/);
+assert.match(runtimeArchitectureSource, /providerRequest:\s*{/);
+assert.match(runtimeArchitectureSource, /refreshProjectSessions/);
+assert.match(runtimeArchitectureSource, /createProjectSession/);
+assert.match(runtimeArchitectureSource, /updateProjectSessionTitle/);
+assert.match(runtimeArchitectureSource, /sessions\.update/);
+assert.match(runtimeArchitectureSource, /projects\.getSession\(projectId, sessionId\)/);
+assert.match(runtimeArchitectureSource, /existingMetadata/);
+assert.doesNotMatch(runtimeArchitectureSource, /projects\.getSession\(projectId, sessionId\)\.catch/);
+assert.match(runtimeArchitectureSource, /createForSession/);
+assert.match(runtimeArchitectureSource, /refreshProjectFiles/);
+assert.match(runtimeArchitectureSource, /refreshProjectChanges/);
+assert.match(runtimeArchitectureSource, /decidePendingAction/);
+assert.match(runtimeArchitectureSource, /modelRequest/);
+assert.match(runtimeArchitectureSource, /RunModelRequest/);
+assert.match(runtimeArchitectureSource, /credential:\s*\{\s*type:\s*'env_ref'/);
+assert.match(runtimeArchitectureSource, /toRunModelReasoningEffort/);
+assert.match(runtimeArchitectureSource, /controlPlaneUrlStorageKey/);
+assert.match(runtimeArchitectureSource, /defaultApiBaseUrl/);
+assert.match(runtimeArchitectureSource, /env\.VITE_WAGGLE_CONTROL_PLANE_URL \|\| demoServer\.url/);
+assert.match(runtimeArchitectureSource, /Waggle Control Plane default port is 8787/);
+assert.doesNotMatch(runtimeArchitectureSource, /8080/);
 assert.match(demoWorkspace, /http:\/\/127\.0\.0\.1:8787/);
 assert.doesNotMatch(demoWorkspace, /8080/);
-assert.match(runtimeStore, /persistControlPlaneConnection/);
-assert.match(runtimeStore, /throw new Error\(nextServer\.lastError/);
-assert.match(runtimeStore, /skipDesktopConnectionReadOnce/);
-assert.match(runtimeStore, /await persistControlPlaneConnection\(normalizedUrl, options\?\.authToken\)/);
-assert.match(runtimeStore, /activeAuthToken = previousAuthToken/);
-assert.match(runtimeStore, /projects:\s*\[\]/);
-assert.match(runtimeStore, /Sending requires a live Waggle Control Plane connection/);
-assert.doesNotMatch(runtimeStore, /return \{ runId: 'run_8A9B1', sessionId: 'sess_2' \}/);
-assert.match(runtimeStore, /Waggle Desktop Direct Mode model selection/);
-assert.match(runtimeStore, /Control Plane resolves default AgentPackage\/agent when omitted/);
-assert.match(runtimeStore, /agent:control-plane-default/);
-assert.match(runtimeStore, /reasoningEffort/);
-assert.match(runtimeStore, /projects\.listSessions/);
-assert.match(runtimeStore, /projects\.artifacts/);
-assert.match(runtimeStore, /decideConfirmation/);
-assert.doesNotMatch(runtimeStore, /extractFirstPackageId/);
-assert.doesNotMatch(runtimeStore, /defaultAgentPackageId/);
-assert.doesNotMatch(runtimeStore, /policyOverrides/);
-assert.doesNotMatch(runtimeStore, /kind:\s*['"](?:coding_project|managed_project)/);
-assert.doesNotMatch(runtimeStore, /source:\s*{\s*type:/);
+assert.match(runtimeArchitectureSource, /persistControlPlaneConnection/);
+assert.match(runtimeArchitectureSource, /throw new Error\(nextServer\.lastError/);
+assert.match(runtimeArchitectureSource, /skipDesktopConnectionReadOnce/);
+assert.match(runtimeArchitectureSource, /persistControlPlaneConnection\(normalizedUrl, options\?\.authToken, activeDesktopProfileId\)/);
+assert.match(runtimeArchitectureSource, /activeAuthToken = previousAuthToken/);
+assert.match(runtimeArchitectureSource, /projects:\s*\[\]/);
+assert.match(runtimeArchitectureSource, /Sending requires a live Waggle Control Plane connection/);
+assert.doesNotMatch(runtimeArchitectureSource, /return \{ runId: 'run_8A9B1', sessionId: 'sess_2' \}/);
+assert.match(runtimeArchitectureSource, /Waggle Desktop Direct Mode model selection/);
+assert.match(runtimeArchitectureSource, /Control Plane resolves default AgentPackage\/agent when omitted/);
+assert.match(runtimeArchitectureSource, /agent:control-plane-default/);
+assert.match(runtimeArchitectureSource, /reasoningEffort/);
+assert.match(runtimeArchitectureSource, /projects\.listSessions/);
+assert.match(runtimeArchitectureSource, /projects\.artifacts/);
+assert.match(runtimeArchitectureSource, /decideConfirmation/);
+assert.doesNotMatch(runtimeArchitectureSource, /extractFirstPackageId/);
+assert.doesNotMatch(runtimeArchitectureSource, /defaultAgentPackageId/);
+assert.doesNotMatch(runtimeArchitectureSource, /policyOverrides/);
+assert.doesNotMatch(runtimeArchitectureSource, /kind:\s*['"](?:coding_project|managed_project)/);
+assert.doesNotMatch(runtimeArchitectureSource, /source:\s*{\s*type:/);
 
 const projectFilesPane = await readProjectFile('src/features/workbench/components/ProjectFilesPane.tsx');
 const sessionViewModel = await readProjectFile('src/features/workbench/session-view-model.ts');
@@ -388,6 +393,10 @@ const rendererFiles = [
   'src/features/settings/pages/SettingsPage.tsx',
   'src/features/projects/pages/GatewayPage.tsx',
   'src/features/projects/components/ControlPlaneConnectionDialog.tsx',
+  'src/shared/waggle/runtime-connection.ts',
+  'src/shared/waggle/runtime-fixtures.ts',
+  'src/shared/waggle/runtime-models.ts',
+  'src/shared/waggle/runtime-projections.ts',
   'src/shared/waggle/runtime-store.ts',
 ];
 
