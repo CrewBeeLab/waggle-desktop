@@ -3,6 +3,7 @@ build/
 dist/
 dist-electron/
 release/
+release-development/
 coverage/
 docs/internal/
 .DS_Store

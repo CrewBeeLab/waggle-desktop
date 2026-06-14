@@ -22,6 +22,27 @@ assert.equal(packageJson.scripts?.['package:release'], 'npm run build && electro
 assert.ok(packageJson.scripts?.['package:release:win']?.includes('--win nsis'));
 assert.ok(packageJson.scripts?.['package:release:mac']?.includes('--mac dmg zip'));
 assert.ok(packageJson.scripts?.['package:release:linux']?.includes('--linux AppImage deb'));
+assert.match(packageJson.scripts?.['desktop:build:development'] ?? '', /scripts\/build-development\.ps1 -Platform win/);
+assert.match(packageJson.scripts?.['desktop:install:development'] ?? '', /scripts\/install-development\.ps1/);
+assert.match(packageJson.scripts?.['desktop:build:release'] ?? '', /scripts\/build-release\.ps1 -Platform win/);
+assert.match(packageJson.scripts?.['desktop:install:release'] ?? '', /scripts\/install-release\.ps1/);
+
+const buildDevelopmentScript = await readProjectFile('scripts/build-development.ps1');
+const installDevelopmentScript = await readProjectFile('scripts/install-development.ps1');
+const buildReleaseScript = await readProjectFile('scripts/build-release.ps1');
+const installReleaseScript = await readProjectFile('scripts/install-release.ps1');
+
+assert.match(buildDevelopmentScript, /release-development/);
+assert.match(buildDevelopmentScript, /ai\.waggle\.desktop\.development/);
+assert.match(buildDevelopmentScript, /Waggle Desktop Development/);
+assert.match(installDevelopmentScript, /Waggle Desktop Development\.exe/);
+assert.match(installDevelopmentScript, /SmokeTest/);
+assert.match(installDevelopmentScript, /NoUnpackedFallback/);
+assert.match(installDevelopmentScript, /win-unpacked/);
+assert.match(buildReleaseScript, /npm run ci/);
+assert.match(buildReleaseScript, /electron-builder --win nsis/);
+assert.match(installReleaseScript, /Waggle Desktop\.exe/);
+assert.match(installReleaseScript, /SmokeTest/);
 
 assert.equal(demoProviderAvailability[0]?.scope.type, 'project');
 assert.ok(demoProviderAvailability[0]?.allowedCapabilities?.includes('workspace.patch'));
@@ -160,6 +181,9 @@ assert.match(releaseWorkflow, /npm run package:release/);
 assert.match(releaseWorkflow, /softprops\/action-gh-release@v2/);
 assert.match(cicdDocs, /Development package artifacts/);
 assert.match(cicdDocs, /Release package artifacts/);
+assert.match(cicdDocs, /Local desktop build and install scripts/);
+assert.match(cicdDocs, /desktop:build:development/);
+assert.match(cicdDocs, /desktop:install:release/);
 
 const rendererFiles = [
   'src/app/layout/ContextualInspector.tsx',
