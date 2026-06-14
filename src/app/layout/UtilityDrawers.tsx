@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Activity, AlertTriangle, CheckCircle2, Cpu, ExternalLink, RotateCcw, Server, ShieldQuestion, X } from 'lucide-react';
+import { useEffect, type ReactNode } from 'react';
+import { Activity, AlertTriangle, CheckCircle2, Cpu, ExternalLink, Server, ShieldQuestion, X } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
+import { ControlPlaneConnectionDialog } from '@/features/projects/components/ControlPlaneConnectionDialog';
 import { cn } from '@/shared/lib/cn';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
@@ -29,7 +30,7 @@ function DrawerShell({ title, subtitle, open, onClose, children }: { title: stri
   );
 }
 
-function PendingActionsDrawer() {
+function ActionsRequiredDrawer() {
   const open = useUIStore((state) => state.pendingActionsOpen);
   const setOpen = useUIStore((state) => state.setPendingActionsOpen);
   const selectedProjectId = useUIStore((state) => state.selectedProjectId);
@@ -255,85 +256,12 @@ function DiagnosticsDrawer() {
   );
 }
 
-function ConnectControlPlaneDialog() {
-  const open = useUIStore((state) => state.connectControlPlaneOpen);
-  const setOpen = useUIStore((state) => state.setConnectControlPlaneOpen);
-  const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
-  const server = useWaggleRuntimeStore((state) => state.server);
-  const setControlPlaneUrl = useWaggleRuntimeStore((state) => state.setControlPlaneUrl);
-  const [serverUrl, setServerUrl] = useState(server.url || 'http://127.0.0.1:8787');
-  const [authToken, setAuthToken] = useState('');
-  const [connecting, setConnecting] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (open) {
-      setServerUrl(server.url || 'http://127.0.0.1:8787');
-      setMessage(server.lastError ?? null);
-    }
-  }, [open, server.lastError, server.url]);
-
-  if (!open) return null;
-
-  const connect = async () => {
-    const nextUrl = serverUrl.trim();
-    if (!nextUrl) {
-      setMessage('Server URL is required. The default local Control Plane URL is http://127.0.0.1:8787.');
-      return;
-    }
-
-    setConnecting(true);
-    setMessage(null);
-    try {
-      await setControlPlaneUrl(nextUrl, { authToken });
-      setOpen(false);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Could not connect to Waggle Control Plane.');
-    } finally {
-      setConnecting(false);
-    }
-  };
-
-  return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/45 p-4" onClick={() => setOpen(false)}>
-      <div className="w-full max-w-lg rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5 shadow-2xl" onClick={(event) => event.stopPropagation()}>
-        <div className="mb-4 flex items-start justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-medium text-wg-text-primary">Connect to Waggle Control Plane</h2>
-            <p className="mt-1 text-sm text-wg-text-muted">Connect before sending tasks. Local default: <span className="font-mono text-wg-text-secondary">http://127.0.0.1:8787</span>.</p>
-          </div>
-          <button type="button" onClick={() => setOpen(false)} className="text-wg-text-muted hover:text-wg-text-primary">×</button>
-        </div>
-
-        <div className="grid gap-3">
-          <label className="text-xs text-wg-text-muted">Server URL
-            <input value={serverUrl} onChange={(event) => setServerUrl(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void connect(); }} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary focus:border-wg-honey focus:outline-none" />
-          </label>
-          <label className="text-xs text-wg-text-muted">Auth token, optional
-            <input type="password" value={authToken} onChange={(event) => setAuthToken(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void connect(); }} placeholder="Optional Control Plane token" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary focus:border-wg-honey focus:outline-none" />
-          </label>
-        </div>
-
-        {message && <div className="mt-3 rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs leading-relaxed text-wg-honey">{message}</div>}
-
-        <div className="mt-5 flex flex-wrap justify-end gap-2">
-          <button type="button" onClick={() => { setOpen(false); setDiagnosticsOpen(true); }} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary hover:bg-wg-bg-surface">Diagnostics</button>
-          <button type="button" onClick={() => setServerUrl('http://127.0.0.1:8787')} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary hover:bg-wg-bg-surface">Use local default</button>
-          <button type="button" onClick={() => void connect()} disabled={connecting} className="flex items-center gap-1 rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey hover:bg-wg-honey/15 disabled:cursor-wait disabled:opacity-60">
-            <RotateCcw size={13} /> {connecting ? 'Connecting…' : 'Save and Connect'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export function UtilityDrawers() {
   return (
     <>
-      <PendingActionsDrawer />
+      <ActionsRequiredDrawer />
       <DiagnosticsDrawer />
-      <ConnectControlPlaneDialog />
+      <ControlPlaneConnectionDialog />
     </>
   );
 }

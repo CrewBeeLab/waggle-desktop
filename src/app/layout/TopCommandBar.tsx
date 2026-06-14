@@ -2,17 +2,8 @@ import { useEffect, useState } from 'react';
 import { Activity, ChevronDown, ChevronRight, Hexagon, Plus, Search, Settings } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
+import { sessionStatusLabel } from '@/features/workbench/session-view-model';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
-
-const sessionStatusLabel = (status: string) => {
-  const normalized = status.toLowerCase();
-  if (normalized.includes('wait') || normalized.includes('confirm')) return 'action required';
-  if (normalized.includes('run')) return 'working';
-  if (normalized.includes('fail')) return 'failed';
-  if (normalized.includes('cancel')) return 'stopped';
-  if (normalized.includes('done') || normalized.includes('succeed') || normalized.includes('complete')) return 'done';
-  return 'ready';
-};
 
 export function TopCommandBar() {
   const navigate = useNavigate();
@@ -133,7 +124,7 @@ export function TopCommandBar() {
                         <span className={session.status === 'waiting_approval' ? 'mt-1 h-1.5 w-1.5 rounded-full bg-wg-honey' : 'mt-1 h-1.5 w-1.5 rounded-full bg-wg-success'} />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-wg-text-primary">{session.title}</span>
-                          <span className="block truncate text-wg-text-muted">{sessionStatusLabel(session.status)} · {session.updatedAt}</span>
+                          <span className="block truncate text-wg-text-muted">{sessionStatusLabel(session).toLowerCase()} · {session.updatedAt}</span>
                         </span>
                         <span onClick={(event) => { event.stopPropagation(); void renameSession(session.id, session.title); }} className="rounded border border-transparent px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint opacity-0 transition-opacity hover:border-wg-border-default hover:text-wg-text-secondary group-hover/session:opacity-100">
                           Rename

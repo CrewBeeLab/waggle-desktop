@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, FileText, GitPullRequest, Plus, RefreshCcw, Search } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useUIStore, type SidebarTab } from '@/app/state/ui-store';
+import { sessionStatusDotClass, sessionStatusLabel } from '@/features/workbench/session-view-model';
 import { cn } from '@/shared/lib/cn';
 import { useWaggleRuntimeStore, type RuntimeSession } from '@/shared/waggle/runtime-store';
 
@@ -10,22 +11,6 @@ const sidebarTabs: Array<{ id: SidebarTab; label: string }> = [
   { id: 'files', label: 'Files' },
   { id: 'changes', label: 'Changes' },
 ];
-
-const sessionStatusLabel = (session: RuntimeSession) => {
-  if (session.pendingActions > 0 || session.status === 'waiting_approval') return `${session.pendingActions || 1} action required`;
-  if (session.status === 'running') return 'Working';
-  if (session.status === 'failed') return 'Failed';
-  if (session.status === 'done') return 'Done';
-  if (session.status === 'cancelled') return 'Stopped';
-  return 'Ready';
-};
-
-const sessionDotClass = (session: RuntimeSession) => {
-  if (session.pendingActions > 0 || session.status === 'waiting_approval') return 'bg-wg-honey';
-  if (session.status === 'failed') return 'bg-wg-danger';
-  if (session.status === 'running') return 'bg-wg-success animate-pulse';
-  return 'bg-wg-text-faint';
-};
 
 export function ProjectFilesPane() {
   const { projectId } = useParams();
@@ -171,7 +156,7 @@ export function ProjectFilesPane() {
           <div className="space-y-1 px-2">
             {visibleSessions.map((session) => (
               <button key={session.id} type="button" onClick={() => openSession(session)} className={cn('group flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-wg-bg-surface', selectedSessionId === session.id && 'bg-wg-bg-surface text-wg-text-primary')}>
-                <span className={cn('mt-1.5 h-1.5 w-1.5 flex-shrink-0 rounded-full', sessionDotClass(session))} />
+                <span className={cn('mt-1.5 h-1.5 w-1.5 flex-shrink-0 rounded-full', sessionStatusDotClass(session))} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{session.title}</span>
                   <span className="mt-0.5 block truncate text-xs text-wg-text-muted">{sessionStatusLabel(session)} · {session.updatedAt}</span>

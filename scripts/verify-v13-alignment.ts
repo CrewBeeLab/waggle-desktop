@@ -120,6 +120,7 @@ assert.doesNotMatch(runtimeStore, /kind:\s*['"](?:coding_project|managed_project
 assert.doesNotMatch(runtimeStore, /source:\s*{\s*type:/);
 
 const projectFilesPane = await readProjectFile('src/features/workbench/components/ProjectFilesPane.tsx');
+const sessionViewModel = await readProjectFile('src/features/workbench/session-view-model.ts');
 assert.match(projectFilesPane, /refreshProjectFiles/);
 assert.match(projectFilesPane, /refreshProjectChanges/);
 assert.match(projectFilesPane, /sidebarTabs/);
@@ -132,9 +133,14 @@ assert.match(projectFilesPane, /updateProjectSessionTitle/);
 assert.match(projectFilesPane, /closeProjectSession/);
 assert.match(projectFilesPane, /Search files/);
 assert.match(projectFilesPane, /setActiveInspectorTab\(hasChange \? 'diff' : 'file'\)/);
+assert.match(projectFilesPane, /sessionStatusLabel/);
+assert.match(projectFilesPane, /sessionStatusDotClass/);
 assert.doesNotMatch(projectFilesPane, /Teams \/ Agents/);
 assert.doesNotMatch(projectFilesPane, /Explorer/);
 assert.doesNotMatch(projectFilesPane, /demoSessions|demoFiles/);
+assert.match(sessionViewModel, /action required/);
+assert.match(sessionViewModel, /sessionStatusDotClass/);
+assert.doesNotMatch(projectFilesPane, /const sessionStatusLabel/);
 
 const uiStore = await readProjectFile('src/app/state/ui-store.ts');
 assert.match(uiStore, /waggle\.desktop\.lastWorkbenchSelection/);
@@ -173,10 +179,14 @@ assert.doesNotMatch(topCommandBar, /session\.status\} ·/);
 assert.doesNotMatch(topCommandBar, /demoSessions|demoFiles/);
 
 const runConsole = await readProjectFile('src/features/runs/pages/RunConsolePage.tsx');
+const runViewModel = await readProjectFile('src/features/runs/run-view-model.ts');
+const composerRunRequest = await readProjectFile('src/features/runs/composer-run-request.ts');
 assert.match(runConsole, /pendingConfirmations/);
 assert.match(runConsole, /decidePendingAction/);
 assert.match(runConsole, /deriveRunLoopSummary/);
-assert.match(runConsole, /Waiting for your approval/);
+assert.match(runViewModel, /deriveRunLoopSummary/);
+assert.match(runViewModel, /Waiting for your approval/);
+assert.match(runViewModel, /confirmationToolName/);
 assert.match(runConsole, /Connect Control Plane/);
 assert.match(runConsole, /ComposerSelectors/);
 assert.match(runConsole, /handleComposerAction/);
@@ -185,6 +195,11 @@ assert.match(runConsole, /setActiveInspectorTab\('diff'\)/);
 assert.match(runConsole, /setActiveInspectorTab\('activity'\)/);
 assert.doesNotMatch(runConsole, /setActiveSidebarTab/);
 assert.match(runConsole, /Choose or connect a model/);
+assert.match(runConsole, /createComposerRunOptions/);
+assert.match(runConsole, /resolveComposerModel/);
+assert.match(composerRunRequest, /resolveComposerModel/);
+assert.match(composerRunRequest, /createComposerRunOptions/);
+assert.match(composerRunRequest, /credentialEnvKey/);
 assert.doesNotMatch(runConsole, /Connect to a live Waggle Control Plane before sending/);
 assert.match(runConsole, /sendFollowUpOnEnter/);
 assert.match(runConsole, /disabled=\{creatingRun\}/);
@@ -195,12 +210,16 @@ assert.doesNotMatch(runConsole, /disabled=\{server\.mode === 'fixture' \|\| crea
 assert.doesNotMatch(runConsole, /disabled=\{server\.mode === 'fixture'[\s\S]*modelNeedsConnection\}/);
 assert.doesNotMatch(runConsole, /Scope prepared/);
 assert.doesNotMatch(runConsole, /Worker started/);
+assert.doesNotMatch(runConsole, /const deriveRunLoopSummary/);
+assert.doesNotMatch(runConsole, /const extractRunEventText/);
+assert.doesNotMatch(runConsole, /currentProvider\?\.models\.find/);
 assert.doesNotMatch(runConsole, /const reviewDiff = \(\) =>/);
 assert.doesNotMatch(runConsole, /Provider surface resolved/);
 assert.match(runConsole, /Waiting for live run events from the Control Plane/);
 assert.doesNotMatch(runConsole, /<span className="font-medium text-wg-text-primary">Refactor task<\/span>/);
 
 const inspector = await readProjectFile('src/app/layout/ContextualInspector.tsx');
+const inspectorViewModel = await readProjectFile('src/app/layout/inspector-view-model.ts');
 assert.match(inspector, /File/);
 assert.match(inspector, /Diff/);
 assert.match(inspector, /Approval/);
@@ -228,11 +247,19 @@ assert.doesNotMatch(inspector, /Workspace/);
 assert.doesNotMatch(inspector, /id: 'changes'/);
 assert.doesNotMatch(inspector, /Read files in this Project/);
 assert.doesNotMatch(inspector, /<div className="text-sm font-medium text-wg-honey">Waiting for approval<\/div>/);
+assert.match(inspectorViewModel, /countEvidenceItems/);
+assert.match(inspectorViewModel, /settledValue/);
+assert.match(inspectorViewModel, /summarizeRunEvent/);
+assert.doesNotMatch(inspector, /const countEvidenceItems/);
+assert.doesNotMatch(inspector, /const settledValue/);
 
 const utilityDrawers = await readProjectFile('src/app/layout/UtilityDrawers.tsx');
-assert.match(utilityDrawers, /ConnectControlPlaneDialog/);
-assert.match(utilityDrawers, /Connect to Waggle Control Plane/);
-assert.match(utilityDrawers, /http:\/\/127\.0\.0\.1:8787/);
+const controlPlaneConnectionDialog = await readProjectFile('src/features/projects/components/ControlPlaneConnectionDialog.tsx');
+assert.match(utilityDrawers, /ControlPlaneConnectionDialog/);
+assert.match(utilityDrawers, /ActionsRequiredDrawer/);
+assert.doesNotMatch(utilityDrawers, /function PendingActionsDrawer/);
+assert.match(controlPlaneConnectionDialog, /Connect to Waggle Control Plane/);
+assert.match(controlPlaneConnectionDialog, /http:\/\/127\.0\.0\.1:8787/);
 assert.match(utilityDrawers, /Actions Required/);
 assert.doesNotMatch(utilityDrawers, /Pending Actions/);
 assert.doesNotMatch(utilityDrawers, /Fixture fallback/);
@@ -282,6 +309,8 @@ assert.doesNotMatch(appRoutes, /ProjectSettingsPage/);
 const emptyWorkbench = await readProjectFile('src/features/workbench/pages/EmptyWorkbenchPage.tsx');
 assert.match(emptyWorkbench, /What can I help you build/);
 assert.match(emptyWorkbench, /ComposerSelectors/);
+assert.match(emptyWorkbench, /createComposerRunOptions/);
+assert.match(emptyWorkbench, /resolveComposerModel/);
 assert.match(emptyWorkbench, /routeSessionId/);
 assert.match(emptyWorkbench, /type: 'session'/);
 assert.match(emptyWorkbench, /Connect Control Plane/);
@@ -346,14 +375,19 @@ assert.match(buildInstallDocs, /验收标准/);
 
 const rendererFiles = [
   'src/app/layout/ContextualInspector.tsx',
+  'src/app/layout/inspector-view-model.ts',
   'src/features/runs/pages/RunConsolePage.tsx',
+  'src/features/runs/composer-run-request.ts',
+  'src/features/runs/run-view-model.ts',
   'src/features/workbench/components/ProjectFilesPane.tsx',
+  'src/features/workbench/session-view-model.ts',
   'src/app/layout/TopCommandBar.tsx',
   'src/features/models/components/ModelProviderControls.tsx',
   'src/features/runs/components/ComposerSelectors.tsx',
   'src/features/workbench/pages/EmptyWorkbenchPage.tsx',
   'src/features/settings/pages/SettingsPage.tsx',
   'src/features/projects/pages/GatewayPage.tsx',
+  'src/features/projects/components/ControlPlaneConnectionDialog.tsx',
   'src/shared/waggle/runtime-store.ts',
 ];
 

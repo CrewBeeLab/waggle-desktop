@@ -1,0 +1,32 @@
+import type { ComposerAgentSelection, ReasoningEffort } from '@/app/state/ui-store';
+import type { ComposerModelSelection, ModelProviderViewModel } from '@/features/models/model-provider-catalog';
+import type { CreateWorkbenchRunOptions } from '@/shared/waggle/runtime-store';
+
+export const resolveComposerModel = (modelProviders: ModelProviderViewModel[], selectedModel: ComposerModelSelection) => {
+  const currentProvider = modelProviders.find((provider) => provider.id === selectedModel.providerId);
+  const currentModel = currentProvider?.models.find((model) => model.modelId === selectedModel.modelId);
+  const modelNeedsConnection = !currentProvider || !currentModel || currentModel.disabled || currentProvider.status === 'missing_key' || currentProvider.status === 'invalid_key' || currentProvider.status === 'disabled';
+
+  return { currentProvider, currentModel, modelNeedsConnection };
+};
+
+export const createComposerRunOptions = (input: {
+  selectedAgent: ComposerAgentSelection;
+  selectedModel: ComposerModelSelection;
+  currentProvider?: ModelProviderViewModel;
+  reasoningEffort: ReasoningEffort;
+  sessionId?: string;
+  task: string;
+}): CreateWorkbenchRunOptions => ({
+  agentPackageId: input.selectedAgent.agentPackageId,
+  agentId: input.selectedAgent.agentId,
+  teamId: input.selectedAgent.teamId,
+  sessionId: input.sessionId,
+  task: input.task,
+  model: {
+    ...input.selectedModel,
+    baseURL: input.currentProvider?.baseURL,
+    credentialEnvKey: input.currentProvider?.credentialEnvKey,
+  },
+  reasoningEffort: input.reasoningEffort,
+});

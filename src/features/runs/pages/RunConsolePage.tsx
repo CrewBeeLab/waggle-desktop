@@ -5,115 +5,11 @@ import { Send, StopCircle } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
 import { useSelectedModelLabel } from '@/features/models/components/ModelProviderControls';
 import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors';
+import { createComposerRunOptions, resolveComposerModel } from '@/features/runs/composer-run-request';
 import { ToolCallCard } from '@/features/runs/components/ToolCallCard';
+import { confirmationId, confirmationPath, confirmationSummary, confirmationToolName, deriveRunLoopSummary, extractRunEventText, humanizeRunEvent, taskStatusLabel } from '@/features/runs/run-view-model';
 import { demoRunContext } from '@/shared/fixtures/demo-workspace';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
-
-const taskStatusLabel = (status?: string) => {
-  if (!status) return 'Ready';
-  if (status.includes('confirm') || status.includes('wait')) return 'Action required';
-  if (status.includes('run')) return 'Running';
-  if (status.includes('fail')) return 'Failed';
-  if (status.includes('succeed') || status.includes('complete')) return 'Completed';
-  return status.replace(/[_-]+/g, ' ');
-};
-
-const humanizeRunEvent = (type: string) => {
-  const normalized = type.toLowerCase();
-  if (normalized.includes('provider') && normalized.includes('surface')) return 'Capability scope prepared';
-  if (normalized.includes('boundary')) return 'Scope checked';
-  if (normalized.includes('worker')) return 'Worker active';
-  if (normalized.includes('tool') && normalized.includes('started')) return 'Agent used a tool';
-  if (normalized.includes('confirmation')) return 'Approval requested';
-  if (normalized.includes('evidence')) return 'Audit updated';
-  if (normalized.includes('terminal') || normalized.includes('complete')) return 'Task completed';
-  return type.replace(/[._-]+/g, ' ');
-};
-
-const deriveRunLoopSummary = (state: RunViewState | null, options: { disconnected: boolean; fixture: boolean; streamError: boolean }) => {
-  if (options.disconnected) {
-    return { label: 'Disconnected', detail: 'Connect Control Plane before sending tasks.', chips: ['Draft locally', 'Connect to send'] };
-  }
-  if (options.streamError) {
-    return { label: 'Reconnecting', detail: 'Live task updates are unavailable.', chips: ['Retry stream', 'Open diagnostics'] };
-  }
-  if (options.fixture) {
-    return { label: 'Demo data', detail: 'Connect Control Plane to run real tasks.', chips: ['Read file', 'Patch needs approval'] };
-  }
-  if (!state) {
-    return { label: 'Idle', detail: 'Waiting for agent activity.', chips: ['Ready'] };
-  }
-
-  const eventTypes = state.events.filter((event) => event.kind === 'run_event').map((event) => event.type.toLowerCase());
-  const toolCount = eventTypes.filter((type) => type.includes('tool')).length;
-  const actionCount = state.pendingConfirmations.length;
-  const latestTypes = eventTypes.slice(-8);
-
-  if (state.failed) return { label: 'Failed', detail: `${state.lastSequence} updates recorded.`, chips: ['Open activity'] };
-  if (state.completed) return { label: 'Done', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Evidence ready', 'Review changes'].slice(0, 3) };
-  if (actionCount > 0 || String(state.status).toLowerCase().includes('confirmation')) {
-    return { label: 'Waiting for your approval', detail: 'Review the requested action before the agent continues.', chips: ['Review diff', `${actionCount || 1} action required`] };
-  }
-  if (latestTypes.some((type) => type.includes('artifact'))) return { label: 'Writing artifacts', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Artifact updated'] };
-  if (latestTypes.some((type) => type.includes('patch') || type.includes('write'))) return { label: 'Applying changes', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Preparing patch'] };
-  if (latestTypes.some((type) => type.includes('tool'))) return { label: 'Using tools', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Tool allowed', 'Observing result'] };
-  if (latestTypes.some((type) => type.includes('message') || type.includes('delta'))) return { label: 'Thinking', detail: `${state.lastSequence} updates recorded.`, chips: ['Generating response'] };
-  if (latestTypes.some((type) => type.includes('boundary') || type.includes('provider') || type.includes('context'))) return { label: 'Preparing context', detail: 'Resolving scope and runtime context.', chips: ['Context ready', 'Policy checked'] };
-
-  return { label: 'Running', detail: `${state.lastSequence} updates recorded.`, chips: toolCount > 0 ? [`${toolCount} tools used`] : ['Worker active'] };
-};
-
-const jsonRecord = (value: unknown): Record<string, unknown> | undefined => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  return value as Record<string, unknown>;
-};
-
-const jsonString = (value: unknown, fallback = '') => (typeof value === 'string' ? value : fallback);
-
-const firstText = (...values: unknown[]) => {
-  for (const value of values) {
-    if (typeof value === 'string' && value.trim()) return value.trim();
-  }
-  return '';
-};
-
-const extractRunEventText = (event: RunViewState['events'][number]) => {
-  if (event.kind !== 'run_event') return '';
-  const payload = jsonRecord(event.payload);
-  const message = jsonRecord(payload?.message);
-  const delta = jsonRecord(payload?.delta);
-  const output = jsonRecord(payload?.output);
-  const result = jsonRecord(payload?.result);
-
-  return firstText(
-    payload?.text,
-    payload?.content,
-    payload?.delta,
-    payload?.summary,
-    payload?.message,
-    message?.content,
-    message?.text,
-    delta?.content,
-    delta?.text,
-    output?.content,
-    output?.text,
-    result?.summary,
-    result?.content,
-  );
-};
-
-const confirmationPath = (confirmation: unknown) => {
-  const record = jsonRecord(confirmation);
-  const direct = jsonString(record?.path, jsonString(record?.filePath, jsonString(record?.target)));
-  if (direct) return direct;
-  const payload = jsonRecord(record?.payload);
-  return jsonString(payload?.path, jsonString(payload?.filePath, jsonString(payload?.target, 'pending-change')));
-};
-
-const confirmationSummary = (confirmation: unknown) => {
-  const record = jsonRecord(confirmation);
-  return jsonString(record?.summary, jsonString(record?.requestedAction, 'The agent wants to perform an action that needs your approval.'));
-};
 
 export function RunConsolePage() {
   const { projectId, sessionId, runId } = useParams();
@@ -150,9 +46,7 @@ export function RunConsolePage() {
   const packageLabel = isFixture ? demoRunContext.packageRef : (agentPackages[0]?.displayName ?? agentPackages[0]?.id ?? 'Control Plane default package');
   const activeSession = sessions.find((session) => session.id === sessionId || session.runId === runId);
   const sessionTitle = activeSession?.title ?? 'Current Session';
-  const currentProvider = modelProviders.find((provider) => provider.id === selectedModel.providerId);
-  const currentModel = currentProvider?.models.find((model) => model.modelId === selectedModel.modelId);
-  const modelNeedsConnection = !currentProvider || !currentModel || currentModel.disabled || currentProvider.status === 'missing_key' || currentProvider.status === 'invalid_key' || currentProvider.status === 'disabled';
+  const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel);
   const runIsActive = Boolean(liveRunState && !liveRunState.completed && !liveRunState.failed && server.mode === 'live');
   const canSubmitFollowUp = (isOffline || Boolean(composerText.trim())) && !creatingRun;
   const runLoopSummary = deriveRunLoopSummary(liveRunState, { disconnected: isOffline, fixture: isFixture, streamError: Boolean(liveRunError) });
@@ -265,19 +159,14 @@ export function RunConsolePage() {
     setCreatingRun(true);
     setRunActionError(null);
     try {
-      const nextRunId = await createWorkbenchRun(projectId, {
-        agentPackageId: selectedAgent.agentPackageId,
-        agentId: selectedAgent.agentId,
-        teamId: selectedAgent.teamId,
+      const nextRunId = await createWorkbenchRun(projectId, createComposerRunOptions({
+        selectedAgent,
+        selectedModel,
+        currentProvider,
+        reasoningEffort,
         sessionId: sessionId === 'sdk' ? undefined : sessionId,
         task: composerText,
-        model: {
-          ...selectedModel,
-          baseURL: currentProvider?.baseURL,
-          credentialEnvKey: currentProvider?.credentialEnvKey,
-        },
-        reasoningEffort,
-      });
+      }));
       setComposerText('');
       navigate(`/workbench/${projectId}/session/${nextRunId.sessionId ?? sessionId ?? 'sdk'}/run/${nextRunId.runId}`);
     } catch (error) {
@@ -389,22 +278,21 @@ export function RunConsolePage() {
                 <div className="mb-3 text-sm font-medium text-wg-text-primary">Action required</div>
                 <div className="space-y-2">
                   {liveRunState.pendingConfirmations.map((confirmation, index) => {
-                    const record = jsonRecord(confirmation);
-                    const confirmationId = jsonString(record?.id, jsonString(record?.confirmationId, `confirmation-${index}`));
+                    const confirmationIdValue = confirmationId(confirmation, index);
                     const path = confirmationPath(confirmation);
                     return (
-                      <div key={confirmationId}>
+                      <div key={confirmationIdValue}>
                         <ToolCallCard
-                          id={confirmationId}
-                          selected={isSelected(confirmationId)}
+                          id={confirmationIdValue}
+                          selected={isSelected(confirmationIdValue)}
                           mode="ask"
-                          toolName={jsonString(record?.toolName, 'workspace.patch')}
+                          toolName={confirmationToolName(confirmation)}
                           summary={confirmationSummary(confirmation)}
                           targetLabel={path}
                           onSelect={selectToolCall}
                           onReviewDiff={() => reviewDiff(path)}
-                          onApprove={() => void decideLiveApproval(confirmationId, 'approve')}
-                          onDeny={() => void decideLiveApproval(confirmationId, 'deny')}
+                          onApprove={() => void decideLiveApproval(confirmationIdValue, 'approve')}
+                          onDeny={() => void decideLiveApproval(confirmationIdValue, 'deny')}
                         />
                       </div>
                     );

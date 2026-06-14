@@ -1,0 +1,117 @@
+import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
+
+export const taskStatusLabel = (status?: string) => {
+  if (!status) return 'Ready';
+  if (status.includes('confirm') || status.includes('wait')) return 'Action required';
+  if (status.includes('run')) return 'Running';
+  if (status.includes('fail')) return 'Failed';
+  if (status.includes('succeed') || status.includes('complete')) return 'Completed';
+  return status.replace(/[_-]+/g, ' ');
+};
+
+export const humanizeRunEvent = (type: string) => {
+  const normalized = type.toLowerCase();
+  if (normalized.includes('provider') && normalized.includes('surface')) return 'Capability scope prepared';
+  if (normalized.includes('boundary')) return 'Scope checked';
+  if (normalized.includes('worker')) return 'Worker active';
+  if (normalized.includes('tool') && normalized.includes('started')) return 'Agent used a tool';
+  if (normalized.includes('confirmation')) return 'Approval requested';
+  if (normalized.includes('evidence')) return 'Audit updated';
+  if (normalized.includes('terminal') || normalized.includes('complete')) return 'Task completed';
+  return type.replace(/[._-]+/g, ' ');
+};
+
+export const deriveRunLoopSummary = (state: RunViewState | null, options: { disconnected: boolean; fixture: boolean; streamError: boolean }) => {
+  if (options.disconnected) {
+    return { label: 'Disconnected', detail: 'Connect Control Plane before sending tasks.', chips: ['Draft locally', 'Connect to send'] };
+  }
+  if (options.streamError) {
+    return { label: 'Reconnecting', detail: 'Live task updates are unavailable.', chips: ['Retry stream', 'Open diagnostics'] };
+  }
+  if (options.fixture) {
+    return { label: 'Demo data', detail: 'Connect Control Plane to run real tasks.', chips: ['Read file', 'Patch needs approval'] };
+  }
+  if (!state) {
+    return { label: 'Idle', detail: 'Waiting for agent activity.', chips: ['Ready'] };
+  }
+
+  const eventTypes = state.events.filter((event) => event.kind === 'run_event').map((event) => event.type.toLowerCase());
+  const toolCount = eventTypes.filter((type) => type.includes('tool')).length;
+  const actionCount = state.pendingConfirmations.length;
+  const latestTypes = eventTypes.slice(-8);
+
+  if (state.failed) return { label: 'Failed', detail: `${state.lastSequence} updates recorded.`, chips: ['Open activity'] };
+  if (state.completed) return { label: 'Done', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Evidence ready', 'Review changes'].slice(0, 3) };
+  if (actionCount > 0 || String(state.status).toLowerCase().includes('confirmation')) {
+    return { label: 'Waiting for your approval', detail: 'Review the requested action before the agent continues.', chips: ['Review diff', `${actionCount || 1} action required`] };
+  }
+  if (latestTypes.some((type) => type.includes('artifact'))) return { label: 'Writing artifacts', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Artifact updated'] };
+  if (latestTypes.some((type) => type.includes('patch') || type.includes('write'))) return { label: 'Applying changes', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Preparing patch'] };
+  if (latestTypes.some((type) => type.includes('tool'))) return { label: 'Using tools', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Tool allowed', 'Observing result'] };
+  if (latestTypes.some((type) => type.includes('message') || type.includes('delta'))) return { label: 'Thinking', detail: `${state.lastSequence} updates recorded.`, chips: ['Generating response'] };
+  if (latestTypes.some((type) => type.includes('boundary') || type.includes('provider') || type.includes('context'))) return { label: 'Preparing context', detail: 'Resolving scope and runtime context.', chips: ['Context ready', 'Policy checked'] };
+
+  return { label: 'Running', detail: `${state.lastSequence} updates recorded.`, chips: toolCount > 0 ? [`${toolCount} tools used`] : ['Worker active'] };
+};
+
+const jsonRecord = (value: unknown): Record<string, unknown> | undefined => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+};
+
+const jsonString = (value: unknown, fallback = '') => (typeof value === 'string' ? value : fallback);
+
+const firstText = (...values: unknown[]) => {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+};
+
+export const extractRunEventText = (event: RunViewState['events'][number]) => {
+  if (event.kind !== 'run_event') return '';
+  const payload = jsonRecord(event.payload);
+  const message = jsonRecord(payload?.message);
+  const delta = jsonRecord(payload?.delta);
+  const output = jsonRecord(payload?.output);
+  const result = jsonRecord(payload?.result);
+
+  return firstText(
+    payload?.text,
+    payload?.content,
+    payload?.delta,
+    payload?.summary,
+    payload?.message,
+    message?.content,
+    message?.text,
+    delta?.content,
+    delta?.text,
+    output?.content,
+    output?.text,
+    result?.summary,
+    result?.content,
+  );
+};
+
+export const confirmationPath = (confirmation: unknown) => {
+  const record = jsonRecord(confirmation);
+  const direct = jsonString(record?.path, jsonString(record?.filePath, jsonString(record?.target)));
+  if (direct) return direct;
+  const payload = jsonRecord(record?.payload);
+  return jsonString(payload?.path, jsonString(payload?.filePath, jsonString(payload?.target, 'pending-change')));
+};
+
+export const confirmationSummary = (confirmation: unknown) => {
+  const record = jsonRecord(confirmation);
+  return jsonString(record?.summary, jsonString(record?.requestedAction, 'The agent wants to perform an action that needs your approval.'));
+};
+
+export const confirmationId = (confirmation: unknown, index: number) => {
+  const record = jsonRecord(confirmation);
+  return jsonString(record?.id, jsonString(record?.confirmationId, `confirmation-${index}`));
+};
+
+export const confirmationToolName = (confirmation: unknown) => {
+  const record = jsonRecord(confirmation);
+  return jsonString(record?.toolName, 'workspace.patch');
+};

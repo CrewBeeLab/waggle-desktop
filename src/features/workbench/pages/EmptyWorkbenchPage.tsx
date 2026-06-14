@@ -3,6 +3,7 @@ import { ArrowRight, MessageSquarePlus } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
 import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors';
+import { createComposerRunOptions, resolveComposerModel } from '@/features/runs/composer-run-request';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 const quickPrompts = [
@@ -32,9 +33,7 @@ export function EmptyWorkbenchPage() {
   const [error, setError] = useState<string | null>(null);
   const project = projects.find((item) => item.id === projectId);
   const sessionId = routeSessionId ?? (selectedObject.type === 'session' && selectedObject.projectId === projectId ? selectedObject.sessionId : undefined);
-  const currentProvider = modelProviders.find((provider) => provider.id === selectedModel.providerId);
-  const currentModel = currentProvider?.models.find((model) => model.modelId === selectedModel.modelId);
-  const modelNeedsConnection = !currentProvider || !currentModel || currentModel.disabled || currentProvider.status === 'missing_key' || currentProvider.status === 'invalid_key' || currentProvider.status === 'disabled';
+  const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel);
   const isOffline = server.mode === 'fixture' || server.status !== 'connected';
   const canSubmit = (isOffline || Boolean(text.trim())) && !creatingRun;
 
@@ -65,19 +64,7 @@ export function EmptyWorkbenchPage() {
     setCreatingRun(true);
     setError(null);
     try {
-      const runId = await createWorkbenchRun(projectId, {
-        agentPackageId: selectedAgent.agentPackageId,
-        agentId: selectedAgent.agentId,
-        teamId: selectedAgent.teamId,
-        sessionId,
-        task: text,
-        model: {
-          ...selectedModel,
-          baseURL: currentProvider?.baseURL,
-          credentialEnvKey: currentProvider?.credentialEnvKey,
-        },
-        reasoningEffort,
-      });
+      const runId = await createWorkbenchRun(projectId, createComposerRunOptions({ selectedAgent, selectedModel, currentProvider, reasoningEffort, sessionId, task: text }));
       navigate(`/workbench/${projectId}/session/${runId.sessionId ?? sessionId ?? 'sdk'}/run/${runId.runId}`);
     } catch (nextError) {
       setError(nextError instanceof Error ? nextError.message : 'Unable to create AgentRun.');
