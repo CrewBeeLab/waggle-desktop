@@ -59,10 +59,14 @@ export function EmptyWorkbenchPage() {
         teamId: selectedAgent.teamId,
         sessionId,
         task: text,
-        model: selectedModel,
+        model: {
+          ...selectedModel,
+          baseURL: currentProvider?.baseURL,
+          credentialEnvKey: currentProvider?.credentialEnvKey,
+        },
         reasoningEffort,
       });
-      navigate(`/workbench/${projectId}/session/${sessionId ?? 'sdk'}/run/${runId}`);
+      navigate(`/workbench/${projectId}/session/${runId.sessionId ?? sessionId ?? 'sdk'}/run/${runId.runId}`);
     } catch (nextError) {
       setError(nextError instanceof Error ? nextError.message : 'Unable to create AgentRun.');
     } finally {

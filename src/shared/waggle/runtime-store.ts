@@ -1,5 +1,5 @@
 import { createWaggleInteractiveClient, type WaggleInteractiveClient } from '@crewbeelab/waggle-sdk/interactive';
-import type { ClientBootstrapResponse, ClientCompatibilityResponse, CreateProjectRequest, CreateProjectRunRequest, JsonObject, ProjectArtifactView, PublicProjectSessionView, PublicProjectView, RunModelRequest } from '@crewbeelab/waggle-sdk/contracts';
+import type { ClientBootstrapResponse, ClientCompatibilityResponse, CreateProjectRequest, CreateProjectRunRequest, CreateProjectSessionRequest, JsonObject, ProjectArtifactView, PublicProjectSessionView, PublicProjectView, RunModelRequest } from '@crewbeelab/waggle-sdk/contracts';
 import { create } from 'zustand';
 import { demoCompatibilityCapabilities, demoFiles, demoPendingActions, demoProjects, demoRunContext, demoSessions, demoServer } from '@/shared/fixtures/demo-workspace';
 
@@ -105,9 +105,21 @@ export interface CreateWorkbenchRunOptions {
   model?: {
     providerId: string;
     modelId: string;
+    baseURL?: string;
+    credentialEnvKey?: string;
     source?: 'session' | 'project' | 'global';
   };
   reasoningEffort?: 'auto' | 'low' | 'medium' | 'high';
+}
+
+export interface CreateWorkbenchRunResult {
+  runId: string;
+  sessionId?: string;
+}
+
+export interface CreateProjectSessionOptions {
+  agentPackageId?: string;
+  title?: string;
 }
 
 export interface CreateProjectOptions {
@@ -131,6 +143,9 @@ interface WaggleRuntimeState {
   initialize: () => Promise<void>;
   setControlPlaneUrl: (url: string, options?: { authToken?: string }) => Promise<void>;
   createProject: (options?: CreateProjectOptions) => Promise<string>;
+  archiveProject: (projectId: string) => Promise<void>;
+  createProjectSession: (projectId: string, options?: CreateProjectSessionOptions) => Promise<string>;
+  closeProjectSession: (projectId: string, sessionId: string) => Promise<void>;
   refreshProjects: () => Promise<void>;
   refreshProjectSessions: (projectId?: string) => Promise<void>;
   refreshProjectFiles: (projectId?: string, runId?: string) => Promise<void>;
@@ -139,7 +154,7 @@ interface WaggleRuntimeState {
   refreshDiagnostics: () => Promise<void>;
   refreshPendingActions: (runId?: string) => Promise<void>;
   decidePendingAction: (runId: string, confirmationId: string, decision: 'approve' | 'deny') => Promise<void>;
-  createWorkbenchRun: (projectId: string, options?: CreateWorkbenchRunOptions) => Promise<string>;
+  createWorkbenchRun: (projectId: string, options?: CreateWorkbenchRunOptions) => Promise<CreateWorkbenchRunResult>;
 }
 
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
@@ -154,6 +169,13 @@ const desktopDefaultProfileId = 'waggle-desktop-default';
 const toRunModelReasoningEffort = (effort?: CreateWorkbenchRunOptions['reasoningEffort']): NonNullable<RunModelRequest['settings']>['reasoningEffort'] | undefined => {
   if (!effort || effort === 'auto') return undefined;
   return effort;
+};
+
+const createDesktopSessionId = () => `desktop_session_${Date.now().toString(36)}`;
+
+const resolveAgentPackageIdForSession = (agentPackages: RuntimeAgentPackage[], explicitAgentPackageId?: string) => {
+  if (explicitAgentPackageId) return explicitAgentPackageId;
+  return agentPackages.find((agentPackage) => agentPackage.origin === 'sdk')?.id;
 };
 
 let activeAuthToken = defaultAuthToken;
@@ -705,6 +727,14 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     return response.project.projectId;
   },
 
+  archiveProject: async (projectId) => {
+    if (get().server.mode === 'fixture') {
+      throw new Error('Project archive requires a live Waggle Control Plane connection.');
+    }
+    await get().client.sdk.projects.archive(projectId);
+    await get().refreshProjects();
+  },
+
   refreshProjects: async () => {
     if (get().server.mode === 'fixture') return;
     try {
@@ -715,6 +745,41 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         server: { ...state.server, status: 'degraded', lastError: error instanceof Error ? error.message : 'Unable to refresh projects.' },
       }));
     }
+  },
+
+  createProjectSession: async (projectId, options) => {
+    if (get().server.mode === 'fixture') {
+      throw new Error('Session creation requires a live Waggle Control Plane connection.');
+    }
+
+    const agentPackageId = resolveAgentPackageIdForSession(get().agentPackages, options?.agentPackageId);
+    if (!agentPackageId) {
+      throw new Error('A project AgentPackage is required to create a persistent session. Start a task with the Control Plane default agent, or bind/select an AgentPackage for session management.');
+    }
+
+    const sessionId = createDesktopSessionId();
+    const request: CreateProjectSessionRequest = {
+      id: sessionId,
+      agentPackageId,
+      actorRef: 'desktop:user',
+      metadata: {
+        title: options?.title?.trim() || 'New Waggle task',
+        surface: 'waggle-desktop',
+        mode: 'direct',
+      },
+    };
+
+    await get().client.sdk.projects.createSession(projectId, request);
+    await get().refreshProjectSessions(projectId);
+    return sessionId;
+  },
+
+  closeProjectSession: async (projectId, sessionId) => {
+    if (get().server.mode === 'fixture') {
+      throw new Error('Session close requires a live Waggle Control Plane connection.');
+    }
+    await get().client.sdk.projects.closeSession(projectId, sessionId, { closedBy: 'desktop:user' });
+    await get().refreshProjectSessions(projectId);
   },
 
   refreshProjectSessions: async (projectId) => {
@@ -918,7 +983,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
 
   createWorkbenchRun: async (projectId: string, options) => {
     if (get().server.mode === 'fixture') {
-      return 'run_8A9B1';
+      return { runId: 'run_8A9B1', sessionId: 'sess_2' };
     }
 
     const runtimeClient = get().client;
@@ -926,6 +991,8 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     const modelRequest: RunModelRequest | undefined = options?.model ? {
       providerId: options.model.providerId,
       modelId: options.model.modelId,
+      ...(options.model.baseURL ? { baseUrl: options.model.baseURL } : {}),
+      ...(options.model.credentialEnvKey ? { credential: { type: 'env_ref', envKey: options.model.credentialEnvKey } } : {}),
       settings: {
         ...(toRunModelReasoningEffort(options.reasoningEffort) ? { reasoningEffort: toRunModelReasoningEffort(options.reasoningEffort) } : {}),
       },
@@ -937,9 +1004,17 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       ...(options?.agentId ? { agentId: options.agentId } : {}),
     };
 
-    if (options?.sessionId && options.sessionId !== 'sdk') {
+    const explicitSessionId = options?.sessionId && options.sessionId !== 'sdk' ? options.sessionId : undefined;
+    let sessionId = explicitSessionId;
+    const sessionAgentPackageId = resolveAgentPackageIdForSession(get().agentPackages, options?.agentPackageId);
+
+    if (!sessionId && sessionAgentPackageId) {
+      sessionId = await get().createProjectSession(projectId, { agentPackageId: sessionAgentPackageId, title: taskInput.slice(0, 80) });
+    }
+
+    if (sessionId) {
       const run = await runtimeClient.sdk.runs.createForSession({
-        sessionId: options.sessionId,
+        sessionId,
         input: {
           task: taskInput,
           surface: 'waggle-desktop',
@@ -948,7 +1023,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         ...(modelRequest ? { modelRequest } : {}),
         runOptions: {
           stream: true,
-          idempotencyKey: `waggle-desktop:${projectId}:${options.sessionId}:${Date.now()}`,
+          idempotencyKey: `waggle-desktop:${projectId}:${sessionId}:${Date.now()}`,
         },
         metadata: {
           projectId,
@@ -964,7 +1039,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       });
       void runtimeClient.sdk.runs.execute(run.id).catch(() => undefined);
       await get().refreshProjectSessions(projectId);
-      return run.id;
+      return { runId: run.id, sessionId };
     }
 
     const runRequest: CreateProjectRunRequest = {
@@ -991,6 +1066,6 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
 
     void runtimeClient.executeRun(run.runId).catch(() => undefined);
     await get().refreshProjectSessions(projectId);
-    return run.runId;
+    return { runId: run.runId };
   },
 }));

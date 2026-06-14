@@ -37,6 +37,38 @@ const jsonRecord = (value: unknown): Record<string, unknown> | undefined => {
 
 const jsonString = (value: unknown, fallback = '') => (typeof value === 'string' ? value : fallback);
 
+const firstText = (...values: unknown[]) => {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+};
+
+const extractRunEventText = (event: RunViewState['events'][number]) => {
+  if (event.kind !== 'run_event') return '';
+  const payload = jsonRecord(event.payload);
+  const message = jsonRecord(payload?.message);
+  const delta = jsonRecord(payload?.delta);
+  const output = jsonRecord(payload?.output);
+  const result = jsonRecord(payload?.result);
+
+  return firstText(
+    payload?.text,
+    payload?.content,
+    payload?.delta,
+    payload?.summary,
+    payload?.message,
+    message?.content,
+    message?.text,
+    delta?.content,
+    delta?.text,
+    output?.content,
+    output?.text,
+    result?.summary,
+    result?.content,
+  );
+};
+
 const confirmationPath = (confirmation: unknown) => {
   const record = jsonRecord(confirmation);
   const direct = jsonString(record?.path, jsonString(record?.filePath, jsonString(record?.target)));
@@ -183,11 +215,15 @@ export function RunConsolePage() {
         teamId: selectedAgent.teamId,
         sessionId: sessionId === 'sdk' ? undefined : sessionId,
         task: composerText,
-        model: selectedModel,
+        model: {
+          ...selectedModel,
+          baseURL: currentProvider?.baseURL,
+          credentialEnvKey: currentProvider?.credentialEnvKey,
+        },
         reasoningEffort,
       });
       setComposerText('');
-      navigate(`/workbench/${projectId}/session/${sessionId ?? 'sdk'}/run/${nextRunId}`);
+      navigate(`/workbench/${projectId}/session/${nextRunId.sessionId ?? sessionId ?? 'sdk'}/run/${nextRunId.runId}`);
     } catch (error) {
       setRunActionError(error instanceof Error ? error.message : 'Unable to create AgentRun.');
     } finally {
@@ -299,17 +335,20 @@ export function RunConsolePage() {
                 <span className="text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">{taskStatusLabel(liveRunState.status)}</span>
               </div>
               <div className="space-y-2">
-                {liveRunState.events.map((event, index) => (
+                {liveRunState.events.map((event, index) => {
+                  const eventText = extractRunEventText(event);
+                  return (
                   <button key={`${event.kind}-${event.kind === 'run_event' ? event.sequence : index}`} type="button" className="flex w-full items-start gap-3 rounded border border-wg-border-subtle bg-wg-bg-panel px-3 py-2 text-left transition-colors hover:border-wg-border-default">
                       <span className="mt-0.5 w-10 flex-shrink-0 font-mono text-[10px] text-wg-text-faint">{event.kind === 'run_event' ? `#${event.sequence}` : '#?'}</span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium text-wg-text-primary">{event.kind === 'run_event' ? humanizeRunEvent(event.type) : 'Unknown activity'}</span>
-                        <span className="mt-0.5 block truncate font-mono text-[11px] text-wg-text-muted">
-                          {developerMode && event.kind === 'run_event' ? JSON.stringify(event.payload) : 'Open Developer Mode for raw event payload.'}
+                        <span className={eventText ? 'mt-1 block whitespace-pre-wrap text-[13px] leading-relaxed text-wg-text-secondary' : 'mt-0.5 block truncate font-mono text-[11px] text-wg-text-muted'}>
+                          {eventText || (developerMode && event.kind === 'run_event' ? JSON.stringify(event.payload) : 'Waiting for agent output details.')}
                         </span>
                       </span>
                   </button>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>

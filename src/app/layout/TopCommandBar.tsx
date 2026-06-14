@@ -19,6 +19,8 @@ export function TopCommandBar() {
   const server = useWaggleRuntimeStore((state) => state.server);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
   const refreshProjectSessions = useWaggleRuntimeStore((state) => state.refreshProjectSessions);
+  const createProjectSession = useWaggleRuntimeStore((state) => state.createProjectSession);
+  const closeProjectSession = useWaggleRuntimeStore((state) => state.closeProjectSession);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const selectedProject = projects.find((project) => project.id === selectedProjectId);
@@ -46,8 +48,28 @@ export function TopCommandBar() {
     if (!selectedProjectId) return;
     setSessionError(null);
     setSessionMenuOpen(false);
-    setSelectedObject({ type: 'project', projectId: selectedProjectId });
-    navigate(`/workbench/${selectedProjectId}`);
+    try {
+      const sessionId = await createProjectSession(selectedProjectId, { title: 'New Waggle task' });
+      setSelectedObject({ type: 'session', projectId: selectedProjectId, sessionId });
+      navigate(`/workbench/${selectedProjectId}`);
+    } catch (error) {
+      setSessionError(error instanceof Error ? error.message : 'Unable to create session.');
+      setSelectedObject({ type: 'project', projectId: selectedProjectId });
+      navigate(`/workbench/${selectedProjectId}`);
+    }
+  };
+
+  const closeSession = async (sessionId: string) => {
+    if (!selectedProjectId) return;
+    setSessionError(null);
+    try {
+      await closeProjectSession(selectedProjectId, sessionId);
+      setSelectedObject({ type: 'project', projectId: selectedProjectId });
+      navigate(`/workbench/${selectedProjectId}`);
+    } catch (error) {
+      setSessionError(error instanceof Error ? error.message : 'Unable to close session.');
+      setSessionMenuOpen(true);
+    }
   };
 
   return (
@@ -81,11 +103,14 @@ export function TopCommandBar() {
                   <div className="max-h-72 overflow-y-auto">
                     {sessions.length === 0 && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-2 text-xs text-wg-text-muted">No sessions yet. Start a task from the composer.</div>}
                     {sessions.map((session) => (
-                      <button key={session.id} type="button" onClick={() => openSession(session.id, session.runId)} className="flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors hover:bg-wg-bg-surface">
+                      <button key={session.id} type="button" onClick={() => openSession(session.id, session.runId)} className="group/session flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors hover:bg-wg-bg-surface">
                         <span className={session.status === 'waiting_approval' ? 'mt-1 h-1.5 w-1.5 rounded-full bg-wg-honey' : 'mt-1 h-1.5 w-1.5 rounded-full bg-wg-success'} />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-wg-text-primary">{session.title}</span>
                           <span className="block truncate text-wg-text-muted">{session.status} · {session.updatedAt}</span>
+                        </span>
+                        <span onClick={(event) => { event.stopPropagation(); void closeSession(session.id); }} className="rounded border border-transparent px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint opacity-0 transition-opacity hover:border-wg-honey/40 hover:text-wg-honey group-hover/session:opacity-100">
+                          Close
                         </span>
                       </button>
                     ))}

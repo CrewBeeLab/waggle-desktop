@@ -11,6 +11,7 @@ export function GatewayPage() {
   const projects = useWaggleRuntimeStore((state) => state.projects);
   const setControlPlaneUrl = useWaggleRuntimeStore((state) => state.setControlPlaneUrl);
   const createProject = useWaggleRuntimeStore((state) => state.createProject);
+  const archiveProject = useWaggleRuntimeStore((state) => state.archiveProject);
   const [openingProjectId, setOpeningProjectId] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   const [serverUrlDraft, setServerUrlDraft] = useState(server.url);
@@ -94,6 +95,20 @@ export function GatewayPage() {
       setOpenError(error instanceof Error ? error.message : 'Unable to create a Project.');
     } finally {
       setCreatingSandboxProject(false);
+    }
+  };
+
+  const archiveExistingProject = async (projectId: string) => {
+    setOpenError(null);
+    if (server.mode === 'fixture') {
+      setOpenError('Connect to a live Waggle Control Plane before archiving a Project.');
+      return;
+    }
+
+    try {
+      await archiveProject(projectId);
+    } catch (error) {
+      setOpenError(error instanceof Error ? error.message : 'Unable to archive Project.');
     }
   };
 
@@ -242,6 +257,9 @@ export function GatewayPage() {
                     </div>
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
+                    <span role="button" tabIndex={0} onClick={(event) => { event.stopPropagation(); void archiveExistingProject(project.id); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); void archiveExistingProject(project.id); } }} className="rounded border border-wg-border-subtle px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted opacity-0 transition-opacity hover:border-wg-honey/40 hover:text-wg-honey group-hover:opacity-100">
+                      Archive
+                    </span>
                     {openingProjectId === project.id && <span className="font-mono text-[10px] uppercase tracking-wider text-wg-honey">opening...</span>}
                     <Activity size={14} className={project.status === 'failed' ? 'text-wg-danger' : 'text-wg-success'} />
                     <ChevronRight size={16} className="text-wg-text-faint transition-transform group-hover:translate-x-1 group-hover:text-wg-text-secondary" />

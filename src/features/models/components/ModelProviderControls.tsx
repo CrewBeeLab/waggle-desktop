@@ -117,20 +117,24 @@ export function ConnectModelProviderDialog() {
 
   const providerId = displayName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || kind;
   const saveProvider = () => {
+    const credentialInput = apiKey.trim();
+    const credentialEnvKey = /^[A-Z_][A-Z0-9_]*$/.test(credentialInput) ? credentialInput : undefined;
+    const connected = kind === 'ollama' || Boolean(credentialEnvKey);
     const provider: ModelProviderViewModel = {
       id: providerId,
       name: displayName.trim() || modelProviderKindLabels[kind],
       kind,
-      status: kind === 'ollama' ? 'local' : 'connected',
+      status: kind === 'ollama' ? 'local' : connected ? 'connected' : 'missing_key',
       baseURL: baseURL.trim() || undefined,
-      keyFingerprint: maskCredentialFingerprint(apiKey),
+      credentialEnvKey,
+      keyFingerprint: credentialEnvKey ? credentialEnvKey : maskCredentialFingerprint(apiKey),
       models: [
-        { providerId, modelId: kind === 'ollama' ? 'llama3.1' : 'gpt-5.5', displayName: kind === 'ollama' ? 'llama3.1' : 'GPT-5.5', supportsReasoning: kind !== 'ollama', supportsTools: true },
-        { providerId, modelId: kind === 'ollama' ? 'qwen2.5-coder' : 'gpt-5.5-mini', displayName: kind === 'ollama' ? 'qwen2.5-coder' : 'GPT-5.5 mini', supportsReasoning: false, supportsTools: true },
+        { providerId, modelId: kind === 'ollama' ? 'llama3.1' : 'gpt-5.5', displayName: kind === 'ollama' ? 'llama3.1' : 'GPT-5.5', supportsReasoning: kind !== 'ollama', supportsTools: true, disabled: !connected, disabledReason: connected ? undefined : 'Use an environment variable name so Control Plane can resolve the credential.' },
+        { providerId, modelId: kind === 'ollama' ? 'qwen2.5-coder' : 'gpt-5.5-mini', displayName: kind === 'ollama' ? 'qwen2.5-coder' : 'GPT-5.5 mini', supportsReasoning: false, supportsTools: true, disabled: !connected, disabledReason: connected ? undefined : 'Use an environment variable name so Control Plane can resolve the credential.' },
       ],
     };
     upsertModelProvider(provider);
-    setMessage('Connected. Secret storage is a P1 integration seam in this UI build; keys are not logged or sent to prompts.');
+    setMessage(connected ? 'Saved. Runtime requests will reference the configured provider/model without exposing raw keys.' : 'Saved as missing key. Enter an environment variable name such as OPENAI_API_KEY to enable runtime use; raw keys are not persisted.');
     setApiKey('');
   };
 
@@ -156,8 +160,8 @@ export function ConnectModelProviderDialog() {
           <label className="text-xs text-wg-text-muted">Base URL
             <input value={baseURL} onChange={(event) => setBaseURL(event.target.value)} placeholder="https://api.openai.com/v1" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary" />
           </label>
-          <label className="text-xs text-wg-text-muted">API key / env var
-            <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={kind === 'ollama' ? 'No key needed for local Ollama' : 'Paste key or env var name'} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary" />
+          <label className="text-xs text-wg-text-muted">Credential environment variable
+            <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={kind === 'ollama' ? 'No key needed for local Ollama' : 'OPENAI_API_KEY'} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary" />
           </label>
         </div>
         {message && <div className="mt-3 rounded border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-secondary">{message}</div>}

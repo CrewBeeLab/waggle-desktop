@@ -57,6 +57,7 @@ interface UIState {
 
 const developerModeStorageKey = 'waggle.desktop.developerMode';
 const modelPreferenceStorageKey = 'waggle.desktop.modelPreference';
+const modelProvidersStorageKey = 'waggle.desktop.modelProviders';
 
 const readDeveloperModePreference = () => {
   try {
@@ -94,6 +95,26 @@ const persistModelPreference = (selectedModel: ComposerModelSelection, reasoning
   }
 };
 
+const readModelProviders = (): ModelProviderViewModel[] => {
+  try {
+    const raw = globalThis.localStorage?.getItem(modelProvidersStorageKey);
+    if (!raw) return defaultModelProviders;
+    const parsed = JSON.parse(raw) as ModelProviderViewModel[];
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : defaultModelProviders;
+  } catch (error) {
+    console.debug('Unable to read model providers.', error);
+    return defaultModelProviders;
+  }
+};
+
+const persistModelProviders = (providers: ModelProviderViewModel[]) => {
+  try {
+    globalThis.localStorage?.setItem(modelProvidersStorageKey, JSON.stringify(providers));
+  } catch (error) {
+    console.debug('Unable to persist model providers.', error);
+  }
+};
+
 const storedModelPreference = readModelPreference();
 const initialSelectedModel = storedModelPreference.selectedModel ?? { providerId: 'ollama', modelId: 'llama3.1', source: 'global' as const };
 const initialReasoningEffort = storedModelPreference.reasoningEffort ?? 'auto';
@@ -110,7 +131,7 @@ export const useUIStore = create<UIState>((set) => ({
   selectedProjectId: undefined,
   selectedRunId: undefined,
   selectedObject: { type: 'none' },
-  modelProviders: defaultModelProviders,
+  modelProviders: readModelProviders(),
   selectedAgent: {},
   selectedModel: initialSelectedModel,
   reasoningEffort: initialReasoningEffort,
@@ -142,9 +163,11 @@ export const useUIStore = create<UIState>((set) => ({
     persistModelPreference(state.selectedModel, reasoningEffort);
     return { reasoningEffort };
   }),
-  upsertModelProvider: (provider) => set((state) => ({
-    modelProviders: state.modelProviders.some((item) => item.id === provider.id)
+  upsertModelProvider: (provider) => set((state) => {
+    const modelProviders = state.modelProviders.some((item) => item.id === provider.id)
       ? state.modelProviders.map((item) => (item.id === provider.id ? provider : item))
-      : [...state.modelProviders, provider],
-  })),
+      : [...state.modelProviders, provider];
+    persistModelProviders(modelProviders);
+    return { modelProviders };
+  }),
 }));

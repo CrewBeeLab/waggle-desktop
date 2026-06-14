@@ -17,6 +17,7 @@ export interface ModelProviderViewModel {
   kind: ModelProviderKind;
   status: ModelProviderStatus;
   baseURL?: string;
+  credentialEnvKey?: string;
   keyFingerprint?: string;
   models: ModelViewModel[];
 }
