@@ -12,7 +12,7 @@ const packageJson = JSON.parse(await readProjectFile('package.json')) as {
   scripts?: Record<string, string>;
 };
 
-assert.equal(packageJson.dependencies?.['@crewbeelab/waggle-sdk'], '^0.8.2');
+assert.equal(packageJson.dependencies?.['@crewbeelab/waggle-sdk'], '^0.8.3');
 assert.equal(packageJson.scripts?.test, 'tsx scripts/verify-v13-alignment.ts');
 assert.equal(packageJson.scripts?.ci, 'npm run typecheck && npm test && npm run build && npm run build:web');
 assert.equal(packageJson.scripts?.clean, 'node scripts/clean.mjs');
@@ -47,10 +47,14 @@ assert.match(runtimeStore, /modelRequest/);
 assert.match(runtimeStore, /RunModelRequest/);
 assert.match(runtimeStore, /toRunModelReasoningEffort/);
 assert.match(runtimeStore, /Waggle Desktop Direct Mode model selection/);
+assert.match(runtimeStore, /Control Plane resolves default AgentPackage\/agent when omitted/);
+assert.match(runtimeStore, /agent:control-plane-default/);
 assert.match(runtimeStore, /reasoningEffort/);
 assert.match(runtimeStore, /projects\.listSessions/);
 assert.match(runtimeStore, /projects\.artifacts/);
 assert.match(runtimeStore, /decideConfirmation/);
+assert.doesNotMatch(runtimeStore, /extractFirstPackageId/);
+assert.doesNotMatch(runtimeStore, /defaultAgentPackageId/);
 assert.doesNotMatch(runtimeStore, /policyOverrides/);
 assert.doesNotMatch(runtimeStore, /kind:\s*['"](?:coding_project|managed_project)/);
 assert.doesNotMatch(runtimeStore, /source:\s*{\s*type:/);
@@ -75,8 +79,8 @@ assert.doesNotMatch(appShell, /ActivityRail/);
 
 const topCommandBar = await readProjectFile('src/app/layout/TopCommandBar.tsx');
 assert.match(topCommandBar, /sessions\.find/);
-assert.match(topCommandBar, /New Session/);
-assert.match(topCommandBar, /createProjectSession/);
+assert.match(topCommandBar, /New task with default agent/);
+assert.doesNotMatch(topCommandBar, /createProjectSession/);
 assert.match(topCommandBar, /ModelSelectorPopover/);
 assert.match(topCommandBar, /Command palette is coming soon/);
 assert.doesNotMatch(topCommandBar, /demoSessions|demoFiles/);
@@ -120,8 +124,9 @@ assert.match(modelProviderCatalog, /defaultModelProviders/);
 assert.match(modelProviderCatalog, /formatSelectedModelLabel/);
 
 const composerSelectors = await readProjectFile('src/features/runs/components/ComposerSelectors.tsx');
-assert.match(composerSelectors, /Coding-Leader/);
-assert.match(composerSelectors, /Custom AgentPackage/);
+assert.match(composerSelectors, /Default built-in agent/);
+assert.match(composerSelectors, /serverDefaultAgentValue/);
+assert.doesNotMatch(composerSelectors, /agentPackageId:/);
 assert.match(composerSelectors, /ReasoningEffort/);
 assert.match(composerSelectors, /ModelSelectorPopover/);
 assert.doesNotMatch(composerSelectors, /Codebase Explorer/);
@@ -137,7 +142,8 @@ assert.match(emptyWorkbench, /ComposerSelectors/);
 
 const gateway = await readProjectFile('src/features/projects/pages/GatewayPage.tsx');
 assert.match(gateway, /Waggle Desktop/);
-assert.match(gateway, /Agent Package/);
+assert.match(gateway, /Default Agent/);
+assert.match(gateway, /Desktop MVP omits agentPackageId and agentId/);
 assert.doesNotMatch(gateway, /createWorkbenchRun/);
 
 const app = await readProjectFile('src/app/App.tsx');

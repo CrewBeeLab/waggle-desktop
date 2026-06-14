@@ -26,7 +26,6 @@ export function EmptyWorkbenchPage() {
   const modelLabel = useSelectedModelLabel();
   const server = useWaggleRuntimeStore((state) => state.server);
   const projects = useWaggleRuntimeStore((state) => state.projects);
-  const agentPackages = useWaggleRuntimeStore((state) => state.agentPackages);
   const createWorkbenchRun = useWaggleRuntimeStore((state) => state.createWorkbenchRun);
   const [text, setText] = useState('');
   const [creatingRun, setCreatingRun] = useState(false);
@@ -55,7 +54,7 @@ export function EmptyWorkbenchPage() {
     setError(null);
     try {
       const runId = await createWorkbenchRun(projectId, {
-        agentPackageId: selectedAgent.agentPackageId ?? agentPackages[0]?.id,
+        agentPackageId: selectedAgent.agentPackageId,
         agentId: selectedAgent.agentId,
         teamId: selectedAgent.teamId,
         sessionId,
@@ -112,7 +111,7 @@ export function EmptyWorkbenchPage() {
           <ComposerSelectors />
         </div>
         <div className="mt-4 text-center text-xs text-wg-text-muted">
-          Current profile: <span className="font-medium text-wg-text-secondary">{selectedAgent.agentId}</span> · {modelLabel} · {reasoningEffort}
+          Current profile: <span className="font-medium text-wg-text-secondary">{selectedAgent.agentId ?? 'Control Plane default agent'}</span> · {modelLabel} · {reasoningEffort}
         </div>
       </div>
     </div>

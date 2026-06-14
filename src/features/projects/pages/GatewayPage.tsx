@@ -9,30 +9,15 @@ export function GatewayPage() {
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const server = useWaggleRuntimeStore((state) => state.server);
   const projects = useWaggleRuntimeStore((state) => state.projects);
-  const agentPackages = useWaggleRuntimeStore((state) => state.agentPackages);
   const setControlPlaneUrl = useWaggleRuntimeStore((state) => state.setControlPlaneUrl);
   const createProject = useWaggleRuntimeStore((state) => state.createProject);
-  const refreshAgentPackages = useWaggleRuntimeStore((state) => state.refreshAgentPackages);
   const [openingProjectId, setOpeningProjectId] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
-  const [selectedAgentPackageId, setSelectedAgentPackageId] = useState<string>('');
   const [serverUrlDraft, setServerUrlDraft] = useState(server.url);
   const [tokenDraft, setTokenDraft] = useState('');
   const [tokenStatus, setTokenStatus] = useState<'loading' | 'stored' | 'empty' | 'web' | 'error'>('loading');
   const [creatingLocalProject, setCreatingLocalProject] = useState(false);
   const [creatingSandboxProject, setCreatingSandboxProject] = useState(false);
-
-  useEffect(() => {
-    if (server.mode === 'live') {
-      void refreshAgentPackages(projects[0]?.id);
-    }
-  }, [projects, refreshAgentPackages, server.mode]);
-
-  useEffect(() => {
-    if (!selectedAgentPackageId && agentPackages[0]) {
-      setSelectedAgentPackageId(agentPackages[0].id);
-    }
-  }, [agentPackages, selectedAgentPackageId]);
 
   useEffect(() => {
     setServerUrlDraft(server.url);
@@ -207,21 +192,15 @@ export function GatewayPage() {
             </div>
 
             <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel/50 p-4 backdrop-blur-sm">
-              <label className="mb-2 flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-wg-text-secondary">
-                Agent Package
-              </label>
-              <select
-                value={selectedAgentPackageId}
-                onChange={(event) => setSelectedAgentPackageId(event.target.value)}
-                disabled
-                className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary transition-all outline-none"
-              >
-                {agentPackages.map((agentPackage) => (
-                  <option key={agentPackage.id} value={agentPackage.id}>
-                    {agentPackage.displayName}
-                  </option>
-                ))}
-              </select>
+              <div className="mb-2 flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-wg-text-secondary">
+                Default Agent
+              </div>
+              <div className="rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary">
+                Control Plane built-in default
+              </div>
+              <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">
+                Desktop MVP omits agentPackageId and agentId. The server resolves the safe built-in package and default agent for each run.
+              </p>
             </div>
           </div>
 

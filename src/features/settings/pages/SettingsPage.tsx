@@ -18,7 +18,6 @@ export function SettingsPage() {
   const modelProviders = useUIStore((state) => state.modelProviders);
   const setConnectProviderOpen = useUIStore((state) => state.setConnectProviderOpen);
   const modelLabel = useSelectedModelLabel();
-  const agentPackages = useWaggleRuntimeStore((state) => state.agentPackages);
   const server = useWaggleRuntimeStore((state) => state.server);
   const setControlPlaneUrl = useWaggleRuntimeStore((state) => state.setControlPlaneUrl);
   const [serverUrlDraft, setServerUrlDraft] = useState(server.url);
@@ -179,18 +178,18 @@ export function SettingsPage() {
 
         <section className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5">
           <h2 className="mb-4 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-wg-text-secondary">
-            <Plug size={14} /> AgentPackage
+            <Plug size={14} /> Default Agent
           </h2>
           <div className="grid gap-3 md:grid-cols-2">
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
-              <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Current entry agent</div>
-              <div className="text-sm font-medium text-wg-text-primary">Default Coding Agent · Coding-Leader</div>
-              <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">Custom AgentPackage and custom Team management are hidden in this MVP build.</p>
+              <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Run default</div>
+              <div className="text-sm font-medium text-wg-text-primary">Control Plane built-in default agent</div>
+              <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">Desktop MVP omits agentPackageId and agentId. The server resolves the default package and root agent, then records the resolved IDs in trace and evidence.</p>
             </div>
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
-              <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Available package</div>
-              <div className="text-sm text-wg-text-secondary">{agentPackages[0]?.displayName ?? 'Waggle Reference Client'}</div>
-              <div className="mt-1 truncate font-mono text-[10px] text-wg-text-faint">{agentPackages[0]?.id ?? 'waggle.reference-client'}{agentPackages[0]?.version ? ` · ${agentPackages[0].version}` : ''}</div>
+              <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Protocol</div>
+              <div className="text-sm text-wg-text-secondary">RunRequest supports optional agentPackageId and agentId.</div>
+              <div className="mt-1 font-mono text-[10px] text-wg-text-faint">no entrypointId · no memberId · no mode routing</div>
             </div>
           </div>
         </section>

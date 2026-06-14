@@ -19,8 +19,6 @@ export function TopCommandBar() {
   const server = useWaggleRuntimeStore((state) => state.server);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
   const refreshProjectSessions = useWaggleRuntimeStore((state) => state.refreshProjectSessions);
-  const createProjectSession = useWaggleRuntimeStore((state) => state.createProjectSession);
-  const agentPackages = useWaggleRuntimeStore((state) => state.agentPackages);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const selectedProject = projects.find((project) => project.id === selectedProjectId);
@@ -47,13 +45,9 @@ export function TopCommandBar() {
   const newSession = async () => {
     if (!selectedProjectId) return;
     setSessionError(null);
-    try {
-      const sessionId = await createProjectSession(selectedProjectId, { agentPackageId: agentPackages[0]?.id, title: 'New Session' });
-      await refreshProjectSessions(selectedProjectId);
-      openSession(sessionId);
-    } catch (error) {
-      setSessionError(error instanceof Error ? error.message : 'Unable to create session.');
-    }
+    setSessionMenuOpen(false);
+    setSelectedObject({ type: 'project', projectId: selectedProjectId });
+    navigate(`/workbench/${selectedProjectId}`);
   };
 
   return (
@@ -80,8 +74,8 @@ export function TopCommandBar() {
               </button>
               {sessionMenuOpen && (
                 <div className="absolute left-0 top-full z-50 mt-2 w-72 rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-2 shadow-2xl shadow-black/30">
-                  <button type="button" onClick={() => void newSession()} disabled={!selectedProjectId || server.mode === 'fixture'} className="mb-2 flex w-full items-center gap-2 rounded border border-dashed border-wg-border-default px-2 py-1.5 text-left text-xs text-wg-text-secondary transition-colors hover:border-wg-border-strong hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">
-                    <Plus size={13} /> New Session
+                  <button type="button" onClick={() => void newSession()} disabled={!selectedProjectId} className="mb-2 flex w-full items-center gap-2 rounded border border-dashed border-wg-border-default px-2 py-1.5 text-left text-xs text-wg-text-secondary transition-colors hover:border-wg-border-strong hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">
+                    <Plus size={13} /> New task with default agent
                   </button>
                   {sessionError && <div className="mb-2 rounded border border-wg-honey/30 bg-wg-honey/10 px-2 py-1.5 text-xs text-wg-honey">{sessionError}</div>}
                   <div className="max-h-72 overflow-y-auto">

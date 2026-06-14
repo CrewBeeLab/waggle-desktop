@@ -133,7 +133,6 @@ interface WaggleRuntimeState {
   createProject: (options?: CreateProjectOptions) => Promise<string>;
   refreshProjects: () => Promise<void>;
   refreshProjectSessions: (projectId?: string) => Promise<void>;
-  createProjectSession: (projectId: string, options?: { agentPackageId?: string; title?: string }) => Promise<string>;
   refreshProjectFiles: (projectId?: string, runId?: string) => Promise<void>;
   refreshProjectChanges: (projectId?: string, runId?: string) => Promise<void>;
   refreshAgentPackages: (projectId?: string) => Promise<void>;
@@ -149,7 +148,7 @@ const controlPlaneUrlStorageKey = 'waggle.desktop.controlPlaneUrl';
 const defaultApiBaseUrl = env.VITE_WAGGLE_CONTROL_PLANE_URL || demoServer.url.replace(':8080', ':8787');
 const defaultAuthToken = env.VITE_WAGGLE_AUTH_TOKEN || '';
 const forceFixtureMode = env.VITE_WAGGLE_FIXTURE_MODE === '1';
-const defaultAgentPackageId = env.VITE_WAGGLE_AGENT_PACKAGE_ID || 'waggle.reference-client';
+const fixtureDefaultAgentPackageId = 'waggle.default-assistant';
 const desktopDefaultProfileId = 'waggle-desktop-default';
 
 const toRunModelReasoningEffort = (effort?: CreateWorkbenchRunOptions['reasoningEffort']): NonNullable<RunModelRequest['settings']>['reasoningEffort'] | undefined => {
@@ -290,11 +289,11 @@ const fixtureProjectChanges = (): RuntimeChangesState => ({
 
 const fixtureAgentPackages = (): RuntimeAgentPackage[] => [
   {
-    id: defaultAgentPackageId,
-    displayName: 'Waggle Reference Client',
+    id: fixtureDefaultAgentPackageId,
+    displayName: 'Waggle Default Assistant',
     version: 'env',
     status: 'available',
-    mission: 'Default package used by Waggle Desktop when no package list is returned.',
+    mission: 'Low-risk built-in package resolved by the Control Plane when Desktop omits agentPackageId.',
     origin: 'env',
   },
 ];
@@ -322,25 +321,6 @@ const basenameFromPath = (value: string) => {
 const jsonRecord = (value: unknown): Record<string, unknown> | undefined => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   return value as Record<string, unknown>;
-};
-
-const extractFirstPackageId = (value: unknown): string | undefined => {
-  const record = jsonRecord(value);
-  const list = Array.isArray(value)
-    ? value
-    : Array.isArray(record?.packages)
-      ? record.packages
-      : Array.isArray(record?.agentPackages)
-        ? record.agentPackages
-        : [];
-
-  for (const item of list) {
-    const packageRecord = jsonRecord(item);
-    const packageId = jsonString(packageRecord?.packageId, jsonString(packageRecord?.id));
-    if (packageId) return packageId;
-  }
-
-  return undefined;
 };
 
 const extractPackageList = (value: unknown): RuntimeAgentPackage[] => {
@@ -762,29 +742,6 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     }
   },
 
-  createProjectSession: async (projectId, options) => {
-    if (get().server.mode === 'fixture') {
-      return 'sess_2';
-    }
-
-    const packageList = await get().client.listAgentPackages(projectId).catch(() => undefined);
-    const agentPackageId = options?.agentPackageId ?? extractFirstPackageId(packageList) ?? defaultAgentPackageId;
-    const response = await get().client.sdk.projects.createSession(projectId, {
-      agentPackageId,
-      actorRef: 'desktop:user',
-      metadata: {
-        title: options?.title?.trim() || 'New Session',
-        surface: 'waggle-desktop',
-        mode: 'direct',
-      },
-    });
-    const sessionRecord = jsonRecord(response);
-    const sessionId = jsonString(sessionRecord?.sessionId, jsonString(sessionRecord?.id));
-    await get().refreshProjectSessions(projectId);
-    if (!sessionId) throw new Error('Control Plane did not return a session id.');
-    return sessionId;
-  },
-
   refreshProjectFiles: async (projectId, runId) => {
     if (get().server.mode === 'fixture') {
       set({ projectFiles: fixtureProjectFiles() });
@@ -887,10 +844,10 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     try {
       const packageList = await get().client.listAgentPackages(projectId);
       const agentPackages = extractPackageList(packageList);
-      set({ agentPackages: agentPackages.length > 0 ? agentPackages : fixtureAgentPackages() });
+      set({ agentPackages });
     } catch (error) {
       set((state) => ({
-        agentPackages: fixtureAgentPackages(),
+        agentPackages: [],
         server: { ...state.server, status: 'degraded', lastError: error instanceof Error ? error.message : 'Unable to refresh AgentPackages.' },
       }));
     }
@@ -965,8 +922,6 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     }
 
     const runtimeClient = get().client;
-    const packageList = await runtimeClient.listAgentPackages(projectId).catch(() => undefined);
-    const agentPackageId = options?.agentPackageId ?? extractFirstPackageId(packageList) ?? defaultAgentPackageId;
     const taskInput = options?.task?.trim() || 'Continue this Waggle Desktop task.';
     const modelRequest: RunModelRequest | undefined = options?.model ? {
       providerId: options.model.providerId,
@@ -977,10 +932,9 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       reason: `Waggle Desktop Direct Mode model selection (${options.model.source ?? 'session'} preference). Raw model credentials stay outside renderer state and ordinary metadata.`,
     } : undefined;
     const modelReasoningLabel = options?.reasoningEffort ?? 'auto';
-    const agentSelection = {
-      agentId: options?.agentId ?? agentPackageId,
-      agentPackageId,
-      ...(options?.teamId ? { teamId: options.teamId } : {}),
+    const explicitAgentRequest = {
+      ...(options?.agentPackageId ? { agentPackageId: options.agentPackageId } : {}),
+      ...(options?.agentId ? { agentId: options.agentId } : {}),
     };
 
     if (options?.sessionId && options.sessionId !== 'sdk') {
@@ -990,7 +944,6 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
           task: taskInput,
           surface: 'waggle-desktop',
           mode: 'direct',
-          agent: agentSelection,
         },
         ...(modelRequest ? { modelRequest } : {}),
         runOptions: {
@@ -999,7 +952,8 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         },
         metadata: {
           projectId,
-          agentId: agentSelection.agentId,
+          ...(options?.agentId ? { requestedAgentId: options.agentId } : {}),
+          ...(options?.agentPackageId ? { requestedAgentPackageId: options.agentPackageId } : {}),
           ...(modelRequest ? {
             modelProviderId: modelRequest.providerId,
             modelId: modelRequest.modelId,
@@ -1015,21 +969,20 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
 
     const runRequest: CreateProjectRunRequest = {
       projectId,
-      agentPackageId,
+      ...explicitAgentRequest,
       actorRef: 'desktop:user',
       input: {
         task: options?.task?.trim() || 'Open this Project Workbench and summarize the current run context for Waggle Desktop.',
         surface: 'waggle-desktop',
         mode: 'direct',
-        agent: agentSelection,
       },
       ...(modelRequest ? { modelRequest } : {}),
       providerRequest: {
-        reason: 'Waggle Desktop Direct Mode run. ProviderResolver may activate only AgentPackage-declared optional capabilities; ProviderAvailability is candidate input only.',
+        reason: 'Waggle Desktop Direct Mode run. Control Plane resolves default AgentPackage/agent when omitted; ProviderResolver may activate only resolved package/agent-declared capabilities.',
       },
       external: {
         featureArea: 'waggle-desktop-reference-client',
-        labels: ['direct-mode', 'opencode-like', 'reference-client', `agent:${agentSelection.agentId}`, ...(modelRequest ? [`model:${modelRequest.providerId}/${modelRequest.modelId}`, `reasoning:${modelReasoningLabel}`] : [])],
+        labels: ['direct-mode', 'opencode-like', 'reference-client', options?.agentId ? `agent:${options.agentId}` : 'agent:control-plane-default', ...(modelRequest ? [`model:${modelRequest.providerId}/${modelRequest.modelId}`, `reasoning:${modelReasoningLabel}`] : [])],
       },
       idempotencyKey: `waggle-desktop:${projectId}:${Date.now()}`,
     };

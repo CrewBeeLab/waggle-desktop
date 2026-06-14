@@ -81,7 +81,7 @@ export function RunConsolePage() {
   const hasBoundary = recentEventTypes.some((type) => type.includes('boundary'));
   const hasWorker = recentEventTypes.some((type) => type.includes('worker') || type.includes('running'));
   const needsApproval = (liveRunState?.pendingConfirmations.length ?? 0) > 0 || String(liveRunState?.status ?? '').includes('confirmation');
-  const packageLabel = isFixture ? demoRunContext.packageRef : (agentPackages[0]?.displayName ?? agentPackages[0]?.id ?? 'AgentPackage');
+  const packageLabel = isFixture ? demoRunContext.packageRef : (agentPackages[0]?.displayName ?? agentPackages[0]?.id ?? 'Control Plane default package');
   const taskTitle = selectedObject.type === 'run' && selectedObject.runId === runId ? `Task ${runId}` : 'Task Console';
   const currentProvider = modelProviders.find((provider) => provider.id === selectedModel.providerId);
   const currentModel = currentProvider?.models.find((model) => model.modelId === selectedModel.modelId);
@@ -178,7 +178,7 @@ export function RunConsolePage() {
     setRunActionError(null);
     try {
       const nextRunId = await createWorkbenchRun(projectId, {
-        agentPackageId: selectedAgent.agentPackageId ?? agentPackages[0]?.id,
+        agentPackageId: selectedAgent.agentPackageId,
         agentId: selectedAgent.agentId,
         teamId: selectedAgent.teamId,
         sessionId: sessionId === 'sdk' ? undefined : sessionId,
@@ -224,7 +224,7 @@ export function RunConsolePage() {
             </span>
           </div>
           <div className="mt-0.5 text-xs text-wg-text-muted">
-            {selectedAgent.agentId} · {modelLabel} · {reasoningEffort}
+            {selectedAgent.agentId ?? 'Control Plane default agent'} · {modelLabel} · {reasoningEffort}
             <span className="ml-2 text-wg-text-faint">{liveRunState ? `${liveRunState.lastSequence} task updates` : isFixture ? packageLabel : 'Waiting for Control Plane events'}</span>
             {developerMode && <span className="ml-2 font-mono text-wg-text-faint">run {runId}</span>}
           </div>

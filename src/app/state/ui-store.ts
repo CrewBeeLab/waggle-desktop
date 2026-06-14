@@ -5,7 +5,7 @@ export type InspectorTab = 'file' | 'diff' | 'approval' | 'model' | 'evidence' |
 export type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high';
 
 export interface ComposerAgentSelection {
-  agentId: string;
+  agentId?: string;
   agentPackageId?: string;
   teamId?: string;
 }
@@ -111,7 +111,7 @@ export const useUIStore = create<UIState>((set) => ({
   selectedRunId: undefined,
   selectedObject: { type: 'none' },
   modelProviders: defaultModelProviders,
-  selectedAgent: { agentId: 'coding-leader', agentPackageId: 'waggle.reference-client', teamId: 'crewbee-coding-team' },
+  selectedAgent: {},
   selectedModel: initialSelectedModel,
   reasoningEffort: initialReasoningEffort,
   toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),

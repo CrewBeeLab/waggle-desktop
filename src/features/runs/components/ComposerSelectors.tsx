@@ -2,6 +2,8 @@ import { Bot, Brain, ChevronDown } from 'lucide-react';
 import { ModelSelectorPopover } from '@/features/models/components/ModelProviderControls';
 import { useUIStore, type ReasoningEffort } from '@/app/state/ui-store';
 
+const serverDefaultAgentValue = '__server_default__';
+
 const reasoningOptions: Array<{ id: ReasoningEffort; label: string; description: string }> = [
   { id: 'auto', label: 'Auto', description: 'Let Waggle choose' },
   { id: 'low', label: 'Low', description: 'Fast edits and small tasks' },
@@ -20,20 +22,20 @@ export function ComposerSelectors() {
       <label className="flex items-center gap-1.5 rounded-md border border-wg-border-subtle bg-wg-bg-panel/50 px-2.5 py-1 text-wg-text-secondary transition-colors hover:border-wg-border-default hover:bg-wg-bg-surface">
         <Bot size={13} className="text-wg-text-muted" />
         <select
-          value={selectedAgent.agentId}
+          value={selectedAgent.agentId ?? serverDefaultAgentValue}
           onChange={(event) => {
             const value = event.target.value;
-            setSelectedAgent({ agentId: value, agentPackageId: value === 'coding-leader' ? 'waggle.reference-client' : undefined, teamId: value === 'coding-leader' ? 'crewbee-coding-team' : undefined });
+            setSelectedAgent(value === serverDefaultAgentValue ? {} : { agentId: value });
           }}
           className="appearance-none bg-transparent text-[11px] font-medium text-wg-text-secondary outline-none cursor-pointer pr-1"
           title="Choose agent"
         >
-          <optgroup label="Current AgentPackage">
-            <option value="coding-leader">Default Agent · Coding-Leader</option>
+          <optgroup label="Control Plane">
+            <option value={serverDefaultAgentValue}>Default built-in agent</option>
           </optgroup>
-          <optgroup label="Coming later">
-            <option value="custom-agent-disabled" disabled>Custom AgentPackage</option>
-            <option value="custom-team-disabled" disabled>Custom Team</option>
+          <optgroup label="Optional agentId">
+            <option value="reviewer" disabled>reviewer · coming later</option>
+            <option value="coding-leader" disabled>coding-leader · coming later</option>
           </optgroup>
         </select>
         <ChevronDown size={11} className="text-wg-text-faint pointer-events-none" />
