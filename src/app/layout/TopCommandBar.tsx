@@ -38,13 +38,7 @@ export function TopCommandBar() {
   const openSession = (sessionId: string, runId?: string) => {
     if (!selectedProjectId) return;
     setSessionMenuOpen(false);
-    if (runId) {
-      navigate(`/workbench/${selectedProjectId}/session/${sessionId}/run/${runId}`);
-      return;
-    }
-    setSessionId(sessionId);
-    setSelectedObject({ type: 'session', projectId: selectedProjectId, sessionId });
-    navigate(`/workbench/${selectedProjectId}`);
+    navigate(`/workbench/${selectedProjectId}/session/${sessionId}`);
   };
 
   const newSession = async () => {

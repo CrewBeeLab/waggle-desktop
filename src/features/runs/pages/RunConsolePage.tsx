@@ -7,6 +7,7 @@ import { useSelectedModelLabel } from '@/features/models/components/ModelProvide
 import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors';
 import { RunErrorNoticePanel } from '@/features/runs/components/RunErrorNoticePanel';
 import { createComposerRunOptions, resolveComposerModel } from '@/features/runs/composer-run-request';
+import { ChatStream } from '@/features/runs/components/ChatStream';
 import { ToolCallCard } from '@/features/runs/components/ToolCallCard';
 import { describeComposerSendError, describeLiveRunError, type RunErrorNotice } from '@/features/runs/run-error-view-model';
 import { confirmationId, confirmationPath, confirmationSummary, confirmationToolName, deriveRunLoopSummary, extractRunEventText, humanizeRunEvent, taskStatusLabel } from '@/features/runs/run-view-model';
@@ -14,7 +15,7 @@ import { demoRunContext } from '@/shared/fixtures/demo-workspace';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 export function RunConsolePage() {
-  const { projectId, sessionId, runId } = useParams();
+  const { projectId, sessionId } = useParams();
   const navigate = useNavigate();
   const setRunId = useUIStore((state) => state.setRunId);
   const selectedObject = useUIStore((state) => state.selectedObject);
@@ -46,8 +47,10 @@ export function RunConsolePage() {
   const isOffline = server.mode === 'fixture' || server.status !== 'connected';
   const needsApproval = (liveRunState?.pendingConfirmations.length ?? 0) > 0 || String(liveRunState?.status ?? '').includes('confirmation');
   const packageLabel = isFixture ? demoRunContext.packageRef : (agentPackages[0]?.displayName ?? agentPackages[0]?.id ?? 'Control Plane default package');
-  const activeSession = sessions.find((session) => session.id === sessionId || session.runId === runId);
+  const activeSession = sessions.find((session) => session.id === sessionId);
   const sessionTitle = activeSession?.title ?? 'Current Session';
+  const runId = activeSession?.runId;
+
   const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel);
   const runIsActive = Boolean(liveRunState && !liveRunState.completed && !liveRunState.failed && server.mode === 'live');
   const canSubmitFollowUp = (isOffline || Boolean(composerText.trim())) && !creatingRun;
@@ -170,7 +173,7 @@ export function RunConsolePage() {
         task: composerText,
       }));
       setComposerText('');
-      navigate(`/workbench/${projectId}/session/${nextRunId.sessionId ?? sessionId ?? 'sdk'}/run/${nextRunId.runId}`);
+      // No URL change needed since we are staying in the same session
     } catch (error) {
       setRunActionError(describeComposerSendError(error, 'follow-up'));
     } finally {
@@ -300,27 +303,12 @@ export function RunConsolePage() {
                 </div>
               </div>
             )}
-            <div className="rounded-md border border-wg-border-subtle bg-wg-bg-surface p-3">
-              <div className="mb-2 flex items-center justify-between">
-                <div className="text-[12px] font-medium text-wg-text-primary">Conversation Timeline</div>
+            <div className="rounded-md border border-wg-border-subtle bg-wg-bg-surface p-4">
+              <div className="mb-4 flex items-center justify-between">
+                <div className="text-[12px] font-medium text-wg-text-primary">Conversation</div>
                 <span className="text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">{taskStatusLabel(liveRunState.status)}</span>
               </div>
-              <div className="space-y-1">
-                {liveRunState.events.map((event, index) => {
-                  const eventText = extractRunEventText(event);
-                  return (
-                  <button key={`${event.kind}-${event.kind === 'run_event' ? event.sequence : index}`} type="button" className="flex w-full items-start gap-3 rounded border border-transparent bg-wg-bg-panel px-2 py-1.5 text-left transition-colors hover:border-wg-border-default">
-                      <span className="mt-0.5 w-8 flex-shrink-0 font-mono text-[10px] text-wg-text-faint">{event.kind === 'run_event' ? `#${event.sequence}` : '#?'}</span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12px] font-medium text-wg-text-primary">{event.kind === 'run_event' ? humanizeRunEvent(event.type) : 'Unknown activity'}</span>
-                        <span className={eventText ? 'mt-0.5 block whitespace-pre-wrap text-[12px] leading-relaxed text-wg-text-secondary' : 'mt-0.5 block truncate font-mono text-[10px] text-wg-text-muted'}>
-                          {eventText || (developerMode && event.kind === 'run_event' ? JSON.stringify(event.payload) : 'Waiting for agent output details.')}
-                        </span>
-                      </span>
-                  </button>
-                  );
-                })}
-              </div>
+              <ChatStream events={liveRunState.events} developerMode={developerMode} />
             </div>
           </div>
         ) : isFixture ? (

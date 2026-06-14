@@ -57,11 +57,6 @@ export function ProjectFilesPane() {
 
   const openSession = (session: RuntimeSession) => {
     if (!projectId) return;
-    if (session.runId) {
-      navigate(`/workbench/${projectId}/session/${session.id}/run/${session.runId}`);
-      return;
-    }
-    setSelectedObject({ type: 'session', projectId, sessionId: session.id });
     navigate(`/workbench/${projectId}/session/${session.id}`);
   };
 

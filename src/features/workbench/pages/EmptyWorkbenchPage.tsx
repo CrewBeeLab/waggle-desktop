@@ -67,7 +67,7 @@ export function EmptyWorkbenchPage() {
     setError(null);
     try {
       const runId = await createWorkbenchRun(projectId, createComposerRunOptions({ selectedAgent, selectedModel, currentProvider, reasoningEffort, sessionId, task: text }));
-      navigate(`/workbench/${projectId}/session/${runId.sessionId ?? sessionId ?? 'sdk'}/run/${runId.runId}`);
+      navigate(`/workbench/${projectId}/session/${runId.sessionId ?? sessionId ?? 'sdk'}`);
     } catch (nextError) {
       setError(describeComposerSendError(nextError, 'new-task'));
     } finally {

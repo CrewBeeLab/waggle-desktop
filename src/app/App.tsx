@@ -50,19 +50,8 @@ function InitialRedirect() {
             return;
           }
 
-          if (!lastSelection.runId) {
-            if (!cancelled) setTargetPath(`/workbench/${lastProject.id}/session/${lastSelection.sessionId}`);
-            return;
-          }
-
-          const runExists = await client.sdk.runs.get(lastSelection.runId).then(() => true).catch(() => false);
-
           if (!cancelled) {
-            setTargetPath(
-              runExists
-                ? `/workbench/${lastProject.id}/session/${lastSelection.sessionId}/run/${lastSelection.runId}`
-                : `/workbench/${lastProject.id}/session/${lastSelection.sessionId}`,
-            );
+            setTargetPath(`/workbench/${lastProject.id}/session/${lastSelection.sessionId}`);
           }
           return;
         }
@@ -101,8 +90,7 @@ export default function App() {
           <Route path="settings" element={<SettingsPage />} />
           <Route path="workbench/:projectId" element={<WorkbenchPage />}>
             <Route index element={<EmptyWorkbenchPage />} />
-            <Route path="session/:sessionId" element={<EmptyWorkbenchPage />} />
-            <Route path="session/:sessionId/run/:runId" element={<RunConsolePage />} />
+            <Route path="session/:sessionId" element={<RunConsolePage />} />
           </Route>
         </Route>
       </Routes>
