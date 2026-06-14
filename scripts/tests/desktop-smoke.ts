@@ -1,0 +1,17 @@
+import { verifyBuildAndPackagingSmoke } from './smoke/build-and-packaging.test.ts';
+import { verifyInspectorAndModelSurfacesSmoke } from './smoke/inspector-and-model-surfaces.test.ts';
+import { verifyNavigationAndGatewaySmoke } from './smoke/navigation-and-gateway.test.ts';
+import { verifyRendererBoundarySmoke } from './smoke/renderer-boundaries.test.ts';
+import { verifyRunComposerSmoke } from './smoke/run-composer.test.ts';
+import { verifyRuntimeControlPlaneSmoke } from './smoke/runtime-control-plane.test.ts';
+import { verifyWorkbenchShellSmoke } from './smoke/workbench-shell.test.ts';
+
+await verifyBuildAndPackagingSmoke();
+await verifyRuntimeControlPlaneSmoke();
+await verifyWorkbenchShellSmoke();
+await verifyRunComposerSmoke();
+await verifyInspectorAndModelSurfacesSmoke();
+await verifyNavigationAndGatewaySmoke();
+await verifyRendererBoundarySmoke();
+
+console.log('desktop smoke test passed');

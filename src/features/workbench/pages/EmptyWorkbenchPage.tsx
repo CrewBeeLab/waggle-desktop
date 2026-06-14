@@ -3,7 +3,9 @@ import { ArrowRight, MessageSquarePlus } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
 import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors';
+import { RunErrorNoticePanel } from '@/features/runs/components/RunErrorNoticePanel';
 import { createComposerRunOptions, resolveComposerModel } from '@/features/runs/composer-run-request';
+import { describeComposerSendError, type RunErrorNotice } from '@/features/runs/run-error-view-model';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 const quickPrompts = [
@@ -30,7 +32,7 @@ export function EmptyWorkbenchPage() {
   const createWorkbenchRun = useWaggleRuntimeStore((state) => state.createWorkbenchRun);
   const [text, setText] = useState('');
   const [creatingRun, setCreatingRun] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<RunErrorNotice | string | null>(null);
   const project = projects.find((item) => item.id === projectId);
   const sessionId = routeSessionId ?? (selectedObject.type === 'session' && selectedObject.projectId === projectId ? selectedObject.sessionId : undefined);
   const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel);
@@ -67,7 +69,7 @@ export function EmptyWorkbenchPage() {
       const runId = await createWorkbenchRun(projectId, createComposerRunOptions({ selectedAgent, selectedModel, currentProvider, reasoningEffort, sessionId, task: text }));
       navigate(`/workbench/${projectId}/session/${runId.sessionId ?? sessionId ?? 'sdk'}/run/${runId.runId}`);
     } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : 'Unable to create AgentRun.');
+      setError(describeComposerSendError(nextError, 'new-task'));
     } finally {
       setCreatingRun(false);
     }
@@ -118,7 +120,7 @@ export function EmptyWorkbenchPage() {
 
       <div className="flex-shrink-0 border-t border-wg-border-subtle bg-wg-bg-app p-6">
         <div className="relative mx-auto w-full max-w-3xl rounded-xl border border-wg-border-default bg-wg-bg-surface shadow-sm focus-within:border-wg-honey/50 focus-within:ring-1 focus-within:ring-wg-honey/20 transition-all">
-          {error && <div className="m-3 rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">{error}</div>}
+          {error && <RunErrorNoticePanel notice={error} onOpenDiagnostics={() => setDiagnosticsOpen(true)} className="m-3" />}
           <textarea
             value={text}
             onChange={(event) => setText(event.target.value)}

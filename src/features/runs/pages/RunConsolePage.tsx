@@ -5,8 +5,10 @@ import { Send, StopCircle } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
 import { useSelectedModelLabel } from '@/features/models/components/ModelProviderControls';
 import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors';
+import { RunErrorNoticePanel } from '@/features/runs/components/RunErrorNoticePanel';
 import { createComposerRunOptions, resolveComposerModel } from '@/features/runs/composer-run-request';
 import { ToolCallCard } from '@/features/runs/components/ToolCallCard';
+import { describeComposerSendError, describeLiveRunError, type RunErrorNotice } from '@/features/runs/run-error-view-model';
 import { confirmationId, confirmationPath, confirmationSummary, confirmationToolName, deriveRunLoopSummary, extractRunEventText, humanizeRunEvent, taskStatusLabel } from '@/features/runs/run-view-model';
 import { demoRunContext } from '@/shared/fixtures/demo-workspace';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
@@ -36,10 +38,10 @@ export function RunConsolePage() {
   const refreshProjectChanges = useWaggleRuntimeStore((state) => state.refreshProjectChanges);
   const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
   const [liveRunState, setLiveRunState] = useState<RunViewState | null>(null);
-  const [liveRunError, setLiveRunError] = useState<string | null>(null);
+  const [liveRunError, setLiveRunError] = useState<RunErrorNotice | null>(null);
   const [composerText, setComposerText] = useState('');
   const [creatingRun, setCreatingRun] = useState(false);
-  const [runActionError, setRunActionError] = useState<string | null>(null);
+  const [runActionError, setRunActionError] = useState<RunErrorNotice | string | null>(null);
   const isFixture = server.mode === 'fixture';
   const isOffline = server.mode === 'fixture' || server.status !== 'connected';
   const needsApproval = (liveRunState?.pendingConfirmations.length ?? 0) > 0 || String(liveRunState?.status ?? '').includes('confirmation');
@@ -86,7 +88,7 @@ export function RunConsolePage() {
         }
       } catch (error) {
         if (!controller.signal.aborted) {
-          setLiveRunError(error instanceof Error ? error.message : 'Unable to watch run events.');
+          setLiveRunError(describeLiveRunError(error));
         }
       }
     })();
@@ -170,7 +172,7 @@ export function RunConsolePage() {
       setComposerText('');
       navigate(`/workbench/${projectId}/session/${nextRunId.sessionId ?? sessionId ?? 'sdk'}/run/${nextRunId.runId}`);
     } catch (error) {
-      setRunActionError(error instanceof Error ? error.message : 'Unable to create AgentRun.');
+      setRunActionError(describeComposerSendError(error, 'follow-up'));
     } finally {
       setCreatingRun(false);
     }
@@ -254,9 +256,7 @@ export function RunConsolePage() {
       {(liveRunState || liveRunError) && (
         <div className="border-b border-wg-border-subtle bg-wg-bg-surface px-6 py-3" onClick={(event) => event.stopPropagation()}>
           {liveRunError ? (
-            <div className="rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">
-              Live task updates are unavailable. Open Diagnostics for connection details: {liveRunError}
-            </div>
+            <RunErrorNoticePanel notice={liveRunError} onOpenDiagnostics={() => setDiagnosticsOpen(true)} />
           ) : (
             <div className="flex items-center gap-3 overflow-x-auto text-xs text-wg-text-muted">
               <span>Live task updates</span>
@@ -382,7 +382,7 @@ export function RunConsolePage() {
 
       <div className="z-10 flex-shrink-0 border-t border-wg-border-subtle bg-wg-bg-app p-4 pb-6" onClick={(event) => event.stopPropagation()}>
         <div className="relative mx-auto w-full max-w-4xl rounded-xl border border-wg-border-default bg-wg-bg-surface shadow-sm focus-within:border-wg-honey/50 focus-within:ring-1 focus-within:ring-wg-honey/20 transition-all">
-          {runActionError && <div className="mb-3 mx-3 mt-3 rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">{runActionError}</div>}
+          {runActionError && <RunErrorNoticePanel notice={runActionError} onOpenDiagnostics={() => setDiagnosticsOpen(true)} className="mb-3 mx-3 mt-3" />}
           <textarea
             value={composerText}
             onChange={(event) => setComposerText(event.target.value)}

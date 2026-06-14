@@ -35,7 +35,8 @@
     "clean": "node scripts/clean.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "npm run typecheck",
-    "test": "tsx scripts/verify-v13-alignment.ts"
+    "test": "tsx scripts/tests/desktop-smoke.ts",
+    "test:desktop:harness": "node scripts/desktop-harness-smoke.mjs"
   },
   "dependencies": {
     "@crewbeelab/waggle-sdk": "^0.8.3",

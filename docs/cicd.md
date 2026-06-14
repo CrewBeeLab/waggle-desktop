@@ -104,6 +104,6 @@ Release packages are currently unsigned unless signing secrets are added later. 
 ## Baseline guarantees
 
 - Renderer remains SDK-only and does not import Waggle core/runtime/database/tool-provider modules.
-- CI runs the `verify-v13-alignment` smoke test to guard typeless Project, SDK 0.8.x, Direct Mode, ProviderAvailability, RunProviderSurface, and Electron renderer safety constraints.
+- CI runs the desktop smoke test to guard typeless Project, SDK 0.8.x, Direct Mode, ProviderAvailability, RunProviderSurface, and Electron renderer safety constraints.
 - Development artifacts clearly differ from release installers.
 - The pipeline does not require signing credentials for P0; signing can be added without changing the artifact contract.
