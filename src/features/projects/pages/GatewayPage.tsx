@@ -233,10 +233,10 @@ export function GatewayPage() {
                 Default Agent
               </div>
               <div className="rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary">
-                Control Plane built-in default
+                Control Plane default or selected agent
               </div>
               <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">
-                Desktop MVP omits agentPackageId and agentId. The server resolves the safe built-in package and default agent for each run.
+                Desktop sends selected agentPackageId and agentId for session runs. Without an explicit selection, Waggle resolves the safe default package and root agent.
               </p>
             </div>
           </div>

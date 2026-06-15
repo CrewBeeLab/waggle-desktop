@@ -61,7 +61,8 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(modelProviderControls, /ConnectModelProviderDialog/);
   assert.match(modelProviderControls, /ModelSettingsPopover/);
   assert.match(modelProviderControls, /Search models/);
-  assert.match(modelProviderControls, /API keys stay out of ordinary logs/);
+  assert.match(modelProviderControls, /API keys must be stored by Waggle backend configuration/);
+  assert.match(modelProviderControls, /will not save API keys or provider definitions in renderer state/);
   assert.match(modelProviderControls, /Credential environment variable/);
   assert.match(modelProviderControls, /OPENAI_API_KEY/);
 
@@ -69,6 +70,7 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(modelProviderCatalog, /defaultModelProviders/);
   assert.match(modelProviderCatalog, /formatSelectedModelLabel/);
   assert.match(modelProviderCatalog, /credentialEnvKey/);
+  assert.match(modelProviderCatalog, /control-plane-default/);
 
   const composerSelectors = await readProjectFile('src/features/runs/components/ComposerSelectors.tsx');
   assert.match(composerSelectors, /Default built-in agent/);

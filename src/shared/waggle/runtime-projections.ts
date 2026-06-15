@@ -29,7 +29,11 @@ export const isRunnableAgentPackage = (agentPackage: RuntimeAgentPackage | undef
 
 export const resolveAgentPackageIdForSession = (agentPackages: RuntimeAgentPackage[], explicitAgentPackageId?: string) => {
   if (explicitAgentPackageId) return explicitAgentPackageId;
-  return agentPackages.find(isRunnableAgentPackage)?.id;
+  const runnablePackages = agentPackages.filter(isRunnableAgentPackage);
+  return runnablePackages.find((agentPackage) => agentPackage.id === 'waggle.default-assistant')?.id
+    ?? runnablePackages.find((agentPackage) => agentPackage.id === 'sample.assistant')?.id
+    ?? runnablePackages.find((agentPackage) => agentPackage.origin === 'sdk')?.id
+    ?? runnablePackages[0]?.id;
 };
 
 export const mapProject = (project: PublicProjectView): RuntimeProject => ({
@@ -104,10 +108,15 @@ const normalizeSessionStatus = (status: string): RuntimeSession['status'] => {
   if (normalized.includes('wait') || normalized.includes('confirm')) return 'waiting_approval';
   if (normalized.includes('run')) return 'running';
   if (normalized.includes('fail')) return 'failed';
-  if (normalized.includes('cancel')) return 'cancelled';
+  if (normalized.includes('cancel') || normalized.includes('close') || normalized.includes('archive')) return 'cancelled';
   if (normalized.includes('succeed') || normalized.includes('done') || normalized.includes('complete')) return 'done';
   if (normalized === 'active') return 'idle';
   return status || 'idle';
+};
+
+export const isOpenProjectSession = (session: { status?: unknown }) => {
+  const normalized = String(session.status ?? '').toLowerCase();
+  return !normalized.includes('close') && !normalized.includes('archive');
 };
 
 const extractList = (value: unknown, keys: readonly string[]): unknown[] => {
@@ -127,14 +136,27 @@ export const extractLatestRunId = (value: unknown): string | undefined => {
   return latest ? jsonString(latest.runId, jsonString(latest.id)) || undefined : undefined;
 };
 
+const formatSessionTimestamp = (value?: string) => {
+  if (!value) return 'Session';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Session';
+  return `Session ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
+};
+
+const cleanSessionTitle = (title: string | undefined, updatedAt?: string) => {
+  const normalized = title?.replace(/\s+/g, ' ').trim();
+  if (!normalized || /^[\d\W_]{1,3}$/.test(normalized)) return formatSessionTimestamp(updatedAt);
+  return normalized.length > 80 ? `${normalized.slice(0, 77)}…` : normalized;
+};
+
 export const mapSession = (session: PublicProjectSessionView, runId?: string): RuntimeSession => ({
   id: session.sessionId || session.id,
   projectId: session.projectId ?? 'project',
-  title: jsonString(session.metadata?.title, session.packageRef.id || 'Agent Session'),
+  title: cleanSessionTitle(jsonString(session.metadata?.title) || undefined, session.updatedAt),
   status: normalizeSessionStatus(session.status),
   agentPackageId: session.packageRef.id,
   pendingActions: 0,
-  lastMessagePreview: jsonString(session.metadata?.lastMessagePreview, 'Open session to view task activity.'),
+  lastMessagePreview: jsonString(session.metadata?.lastMessagePreview) || undefined,
   updatedAt: session.updatedAt,
   runId,
   origin: 'sdk',

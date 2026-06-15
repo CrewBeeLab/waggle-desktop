@@ -4,7 +4,7 @@ import { readPackageJson, readProjectFile } from '../helpers/project.ts';
 export const verifyBuildAndPackagingSmoke = async () => {
   const packageJson = await readPackageJson();
 
-  assert.equal(packageJson.dependencies?.['@crewbeelab/waggle-sdk'], '^0.8.3');
+  assert.equal(packageJson.dependencies?.['@crewbeelab/waggle-sdk'], '^0.8.4');
   assert.equal(packageJson.scripts?.test, 'tsx scripts/tests/desktop-smoke.ts');
   assert.equal(packageJson.scripts?.ci, 'npm run typecheck && npm test && npm run build && npm run build:web');
   assert.equal(packageJson.scripts?.clean, 'node scripts/clean.mjs');
@@ -22,6 +22,8 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(packageJson.scripts?.['desktop:install:development'] ?? '', /scripts\/desktop-install\.ps1 -Channel development$/);
   assert.match(packageJson.scripts?.['desktop:build-install:development'] ?? '', /scripts\/desktop-build-install\.ps1 -Channel development -Platform win -NoLaunchCheck/);
   assert.match(packageJson.scripts?.['desktop:start:development'] ?? '', /scripts\/desktop-start\.ps1 -Channel development/);
+  assert.match(packageJson.scripts?.['desktop:start:current'] ?? '', /scripts\/desktop-start-current\.ps1 -StopExisting/);
+  assert.match(packageJson.scripts?.['desktop:start:current:preserve'] ?? '', /scripts\/desktop-start-current\.ps1 -StopExisting -PreserveState/);
   assert.match(packageJson.scripts?.['desktop:build:release'] ?? '', /scripts\/desktop-build\.ps1 -Channel release -Platform win/);
   assert.match(packageJson.scripts?.['desktop:install:release'] ?? '', /scripts\/desktop-install\.ps1 -Channel release -LaunchCheck/);
   assert.match(packageJson.scripts?.['desktop:build-install:release'] ?? '', /scripts\/desktop-build-install\.ps1 -Channel release -Platform win/);
@@ -32,6 +34,7 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.equal(packageJson.scripts?.['desktop:verify:release'], undefined);
 
   const desktopBuildScript = await readProjectFile('scripts/desktop-build.ps1');
+  const desktopStartCurrentScript = await readProjectFile('scripts/desktop-start-current.ps1');
   const desktopInstallScript = await readProjectFile('scripts/desktop-install.ps1');
   const desktopBuildInstallScript = await readProjectFile('scripts/desktop-build-install.ps1');
   assert.match(desktopBuildScript, /release\/local\/\$Channel/);
@@ -40,6 +43,15 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(desktopBuildScript, /npm run ci/);
   assert.match(desktopBuildScript, /electron-builder --win \$WinTarget/);
   assert.match(desktopBuildScript, /\$WinTarget = if \(\$DirOnly\) \{ 'dir' \} else \{ 'nsis' \}/);
+  assert.match(desktopStartCurrentScript, /DefaultServerUrl = 'http:\/\/127\.0\.0\.1:8787'/);
+  assert.match(desktopStartCurrentScript, /server-profiles\.json/);
+  assert.match(desktopStartCurrentScript, /--user-data-dir=\$UserDataDir/);
+  assert.match(desktopStartCurrentScript, /current-desktop-user-data/);
+  assert.match(desktopStartCurrentScript, /ShouldResetState = \$ResetState -or \(-not \$PreserveState\)/);
+  assert.doesNotMatch(desktopStartCurrentScript, /agent-desktop-user-data/);
+  assert.doesNotMatch(desktopStartCurrentScript, /Desktop-agent-start/);
+  assert.doesNotMatch(desktopStartCurrentScript, /electron-builder/);
+  assert.doesNotMatch(desktopStartCurrentScript, /desktop-build\.ps1/);
   assert.match(desktopInstallScript, /release\/local\/\$Channel/);
   assert.match(desktopInstallScript, /Waggle Desktop Development/);
   assert.match(desktopInstallScript, /Waggle Desktop/);

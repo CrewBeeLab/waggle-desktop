@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,9 +7,9 @@ import { spawn } from 'node:child_process';
 import electronPath from 'electron';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const mockPort = Number(process.env.WAGGLE_DESKTOP_HARNESS_PORT ?? 18787);
+const configuredMockPort = process.env.WAGGLE_DESKTOP_HARNESS_PORT ? Number(process.env.WAGGLE_DESKTOP_HARNESS_PORT) : 0;
 const debugPort = Number(process.env.WAGGLE_DESKTOP_DEBUG_PORT ?? 19223);
-const baseUrl = `http://127.0.0.1:${mockPort}`;
+let baseUrl = 'http://127.0.0.1:0';
 
 const now = () => new Date().toISOString();
 const projectId = 'project_harness_1';
@@ -23,6 +23,8 @@ const state = {
   sessions: [],
   runs: new Map(),
   decisions: [],
+  sessionRunRequests: [],
+  projectRunRequests: [],
   currentSessionId: sessionId,
 };
 
@@ -91,10 +93,52 @@ const runEvents = () => [
     payload: { summary: 'Collected project context for Agent Harness smoke test.' },
   },
   {
-    id: 'event_harness_tool_read',
+    id: 'event_harness_message_delta_1',
     runId,
     sessionId: state.currentSessionId,
     sequence: 2,
+    type: 'message.delta',
+    timestamp: now(),
+    visibility: 'product',
+    payload: {
+      role: 'assistant',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'I will inspect the project' }] },
+      assistantMessageEvent: { type: 'text_delta', delta: 'I will inspect the project', partial: { content: [{ type: 'text', text: 'I will inspect the project' }] } },
+    },
+  },
+  {
+    id: 'event_harness_message_delta_2',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 3,
+    type: 'message.delta',
+    timestamp: now(),
+    visibility: 'product',
+    payload: {
+      role: 'assistant',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'I will inspect the project and use the governed workspace tools' }] },
+      assistantMessageEvent: { type: 'text_delta', delta: ' and use the governed workspace tools', partial: { content: [{ type: 'text', text: 'I will inspect the project and use the governed workspace tools' }] } },
+    },
+  },
+  {
+    id: 'event_harness_message_delta_3',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 4,
+    type: 'message.delta',
+    timestamp: now(),
+    visibility: 'product',
+    payload: {
+      role: 'assistant',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'I will inspect the project and use the governed workspace tools before proposing changes.' }] },
+      assistantMessageEvent: { type: 'text_delta', delta: ' before proposing changes.', partial: { content: [{ type: 'text', text: 'I will inspect the project and use the governed workspace tools before proposing changes.' }] } },
+    },
+  },
+  {
+    id: 'event_harness_tool_read',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 5,
     type: 'tool.started',
     timestamp: now(),
     visibility: 'dev_console',
@@ -104,7 +148,7 @@ const runEvents = () => [
     id: 'event_harness_confirmation',
     runId,
     sessionId: state.currentSessionId,
-    sequence: 3,
+    sequence: 6,
     type: 'run.waiting_for_confirmation',
     timestamp: now(),
     visibility: 'product',
@@ -142,6 +186,16 @@ const providerSurface = () => ({
     explain: [{ code: 'harness_surface_ready', message: 'Harness provider surface is available.' }],
   },
 });
+
+async function writeServerProfile(userDataDir, url) {
+  const nowValue = now();
+  await mkdir(userDataDir, { recursive: true });
+  await writeFile(path.join(userDataDir, 'server-profiles.json'), JSON.stringify({
+    activeProfileId: 'waggle-desktop-default',
+    profiles: [{ id: 'waggle-desktop-default', label: 'Default Control Plane', baseUrl: url, createdAt: nowValue, updatedAt: nowValue }],
+    tokens: {},
+  }, null, 2), 'utf8');
+}
 
 const modelSurface = () => ({
   runModelSurface: {
@@ -187,7 +241,7 @@ function createMockControlPlane() {
         return json(response, 200, { projectId, artifacts: [{ artifactId: 'artifact_harness_auth', path: changedPath, runId, toolCallId: 'tool_harness_patch' }] });
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/agent-packages`) {
-        return json(response, 200, { packages: [{ packageId: 'pkg_harness_default', displayName: 'Harness Default AgentPackage', version: '1.0.0', status: 'available', mission: 'Exercise OpenCode-style Agent Harness flow.' }] });
+        return json(response, 200, { packages: [{ packageId: 'pkg_harness_default', displayName: 'Harness Default AgentPackage', version: '1.0.0', status: 'available', defaultAgentId: 'default', agents: [{ agentId: 'default', runnable: { default: true, fromRunRequest: true } }], mission: 'Exercise OpenCode-style Agent Harness flow.' }] });
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/sessions`) return json(response, 200, { sessions: state.sessions });
       if (request.method === 'POST' && pathname === `/waggle/v1/projects/${projectId}/sessions`) {
@@ -198,14 +252,17 @@ function createMockControlPlane() {
         return json(response, 200, { session: created });
       }
       if (request.method === 'GET' && pathname.match(new RegExp(`^/waggle/v1/projects/${projectId}/sessions/[^/]+$`))) return json(response, 200, { session: state.sessions[0] ?? sessionView() });
-      if (request.method === 'POST' && pathname.match(new RegExp(`^/waggle/v1/projects/${projectId}/sessions/[^/]+/close$`))) return json(response, 200, { closed: true });
+      if (request.method === 'POST' && pathname.match(new RegExp(`^/waggle/v1/projects/${projectId}/sessions/[^/]+/archive$`))) return json(response, 200, { archived: true });
+      if (request.method === 'POST' && pathname.match(new RegExp(`^/waggle/v1/projects/${projectId}/sessions/[^/]+/close$`))) return json(response, 200, { archived: true, deprecated: 'Use /archive.' });
       if (request.method === 'PATCH' && pathname.match(/^\/waggle\/v1\/sessions\/[^/]+$/)) return json(response, 200, { session: state.sessions[0] ?? sessionView() });
       if (request.method === 'GET' && pathname.match(/^\/waggle\/v1\/sessions\/[^/]+\/runs$/)) return json(response, 200, { runs: state.runs.has(runId) ? [runView()] : [] });
       if (request.method === 'POST' && pathname.match(/^\/waggle\/v1\/sessions\/[^/]+\/runs$/)) {
+        state.sessionRunRequests.push(await readJson(request));
         state.runs.set(runId, runView());
         return json(response, 200, { id: runId, runId, sessionId: state.currentSessionId, status: 'created' });
       }
       if (request.method === 'POST' && pathname === '/waggle/v1/runs') {
+        state.projectRunRequests.push(await readJson(request));
         state.runs.set(runId, runView());
         return json(response, 200, { runId, status: 'created' });
       }
@@ -250,7 +307,15 @@ function createMockControlPlane() {
 
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(mockPort, '127.0.0.1', () => resolve(server));
+    server.listen(configuredMockPort, '127.0.0.1', () => {
+      const address = server.address();
+      if (!address || typeof address === 'string') {
+        reject(new Error('Unable to resolve mock Control Plane port.'));
+        return;
+      }
+      baseUrl = `http://127.0.0.1:${address.port}`;
+      resolve(server);
+    });
   });
 }
 
@@ -314,7 +379,10 @@ class CdpClient {
       returnByValue: true,
       timeout: timeoutMs,
     });
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.text ?? 'Runtime.evaluate failed');
+    if (result.exceptionDetails) {
+      const details = result.exceptionDetails;
+      throw new Error(details.exception?.description ?? details.text ?? 'Runtime.evaluate failed');
+    }
     return result.result?.value;
   }
 
@@ -385,18 +453,20 @@ async function driveHarness(cdp) {
   await call(`await h.waitText('Connected', 20000); await h.waitText('Harness Project', 20000); return true;`);
   await call(`if (!h.textOf().includes('Waggle Agent Workbench')) await h.clickText('Harness Project'); await h.waitText('Waggle Agent Workbench', 20000); await h.waitText('Sessions'); await h.waitText('Files'); await h.waitText('Changes'); return true;`);
   await call(`await h.setTextarea('Explain this project and identify the key entry points. Then propose a minimal safe patch.'); await h.clickSelector('button[title="Start task"]'); return true;`);
-  await call(`await h.waitText('Conversation', 20000); await h.waitText('Action required', 20000); await h.waitText('${changedPath}', 20000); return true;`);
+  await call(`await h.waitText('Conversation', 20000); await h.waitText('I will inspect the project and use the governed workspace tools', 20000); await h.waitText('Action required', 20000); await h.waitText('${changedPath}', 20000); return true;`);
+  await call(`const text = h.textOf(); const phrase = 'I will inspect the project and use the governed workspace tools'; const count = text.split(phrase).length - 1; if (count !== 1) throw new Error('Assistant streaming text repeated full partial content: ' + count + ' -- ' + text.slice(0, 2000)); return true;`);
   await call(`await h.clickText('Review diff'); await h.waitText('Diff', 12000); await h.waitText('${changedPath}', 12000); return true;`);
   await call(`await h.clickText('Approve'); return true;`);
   await call(`await h.clickText('Changes'); await h.waitText('${changedPath}', 12000); await h.clickText('${changedPath}'); await h.waitText('Copy path', 12000); return true;`);
   await call(`await h.clickText('DEV'); await h.waitText('Scope', 12000); await h.clickText('Scope'); await h.waitText('RunPermissionBoundary', 12000); return true;`);
   await call(`await h.clickSelector('button[title="Diagnostics"]'); await h.waitText('Connection & Runtime', 12000); await h.waitText('Harness provider surface', 12000).catch(() => true); return true;`);
-  await call(`await h.clickSelector('a[title="Settings"]'); await h.waitText('Reference Client Configuration', 12000); await h.waitText('MODELS & PROVIDERS', 12000); await h.waitText('OpenCode-style model providers', 12000); return true;`);
+  await call(`await h.clickSelector('a[title="Settings"]'); await h.waitText('Reference Client Configuration', 12000); await h.waitText('MODELS & PROVIDERS', 12000); await h.waitText('Control Plane global configuration', 12000); return true;`);
 }
 
 async function main() {
   const server = await createMockControlPlane();
   const userDataDir = await mkdtemp(path.join(tmpdir(), 'waggle-desktop-harness-'));
+  await writeServerProfile(userDataDir, baseUrl);
   let electron;
   let cdp;
 
@@ -428,6 +498,12 @@ async function main() {
 
     if (!state.decisions.some((decision) => decision.decision === 'approve')) {
       throw new Error('Approval flow did not reach mock Control Plane.');
+    }
+    if (state.sessionRunRequests.length !== 1 || state.projectRunRequests.length !== 0) {
+      throw new Error(`Expected one session-scoped run and no project-scoped runs. sessionRuns=${state.sessionRunRequests.length} projectRuns=${state.projectRunRequests.length}`);
+    }
+    if (state.sessionRunRequests[0]?.modelRequest) {
+      throw new Error('Default composer should not send a renderer-defined modelRequest; Control Plane owns model selection.');
     }
 
     console.log('[harness] desktop Agent Harness smoke test passed');

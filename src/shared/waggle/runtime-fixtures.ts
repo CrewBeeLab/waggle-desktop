@@ -70,7 +70,7 @@ export const fixtureAgentPackages = (): RuntimeAgentPackage[] => [
     displayName: 'Waggle Default Assistant',
     version: 'env',
     status: 'available',
-    mission: 'Low-risk built-in package resolved by the Control Plane when Desktop omits agentPackageId.',
+    mission: 'Low-risk built-in package resolved by the Control Plane when Desktop uses the server default agent.',
     defaultAgentId: 'default',
     runnableAgentIds: ['default'],
     canStartRuns: true,

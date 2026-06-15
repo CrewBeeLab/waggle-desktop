@@ -17,16 +17,22 @@ export const createComposerRunOptions = (input: {
   reasoningEffort: ReasoningEffort;
   sessionId?: string;
   task: string;
-}): CreateWorkbenchRunOptions => ({
-  agentPackageId: input.selectedAgent.agentPackageId,
-  agentId: input.selectedAgent.agentId,
-  teamId: input.selectedAgent.teamId,
-  sessionId: input.sessionId,
-  task: input.task,
-  model: {
-    ...input.selectedModel,
-    baseURL: input.currentProvider?.baseURL,
-    credentialEnvKey: input.currentProvider?.credentialEnvKey,
-  },
-  reasoningEffort: input.reasoningEffort,
-});
+}): CreateWorkbenchRunOptions => {
+  const usesControlPlaneDefault = input.selectedModel.providerId === 'control-plane-default' && input.selectedModel.modelId === 'server-default';
+
+  return {
+    agentPackageId: input.selectedAgent.agentPackageId,
+    agentId: input.selectedAgent.agentId,
+    teamId: input.selectedAgent.teamId,
+    sessionId: input.sessionId,
+    task: input.task,
+    ...(usesControlPlaneDefault ? {} : {
+      model: {
+        ...input.selectedModel,
+        baseURL: input.currentProvider?.baseURL,
+        credentialEnvKey: input.currentProvider?.credentialEnvKey,
+      },
+    }),
+    reasoningEffort: input.reasoningEffort,
+  };
+};

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Check, ChevronDown, Plus, SlidersHorizontal } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
-import { formatSelectedModelLabel, maskCredentialFingerprint, modelProviderKindLabels, type ModelProviderKind, type ModelProviderViewModel } from '@/features/models/model-provider-catalog';
+import { formatSelectedModelLabel, modelProviderKindLabels, type ModelProviderKind } from '@/features/models/model-provider-catalog';
 import { cn } from '@/shared/lib/cn';
 
 export function useSelectedModelLabel() {
@@ -106,7 +106,6 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
 export function ConnectModelProviderDialog() {
   const open = useUIStore((state) => state.connectProviderOpen);
   const setOpen = useUIStore((state) => state.setConnectProviderOpen);
-  const upsertModelProvider = useUIStore((state) => state.upsertModelProvider);
   const [kind, setKind] = useState<ModelProviderKind>('openai');
   const [displayName, setDisplayName] = useState('OpenAI');
   const [baseURL, setBaseURL] = useState('https://api.openai.com/v1');
@@ -115,26 +114,8 @@ export function ConnectModelProviderDialog() {
 
   if (!open) return null;
 
-  const providerId = displayName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || kind;
   const saveProvider = () => {
-    const credentialInput = apiKey.trim();
-    const credentialEnvKey = /^[A-Z_][A-Z0-9_]*$/.test(credentialInput) ? credentialInput : undefined;
-    const connected = kind === 'ollama' || Boolean(credentialEnvKey);
-    const provider: ModelProviderViewModel = {
-      id: providerId,
-      name: displayName.trim() || modelProviderKindLabels[kind],
-      kind,
-      status: kind === 'ollama' ? 'local' : connected ? 'connected' : 'missing_key',
-      baseURL: baseURL.trim() || undefined,
-      credentialEnvKey,
-      keyFingerprint: credentialEnvKey ? credentialEnvKey : maskCredentialFingerprint(apiKey),
-      models: [
-        { providerId, modelId: kind === 'ollama' ? 'llama3.1' : 'gpt-5.5', displayName: kind === 'ollama' ? 'llama3.1' : 'GPT-5.5', supportsReasoning: kind !== 'ollama', supportsTools: true, disabled: !connected, disabledReason: connected ? undefined : 'Use an environment variable name so Control Plane can resolve the credential.' },
-        { providerId, modelId: kind === 'ollama' ? 'qwen2.5-coder' : 'gpt-5.5-mini', displayName: kind === 'ollama' ? 'qwen2.5-coder' : 'GPT-5.5 mini', supportsReasoning: false, supportsTools: true, disabled: !connected, disabledReason: connected ? undefined : 'Use an environment variable name so Control Plane can resolve the credential.' },
-      ],
-    };
-    upsertModelProvider(provider);
-    setMessage(connected ? 'Saved. Runtime requests will reference the configured provider/model without exposing raw keys.' : 'Saved as missing key. Enter an environment variable name such as OPENAI_API_KEY to enable runtime use; raw keys are not persisted.');
+    setMessage('Model provider storage must be handled by Waggle Control Plane. This Desktop build will not save API keys or provider definitions in renderer state. Use the server global model configuration until the Control Plane exposes a model settings API.');
     setApiKey('');
   };
 
@@ -143,15 +124,15 @@ export function ConnectModelProviderDialog() {
       <div className="w-full max-w-lg rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5 shadow-2xl">
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-medium text-wg-text-primary">Connect model provider</h2>
-            <p className="mt-1 text-sm text-wg-text-muted">Add an LLM provider for Direct Mode tasks. API keys stay out of ordinary logs and prompt context.</p>
+            <h2 className="text-lg font-medium text-wg-text-primary">Model provider settings</h2>
+            <p className="mt-1 text-sm text-wg-text-muted">Waggle Desktop reads model selection from the Control Plane. API keys must be stored by Waggle backend configuration, not renderer local state.</p>
           </div>
           <button type="button" onClick={() => setOpen(false)} className="text-wg-text-muted hover:text-wg-text-primary">×</button>
         </div>
         <div className="grid gap-3">
           <label className="text-xs text-wg-text-muted">Provider type
             <select value={kind} onChange={(event) => { const next = event.target.value as ModelProviderKind; setKind(next); setDisplayName(modelProviderKindLabels[next]); setBaseURL(next === 'ollama' ? 'http://localhost:11434/v1' : next === 'openai-compatible' ? '' : baseURL); }} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary">
-              {Object.entries(modelProviderKindLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              {Object.entries(modelProviderKindLabels).filter(([id]) => id !== 'control-plane').map(([id, label]) => <option key={id} value={id}>{label}</option>)}
             </select>
           </label>
           <label className="text-xs text-wg-text-muted">Display name
@@ -166,8 +147,8 @@ export function ConnectModelProviderDialog() {
         </div>
         {message && <div className="mt-3 rounded border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-secondary">{message}</div>}
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={() => setMessage('Connection test passed for UI configuration. Runtime credential verification requires Control Plane support.')} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary hover:bg-wg-bg-surface">Test connection</button>
-          <button type="button" onClick={saveProvider} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey hover:bg-wg-honey/15">Save</button>
+          <button type="button" onClick={() => setMessage('Runtime model verification is performed by Waggle Control Plane when a run is created.')} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary hover:bg-wg-bg-surface">Explain</button>
+          <button type="button" onClick={saveProvider} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey hover:bg-wg-honey/15">Use Control Plane config</button>
         </div>
       </div>
     </div>

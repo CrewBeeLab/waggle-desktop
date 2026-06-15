@@ -22,7 +22,14 @@ const userImpactForSurface = (surface: ComposerSendSurface) => (
   surface === 'follow-up' ? 'Message was not sent.' : 'Task was not started.'
 );
 
+const isArchivedSessionMessage = (message: string) => {
+  const normalized = message.toLowerCase();
+  return normalized.includes('session') && (normalized.includes('closed') || normalized.includes('archive') || normalized.includes('unavailable'));
+};
+
 const titleForMessage = (message: string) => {
+  if (isArchivedSessionMessage(message)) return 'Session is archived';
+
   const status = httpStatusFromMessage(message);
 
   if (status === '500') return 'Control Plane request failed: 500 Internal Server Error';
@@ -33,6 +40,10 @@ const titleForMessage = (message: string) => {
 const composerFailureReasonForMessage = (message: string) => {
   const normalized = message.toLowerCase();
   const status = httpStatusFromMessage(message);
+
+  if (isArchivedSessionMessage(message)) {
+    return 'This session is archived and cannot accept new messages.';
+  }
 
   if (status === '500') {
     return 'Run setup failed on the Control Plane.';
@@ -90,7 +101,7 @@ export const describeComposerSendError = (error: unknown, surface: ComposerSendS
     title: titleForMessage(detail),
     reason: composerFailureReasonForMessage(detail),
     userImpact: userImpactForSurface(surface),
-    action: 'Open Diagnostics or check Control Plane logs.',
+    action: isArchivedSessionMessage(detail) ? 'Choose an active session or create a new session.' : 'Open Diagnostics or check Control Plane logs.',
     rawError: detail,
   };
 };

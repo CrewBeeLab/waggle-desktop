@@ -4,8 +4,15 @@ import type { RuntimeServer } from '@/shared/waggle/runtime-models';
 
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 
+const getDesktopApi = () => {
+  if (typeof window === 'undefined') return undefined;
+  return window.waggleDesktop;
+};
+
+const hasDesktopRuntime = () => getDesktopApi() !== undefined;
+
 export const controlPlaneUrlStorageKey = 'waggle.desktop.controlPlaneUrl';
-export const defaultApiBaseUrl = env.VITE_WAGGLE_CONTROL_PLANE_URL || demoServer.url;
+export const defaultApiBaseUrl = hasDesktopRuntime() ? demoServer.url : env.VITE_WAGGLE_CONTROL_PLANE_URL || demoServer.url;
 export const defaultAuthToken = env.VITE_WAGGLE_AUTH_TOKEN || '';
 export const forceFixtureMode = env.VITE_WAGGLE_FIXTURE_MODE === '1';
 
@@ -19,13 +26,9 @@ export const formatControlPlaneConnectionError = (error: unknown, apiBaseUrl: st
   return `${baseMessage} Target: ${apiBaseUrl}. Waggle Control Plane default port is 8787; verify the server is running and health check passes at ${healthUrl}.`;
 };
 
-const getDesktopApi = () => {
-  if (typeof window === 'undefined') return undefined;
-  return window.waggleDesktop;
-};
-
 export const readStoredControlPlaneUrl = () => {
   try {
+    if (hasDesktopRuntime()) return defaultApiBaseUrl;
     return globalThis.localStorage?.getItem(controlPlaneUrlStorageKey) || defaultApiBaseUrl;
   } catch {
     return defaultApiBaseUrl;

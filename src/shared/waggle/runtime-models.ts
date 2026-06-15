@@ -2,6 +2,7 @@ import type { WaggleInteractiveClient } from '@crewbeelab/waggle-sdk/interactive
 import type {
   ClientBootstrapResponse,
   ClientCompatibilityResponse,
+  CreateSessionRunRequest,
   JsonObject,
 } from '@crewbeelab/waggle-sdk/contracts';
 
@@ -124,6 +125,7 @@ export interface CreateWorkbenchRunResult {
 
 export interface CreateProjectSessionOptions {
   agentPackageId?: string;
+  agentId?: string;
   title?: string;
 }
 
@@ -151,7 +153,7 @@ export interface WaggleRuntimeState {
   archiveProject: (projectId: string) => Promise<void>;
   createProjectSession: (projectId: string, options?: CreateProjectSessionOptions) => Promise<string>;
   updateProjectSessionTitle: (projectId: string, sessionId: string, title: string) => Promise<void>;
-  closeProjectSession: (projectId: string, sessionId: string) => Promise<void>;
+  archiveProjectSession: (projectId: string, sessionId: string) => Promise<void>;
   refreshProjects: () => Promise<void>;
   refreshProjectSessions: (projectId?: string) => Promise<void>;
   refreshProjectFiles: (projectId?: string, runId?: string) => Promise<void>;
@@ -162,3 +164,5 @@ export interface WaggleRuntimeState {
   decidePendingAction: (runId: string, confirmationId: string, decision: 'approve' | 'deny') => Promise<void>;
   createWorkbenchRun: (projectId: string, options?: CreateWorkbenchRunOptions) => Promise<CreateWorkbenchRunResult>;
 }
+
+export type RuntimeCreateSessionRunRequest = CreateSessionRunRequest;

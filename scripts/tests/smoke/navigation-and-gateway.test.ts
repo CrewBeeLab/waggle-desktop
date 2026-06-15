@@ -21,7 +21,7 @@ export const verifyNavigationAndGatewaySmoke = async () => {
   assert.match(gateway, /Connect first to open or create real Projects/);
   assert.match(gateway, /liveProjects/);
   assert.match(gateway, /Default Agent/);
-  assert.match(gateway, /Desktop MVP omits agentPackageId and agentId/);
+  assert.match(gateway, /Desktop sends selected agentPackageId and agentId/);
   assert.doesNotMatch(gateway, /session\/sess_2\/run\/run_8A9B1/);
   assert.doesNotMatch(gateway, /Fixture Project/);
   assert.doesNotMatch(gateway, /createWorkbenchRun/);

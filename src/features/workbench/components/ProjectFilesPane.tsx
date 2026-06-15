@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, FileText, GitPullRequest, Plus, RefreshCcw, Search } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useUIStore, type SidebarTab } from '@/app/state/ui-store';
-import { sessionStatusDotClass, sessionStatusLabel } from '@/features/workbench/session-view-model';
 import { cn } from '@/shared/lib/cn';
 import { useWaggleRuntimeStore, type RuntimeSession } from '@/shared/waggle/runtime-store';
 
@@ -29,7 +28,7 @@ export function ProjectFilesPane() {
   const projectChanges = useWaggleRuntimeStore((state) => state.projectChanges);
   const createProjectSession = useWaggleRuntimeStore((state) => state.createProjectSession);
   const updateProjectSessionTitle = useWaggleRuntimeStore((state) => state.updateProjectSessionTitle);
-  const closeProjectSession = useWaggleRuntimeStore((state) => state.closeProjectSession);
+  const archiveProjectSession = useWaggleRuntimeStore((state) => state.archiveProjectSession);
   const refreshProjectSessions = useWaggleRuntimeStore((state) => state.refreshProjectSessions);
   const refreshProjectFiles = useWaggleRuntimeStore((state) => state.refreshProjectFiles);
   const refreshProjectChanges = useWaggleRuntimeStore((state) => state.refreshProjectChanges);
@@ -45,7 +44,7 @@ export function ProjectFilesPane() {
 
   const normalizedQuery = query.trim().toLowerCase();
   const changedPaths = useMemo(() => new Set(projectChanges.changes.map((change) => change.path)), [projectChanges.changes]);
-  const visibleSessions = sessions.filter((session) => !normalizedQuery || session.title.toLowerCase().includes(normalizedQuery) || session.lastMessagePreview?.toLowerCase().includes(normalizedQuery));
+  const visibleSessions = sessions.filter((session) => !normalizedQuery || session.title.toLowerCase().includes(normalizedQuery));
   const visibleFiles = projectFiles.nodes.filter((file) => !normalizedQuery || file.path.toLowerCase().includes(normalizedQuery) || file.label.toLowerCase().includes(normalizedQuery));
   const visibleChanges = projectChanges.changes.filter((change) => !normalizedQuery || change.path.toLowerCase().includes(normalizedQuery) || change.summary.toLowerCase().includes(normalizedQuery));
 
@@ -89,7 +88,7 @@ export function ProjectFilesPane() {
     if (!projectId) return;
     setSessionError(null);
     try {
-      await closeProjectSession(projectId, session.id);
+      await archiveProjectSession(projectId, session.id);
       setSelectedObject({ type: 'project', projectId });
       navigate(`/workbench/${projectId}`);
     } catch (error) {
@@ -155,8 +154,7 @@ export function ProjectFilesPane() {
               <div className="space-y-0.5 p-2">
                 {visibleSessions.map((session) => (
                   <div key={session.id} className={cn('group flex w-full items-center justify-between rounded-md px-3 py-2 text-left transition-colors cursor-pointer hover:bg-wg-bg-surface', selectedSessionId === session.id && 'bg-wg-bg-surface')} onClick={() => openSession(session)}>
-                    <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <span className={cn('h-1.5 w-1.5 flex-shrink-0 rounded-full', sessionStatusDotClass(session))} />
+                    <div className="flex items-center min-w-0 flex-1">
                       <span className={cn('truncate text-[13px]', selectedSessionId === session.id ? 'font-medium text-wg-text-primary' : 'text-wg-text-secondary group-hover:text-wg-text-primary')}>{session.title}</span>
                     </div>
                     <div className="flex shrink-0 items-center opacity-0 group-hover:opacity-100 transition-opacity gap-1">

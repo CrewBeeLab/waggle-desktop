@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { Activity, ChevronDown, ChevronRight, Hexagon, Plus, Search, Settings } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
-import { sessionStatusLabel } from '@/features/workbench/session-view-model';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 export function TopCommandBar() {
@@ -11,7 +10,6 @@ export function TopCommandBar() {
   const selectedSessionId = useUIStore((state) => state.selectedSessionId);
   const selectedRunId = useUIStore((state) => state.selectedRunId);
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
-  const setSessionId = useUIStore((state) => state.setSessionId);
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const setConnectControlPlaneOpen = useUIStore((state) => state.setConnectControlPlaneOpen);
   const developerMode = useUIStore((state) => state.developerMode);
@@ -22,7 +20,7 @@ export function TopCommandBar() {
   const refreshProjectSessions = useWaggleRuntimeStore((state) => state.refreshProjectSessions);
   const createProjectSession = useWaggleRuntimeStore((state) => state.createProjectSession);
   const updateProjectSessionTitle = useWaggleRuntimeStore((state) => state.updateProjectSessionTitle);
-  const closeProjectSession = useWaggleRuntimeStore((state) => state.closeProjectSession);
+  const archiveProjectSession = useWaggleRuntimeStore((state) => state.archiveProjectSession);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const selectedProject = projects.find((project) => project.id === selectedProjectId);
@@ -35,7 +33,7 @@ export function TopCommandBar() {
     }
   }, [refreshProjectSessions, selectedProjectId, server.mode]);
 
-  const openSession = (sessionId: string, runId?: string) => {
+  const openSession = (sessionId: string) => {
     if (!selectedProjectId) return;
     setSessionMenuOpen(false);
     navigate(`/workbench/${selectedProjectId}/session/${sessionId}`);
@@ -56,15 +54,15 @@ export function TopCommandBar() {
     }
   };
 
-  const closeSession = async (sessionId: string) => {
+  const archiveSession = async (sessionId: string) => {
     if (!selectedProjectId) return;
     setSessionError(null);
     try {
-      await closeProjectSession(selectedProjectId, sessionId);
+      await archiveProjectSession(selectedProjectId, sessionId);
       setSelectedObject({ type: 'project', projectId: selectedProjectId });
       navigate(`/workbench/${selectedProjectId}`);
     } catch (error) {
-      setSessionError(error instanceof Error ? error.message : 'Unable to close session.');
+      setSessionError(error instanceof Error ? error.message : 'Unable to archive session.');
       setSessionMenuOpen(true);
     }
   };
@@ -114,17 +112,13 @@ export function TopCommandBar() {
                   <div className="max-h-72 overflow-y-auto">
                     {sessions.length === 0 && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-2 text-xs text-wg-text-muted">No sessions yet. Start a task from the composer.</div>}
                     {sessions.map((session) => (
-                      <button key={session.id} type="button" onClick={() => openSession(session.id, session.runId)} className="group/session flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors hover:bg-wg-bg-surface">
-                        <span className={session.status === 'waiting_approval' ? 'mt-1 h-1.5 w-1.5 rounded-full bg-wg-honey' : 'mt-1 h-1.5 w-1.5 rounded-full bg-wg-success'} />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-wg-text-primary">{session.title}</span>
-                          <span className="block truncate text-wg-text-muted">{sessionStatusLabel(session).toLowerCase()} · {session.updatedAt}</span>
-                        </span>
+                      <button key={session.id} type="button" onClick={() => openSession(session.id)} className="group/session flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors hover:bg-wg-bg-surface">
+                        <span className="min-w-0 flex-1 truncate text-wg-text-primary">{session.title}</span>
                         <span onClick={(event) => { event.stopPropagation(); void renameSession(session.id, session.title); }} className="rounded border border-transparent px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint opacity-0 transition-opacity hover:border-wg-border-default hover:text-wg-text-secondary group-hover/session:opacity-100">
                           Rename
                         </span>
-                        <span onClick={(event) => { event.stopPropagation(); void closeSession(session.id); }} className="rounded border border-transparent px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint opacity-0 transition-opacity hover:border-wg-honey/40 hover:text-wg-honey group-hover/session:opacity-100">
-                          Close
+                        <span onClick={(event) => { event.stopPropagation(); void archiveSession(session.id); }} className="rounded border border-transparent px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint opacity-0 transition-opacity hover:border-wg-honey/40 hover:text-wg-honey group-hover/session:opacity-100">
+                          Archive
                         </span>
                       </button>
                     ))}

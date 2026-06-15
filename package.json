@@ -25,6 +25,8 @@
     "desktop:install": "npm run desktop:install:development",
     "desktop:build-install": "npm run desktop:build-install:development",
     "desktop:start": "npm run desktop:start:development",
+    "desktop:start:current": "powershell -ExecutionPolicy Bypass -File scripts/desktop-start-current.ps1 -StopExisting",
+    "desktop:start:current:preserve": "powershell -ExecutionPolicy Bypass -File scripts/desktop-start-current.ps1 -StopExisting -PreserveState",
     "desktop:build:development": "powershell -ExecutionPolicy Bypass -File scripts/desktop-build.ps1 -Channel development -Platform win",
     "desktop:install:development": "powershell -ExecutionPolicy Bypass -File scripts/desktop-install.ps1 -Channel development",
     "desktop:build-install:development": "powershell -ExecutionPolicy Bypass -File scripts/desktop-build-install.ps1 -Channel development -Platform win -NoLaunchCheck",
@@ -41,7 +43,7 @@
     "test:desktop:harness": "node scripts/desktop-harness-smoke.mjs"
   },
   "dependencies": {
-    "@crewbeelab/waggle-sdk": "^0.8.3",
+    "@crewbeelab/waggle-sdk": "^0.8.4",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
     "clsx": "^2.1.1",

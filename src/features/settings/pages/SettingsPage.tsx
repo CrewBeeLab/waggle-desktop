@@ -147,13 +147,13 @@ export function SettingsPage() {
                 <Cpu size={14} /> Models & Providers
               </h2>
               <p className="max-w-3xl text-sm leading-relaxed text-wg-text-muted">
-                Configure OpenCode-style model providers separately from Waggle capability providers. Current default: <span className="text-wg-text-secondary">{modelLabel}</span>.
+                Model providers and API keys are owned by Waggle Control Plane global configuration. Desktop selects from the backend surface and currently uses: <span className="text-wg-text-secondary">{modelLabel}</span>.
               </p>
             </div>
             <div className="flex items-center gap-2">
               <ModelSelectorPopover />
               <button type="button" onClick={() => setConnectProviderOpen(true)} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15">
-                Connect provider
+                Model settings
               </button>
             </div>
           </div>
@@ -183,8 +183,8 @@ export function SettingsPage() {
           <div className="grid gap-3 md:grid-cols-2">
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
               <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Run default</div>
-              <div className="text-sm font-medium text-wg-text-primary">Control Plane built-in default agent</div>
-              <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">Desktop MVP omits agentPackageId and agentId. The server resolves the default package and root agent, then records the resolved IDs in trace and evidence.</p>
+              <div className="text-sm font-medium text-wg-text-primary">Control Plane default or selected package agent</div>
+              <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">Desktop sends the selected agentPackageId and agentId when provided. If no explicit agent is selected, the server resolves the default package and root agent, then records the resolved IDs in trace and evidence.</p>
             </div>
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
               <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Protocol</div>

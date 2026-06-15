@@ -75,8 +75,11 @@ export const extractRunEventText = (event: RunViewState['events'][number]) => {
   const delta = jsonRecord(payload?.delta);
   const output = jsonRecord(payload?.output);
   const result = jsonRecord(payload?.result);
+  const resultSummary = jsonRecord(payload?.resultSummary);
+  const runtimeResult = jsonRecord(payload?.runtimeResult);
 
   return firstText(
+    payload?.finalText,
     payload?.text,
     payload?.content,
     payload?.delta,
@@ -88,8 +91,12 @@ export const extractRunEventText = (event: RunViewState['events'][number]) => {
     delta?.text,
     output?.content,
     output?.text,
+    output?.finalText,
+    result?.finalText,
     result?.summary,
     result?.content,
+    resultSummary?.finalText,
+    runtimeResult?.finalText,
   );
 };
 

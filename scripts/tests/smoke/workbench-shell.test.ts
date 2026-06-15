@@ -13,11 +13,11 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(projectFilesPane, /New Session/);
   assert.match(projectFilesPane, /createProjectSession/);
   assert.match(projectFilesPane, /updateProjectSessionTitle/);
-  assert.match(projectFilesPane, /closeProjectSession/);
+  assert.match(projectFilesPane, /archiveProjectSession/);
   assert.match(projectFilesPane, /Search files/);
   assert.match(projectFilesPane, /setActiveInspectorTab\(hasChange \? 'diff' : 'file'\)/);
-  assert.match(projectFilesPane, /sessionStatusLabel/);
-  assert.match(projectFilesPane, /sessionStatusDotClass/);
+  assert.doesNotMatch(projectFilesPane, /sessionStatusLabel/);
+  assert.doesNotMatch(projectFilesPane, /sessionStatusDotClass/);
   assert.doesNotMatch(projectFilesPane, /Teams \/ Agents/);
   assert.doesNotMatch(projectFilesPane, /Explorer/);
   assert.doesNotMatch(projectFilesPane, /demoSessions|demoFiles/);
@@ -45,11 +45,13 @@ export const verifyWorkbenchShellSmoke = async () => {
 
   const topCommandBar = await readProjectFile('src/app/layout/TopCommandBar.tsx');
   assert.match(topCommandBar, /sessions\.find/);
-  assert.match(topCommandBar, /sessionStatusLabel/);
+  assert.doesNotMatch(topCommandBar, /sessionStatusLabel/);
   assert.match(topCommandBar, /New Session/);
   assert.match(topCommandBar, /createProjectSession/);
   assert.match(topCommandBar, /updateProjectSessionTitle/);
   assert.match(topCommandBar, /Rename/);
+  assert.match(topCommandBar, /Archive/);
+  assert.doesNotMatch(topCommandBar, />\s*Close\s*</);
   assert.match(topCommandBar, /setConnectControlPlaneOpen/);
   assert.match(topCommandBar, /Disconnected/);
   assert.match(topCommandBar, /Command palette is coming soon/);

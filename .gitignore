@@ -11,3 +11,4 @@ docs/internal/
 *.log
 .env*
 !.env.example
+.local/

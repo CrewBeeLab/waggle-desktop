@@ -144,27 +144,21 @@ const persistModelPreference = (selectedModel: ComposerModelSelection, reasoning
 };
 
 const readModelProviders = (): ModelProviderViewModel[] => {
-  try {
-    const raw = globalThis.localStorage?.getItem(modelProvidersStorageKey);
-    if (!raw) return defaultModelProviders;
-    const parsed = JSON.parse(raw) as ModelProviderViewModel[];
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : defaultModelProviders;
-  } catch (error) {
-    console.debug('Unable to read model providers.', error);
-    return defaultModelProviders;
-  }
+  return defaultModelProviders;
 };
 
-const persistModelProviders = (providers: ModelProviderViewModel[]) => {
+const persistModelProviders = (_providers: ModelProviderViewModel[]) => {
   try {
-    globalThis.localStorage?.setItem(modelProvidersStorageKey, JSON.stringify(providers));
+    globalThis.localStorage?.removeItem(modelProvidersStorageKey);
   } catch (error) {
     console.debug('Unable to persist model providers.', error);
   }
 };
 
 const storedModelPreference = readModelPreference();
-const initialSelectedModel = storedModelPreference.selectedModel ?? { providerId: 'ollama', modelId: 'llama3.1', source: 'global' as const };
+const initialSelectedModel = storedModelPreference.selectedModel?.providerId === 'control-plane-default'
+  ? storedModelPreference.selectedModel
+  : { providerId: 'control-plane-default', modelId: 'server-default', source: 'global' as const };
 const initialReasoningEffort = storedModelPreference.reasoningEffort ?? 'auto';
 
 export const useUIStore = create<UIState>((set) => ({

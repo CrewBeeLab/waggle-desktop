@@ -8,6 +8,7 @@ import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors'
 import { RunErrorNoticePanel } from '@/features/runs/components/RunErrorNoticePanel';
 import { createComposerRunOptions, resolveComposerModel } from '@/features/runs/composer-run-request';
 import { ChatStream } from '@/features/runs/components/ChatStream';
+import type { ChatMessage } from '@/features/runs/components/ChatStream';
 import { ToolCallCard } from '@/features/runs/components/ToolCallCard';
 import { describeComposerSendError, describeLiveRunError, type RunErrorNotice } from '@/features/runs/run-error-view-model';
 import { confirmationId, confirmationPath, confirmationSummary, confirmationToolName, deriveRunLoopSummary, extractRunEventText, humanizeRunEvent, taskStatusLabel } from '@/features/runs/run-view-model';
@@ -40,6 +41,8 @@ export function RunConsolePage() {
   const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
   const [liveRunState, setLiveRunState] = useState<RunViewState | null>(null);
   const [liveRunError, setLiveRunError] = useState<RunErrorNotice | null>(null);
+  const [sessionMessages, setSessionMessages] = useState<ChatMessage[]>([]);
+  const [optimisticMessages, setOptimisticMessages] = useState<ChatMessage[]>([]);
   const [composerText, setComposerText] = useState('');
   const [creatingRun, setCreatingRun] = useState(false);
   const [runActionError, setRunActionError] = useState<RunErrorNotice | string | null>(null);
@@ -50,11 +53,36 @@ export function RunConsolePage() {
   const activeSession = sessions.find((session) => session.id === sessionId);
   const sessionTitle = activeSession?.title ?? 'Current Session';
   const runId = activeSession?.runId;
+  const routeSessionUnavailable = Boolean(sessionId && sessionId !== 'sdk' && sessions.length > 0 && !activeSession);
 
   const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel);
   const runIsActive = Boolean(liveRunState && !liveRunState.completed && !liveRunState.failed && server.mode === 'live');
   const canSubmitFollowUp = (isOffline || Boolean(composerText.trim())) && !creatingRun;
   const runLoopSummary = deriveRunLoopSummary(liveRunState, { disconnected: isOffline, fixture: isFixture, streamError: Boolean(liveRunError) });
+  const visibleMessages = [...sessionMessages, ...optimisticMessages];
+  const hasConversation = Boolean(liveRunState && liveRunState.events.length > 0) || visibleMessages.length > 0;
+
+  const loadSessionMessages = async () => {
+    if (!sessionId || sessionId === 'sdk' || server.mode === 'fixture') {
+      setSessionMessages([]);
+      return;
+    }
+
+    const response = await client.sdk.sessions.messages(sessionId).catch(() => undefined);
+    const responseRecord = response && typeof response === 'object' && !Array.isArray(response) ? response as Record<string, unknown> : undefined;
+    const rawMessages = Array.isArray(responseRecord?.messages) ? responseRecord.messages : [];
+    const messages = rawMessages.flatMap((item): ChatMessage[] => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+      const record = item as Record<string, unknown>;
+      const role = record.role === 'user' || record.role === 'assistant' ? record.role : undefined;
+      const content = typeof record.content === 'string' ? record.content.trim() : '';
+      const metadata = record.metadata && typeof record.metadata === 'object' && !Array.isArray(record.metadata) ? record.metadata as Record<string, unknown> : undefined;
+      const messageRunId = typeof metadata?.runId === 'string' ? metadata.runId : undefined;
+      return role && content ? [{ role, content, runId: messageRunId }] : [];
+    });
+    setSessionMessages(messages);
+    setOptimisticMessages((current) => current.filter((optimistic) => !messages.some((message) => message.role === optimistic.role && (!message.runId || !optimistic.runId || message.runId === optimistic.runId) && (message.content === optimistic.content || optimistic.pending))));
+  };
 
   useEffect(() => {
     setRunId(runId);
@@ -68,6 +96,7 @@ export function RunConsolePage() {
     if (!runId || server.mode === 'fixture') {
       setLiveRunState(null);
       setLiveRunError(null);
+      setOptimisticMessages([]);
       return;
     }
 
@@ -89,6 +118,7 @@ export function RunConsolePage() {
 
           if (state.completed) break;
         }
+        await loadSessionMessages();
       } catch (error) {
         if (!controller.signal.aborted) {
           setLiveRunError(describeLiveRunError(error));
@@ -97,7 +127,11 @@ export function RunConsolePage() {
     })();
 
     return () => controller.abort();
-  }, [client, projectId, refreshPendingActions, refreshProjectChanges, runId, server.mode]);
+  }, [client, projectId, refreshPendingActions, refreshProjectChanges, runId, server.mode, sessionId]);
+
+  useEffect(() => {
+    void loadSessionMessages();
+  }, [sessionId, server.mode]);
 
   useEffect(() => {
     if (!runIsActive) return undefined;
@@ -150,6 +184,10 @@ export function RunConsolePage() {
 
   const createFollowUpRun = async () => {
     if (!projectId || !composerText.trim() || creatingRun) return;
+    if (routeSessionUnavailable) {
+      setRunActionError('This session is archived or unavailable. Choose an active session or create a new one before sending.');
+      return;
+    }
     if (isOffline) {
       setRunActionError('Waggle Control Plane is not connected. Connect before sending tasks.');
       setConnectControlPlaneOpen(true);
@@ -163,6 +201,7 @@ export function RunConsolePage() {
 
     setCreatingRun(true);
     setRunActionError(null);
+    const task = composerText.trim();
     try {
       const nextRunId = await createWorkbenchRun(projectId, createComposerRunOptions({
         selectedAgent,
@@ -170,9 +209,11 @@ export function RunConsolePage() {
         currentProvider,
         reasoningEffort,
         sessionId: sessionId === 'sdk' ? undefined : sessionId,
-        task: composerText,
+        task,
       }));
       setComposerText('');
+      setOptimisticMessages((current) => [...current, { role: 'user', content: task, runId: nextRunId.runId }, { role: 'assistant', content: '', runId: nextRunId.runId, pending: true }]);
+      void loadSessionMessages();
       // No URL change needed since we are staying in the same session
     } catch (error) {
       setRunActionError(describeComposerSendError(error, 'follow-up'));
@@ -253,14 +294,22 @@ export function RunConsolePage() {
         </div>
       )}
 
+      {routeSessionUnavailable && (
+        <div className="border-b border-wg-border-subtle bg-wg-bg-surface px-6 py-3" onClick={(event) => event.stopPropagation()}>
+          <div className="mx-auto w-full max-w-4xl rounded-md border border-wg-honey/30 bg-wg-honey/5 px-3 py-2 text-[12px] text-wg-honey">
+            This session is archived or unavailable. Select an active session from the list, or create a new session.
+          </div>
+        </div>
+      )}
+
       <div className="flex-1 space-y-6 overflow-y-auto scroll-smooth p-6">
-        {liveRunState && liveRunState.events.length > 0 ? (
+        {hasConversation ? (
           <div className="mx-auto w-full max-w-4xl space-y-3">
-            {liveRunState.pendingConfirmations.length > 0 && (
+            {(liveRunState?.pendingConfirmations.length ?? 0) > 0 && (
               <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
                 <div className="mb-3 text-sm font-medium text-wg-text-primary">Action required</div>
                 <div className="space-y-2">
-                  {liveRunState.pendingConfirmations.map((confirmation, index) => {
+                  {liveRunState?.pendingConfirmations.map((confirmation, index) => {
                     const confirmationIdValue = confirmationId(confirmation, index);
                     const path = confirmationPath(confirmation);
                     return (
@@ -286,9 +335,9 @@ export function RunConsolePage() {
             <div className="rounded-md border border-wg-border-subtle bg-wg-bg-surface p-4">
               <div className="mb-4 flex items-center justify-between">
                 <div className="text-[12px] font-medium text-wg-text-primary">Conversation</div>
-                <span className="text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">{taskStatusLabel(liveRunState.status)}</span>
+                <span className="text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">{taskStatusLabel(liveRunState?.status)}</span>
               </div>
-              <ChatStream events={liveRunState.events} developerMode={developerMode} />
+              <ChatStream events={liveRunState?.events ?? []} messages={visibleMessages} developerMode={developerMode} streaming={runIsActive || creatingRun} />
             </div>
           </div>
         ) : isFixture ? (
@@ -353,7 +402,7 @@ export function RunConsolePage() {
             placeholder={isOffline ? 'Draft a task. Connect to send it.' : 'Ask Waggle to…  Use @ to reference files or / for commands.'}
             disabled={creatingRun}
           />
-          <button type="button" onClick={handleComposerAction} disabled={!runIsActive && !canSubmitFollowUp} className={runIsActive ? 'absolute right-3 top-3 rounded-md border border-wg-danger/40 bg-wg-danger/5 p-1.5 text-wg-danger transition-colors hover:bg-wg-danger/10' : isOffline ? 'absolute right-3 top-3 rounded-md border border-wg-danger/40 bg-wg-danger/5 px-3 py-1.5 text-[11px] font-medium text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-50' : 'absolute right-3 top-3 rounded-md border border-wg-border-subtle bg-wg-bg-panel p-1.5 text-wg-text-primary transition-colors hover:bg-wg-border-default disabled:cursor-not-allowed disabled:opacity-50 disabled:text-wg-text-muted'} title={runIsActive ? 'Stop current response' : isOffline ? 'Connect Control Plane' : modelNeedsConnection ? 'Choose or connect a model' : 'Send message'}>
+          <button type="button" onClick={handleComposerAction} disabled={routeSessionUnavailable || (!runIsActive && !canSubmitFollowUp)} className={runIsActive ? 'absolute right-3 top-3 rounded-md border border-wg-danger/40 bg-wg-danger/5 p-1.5 text-wg-danger transition-colors hover:bg-wg-danger/10' : isOffline ? 'absolute right-3 top-3 rounded-md border border-wg-danger/40 bg-wg-danger/5 px-3 py-1.5 text-[11px] font-medium text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-50' : 'absolute right-3 top-3 rounded-md border border-wg-border-subtle bg-wg-bg-panel p-1.5 text-wg-text-primary transition-colors hover:bg-wg-border-default disabled:cursor-not-allowed disabled:opacity-50 disabled:text-wg-text-muted'} title={routeSessionUnavailable ? 'Choose an active session' : runIsActive ? 'Stop current response' : isOffline ? 'Connect Control Plane' : modelNeedsConnection ? 'Choose or connect a model' : 'Send message'}>
             {runIsActive ? <StopCircle size={14} /> : isOffline ? 'Connect' : <Send size={14} />}
           </button>
           <ComposerSelectors />
