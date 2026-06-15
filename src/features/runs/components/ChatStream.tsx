@@ -27,6 +27,21 @@ type ActivityItem = {
 
 const toolTarget = (payload: Record<string, unknown> | undefined) => stringValue(payload?.path) ?? stringValue(payload?.filePath) ?? stringValue(payload?.target) ?? stringValue(record(payload?.input)?.path);
 
+const toolFailureDetail = (payload: Record<string, unknown> | undefined) => {
+  const output = record(payload?.output);
+  const error = record(payload?.error);
+  const details = record(payload?.details);
+  const schemaErrors = Array.isArray(payload?.schemaErrors) ? payload.schemaErrors.filter((item): item is string => typeof item === 'string' && item.trim().length > 0) : [];
+  if (schemaErrors.length > 0) return schemaErrors.join('; ');
+  return stringValue(output?.error)
+    ?? stringValue(output?.message)
+    ?? stringValue(details?.reason)
+    ?? stringValue(details?.status)
+    ?? stringValue(error?.message)
+    ?? stringValue(payload?.error)
+    ?? stringValue(payload?.message);
+};
+
 const textFromContentPart = (part: unknown, developerMode: boolean): string | undefined => {
   const partRecord = record(part);
   if (!partRecord) return stringValue(part);
@@ -137,14 +152,16 @@ export const buildLiveMessages = (events: RunViewState['events'], messages: Chat
   return merged;
 };
 
-const buildActivities = (events: RunViewState['events'], developerMode: boolean): ActivityItem[] => events.flatMap((event) => {
+export const buildActivities = (events: RunViewState['events'], developerMode: boolean): ActivityItem[] => events.flatMap((event) => {
   if (event.kind !== 'run_event') return [];
   const normalizedType = event.type.toLowerCase();
   const isTool = normalizedType.includes('tool') || normalizedType.includes('workspace.') || normalizedType.includes('shell.');
   if (!developerMode && !isTool) return [];
 
   const payload = record(event.payload);
-  const detail = toolTarget(payload) ?? extractRunEventText(event) ?? stringValue(payload?.toolName) ?? stringValue(payload?.name);
+  const detail = normalizedType.includes('failed')
+    ? toolFailureDetail(payload) ?? toolTarget(payload) ?? extractRunEventText(event) ?? stringValue(payload?.toolName) ?? stringValue(payload?.name)
+    : toolTarget(payload) ?? extractRunEventText(event) ?? stringValue(payload?.toolName) ?? stringValue(payload?.name);
   return [{ id: `${event.sequence}:${event.type}`, label: humanizeRunEvent(event.type), detail }];
 });
 

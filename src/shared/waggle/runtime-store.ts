@@ -135,6 +135,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         sessions: [],
         projectFiles: { status: 'idle', nodes: [] },
         projectChanges: { status: 'idle', changes: [] },
+        pendingActions: [],
         agentPackages: fixtureAgentPackages(),
         capabilities: capabilityFromBootstrap(bootstrap, compatibility),
         server: {

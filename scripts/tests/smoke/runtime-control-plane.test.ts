@@ -62,6 +62,7 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.match(runtimeArchitectureSource, /persistControlPlaneConnection\(normalizedUrl, options\?\.authToken, activeDesktopProfileId\)/);
   assert.match(runtimeArchitectureSource, /activeAuthToken = previousAuthToken/);
   assert.match(runtimeArchitectureSource, /projects:\s*\[\]/);
+  assert.match(runtimeStore, /pendingActions:\s*\[\]/);
   assert.match(runtimeArchitectureSource, /Sending requires a live Waggle Control Plane connection/);
   assert.doesNotMatch(runtimeArchitectureSource, /return \{ runId: 'run_8A9B1', sessionId: 'sess_2' \}/);
   assert.match(runtimeArchitectureSource, /Waggle Desktop Direct Mode model selection/);

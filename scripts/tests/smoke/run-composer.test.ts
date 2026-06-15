@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
-import { buildLiveMessages } from '../../../src/features/runs/components/ChatStream.tsx';
+import { buildActivities, buildLiveMessages } from '../../../src/features/runs/components/ChatStream.tsx';
 import { describeComposerSendError, describeLiveRunError } from '../../../src/features/runs/run-error-view-model.ts';
+import { deriveRunLoopSummary } from '../../../src/features/runs/run-view-model.ts';
 import { readProjectFile } from '../helpers/project.ts';
 
 const verifyMessageDeltaStreamingSmoke = () => {
@@ -51,8 +52,62 @@ const verifyMessageDeltaStreamingSmoke = () => {
   assert.doesNotMatch(assistantMessage?.content ?? '', /private reasoning/);
 };
 
+const verifyToolFailureSmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_tool_failed',
+      runId: 'run_tool_failure_smoke',
+      sequence: 1,
+      type: 'tool.call.failed',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: {
+        toolName: 'workspace.artifact.create',
+        output: { error: 'run_workspace_view_required' },
+      },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_tool_schema_failed',
+      runId: 'run_tool_failure_smoke',
+      sequence: 2,
+      type: 'tool.call.failed',
+      timestamp: '2026-01-01T00:00:00.001Z',
+      payload: {
+        toolName: 'workspace.artifact.create',
+        schemaErrors: ['output.artifactId is required', 'output.uri is required', 'output.contentHash is required'],
+      },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_run_succeeded',
+      runId: 'run_tool_failure_smoke',
+      sequence: 3,
+      type: 'run.succeeded',
+      timestamp: '2026-01-01T00:00:00.002Z',
+      payload: {},
+    },
+  ] as unknown as RunViewState['events'];
+  const activities = buildActivities(events, false);
+  assert.equal(activities[0]?.label, 'tool call failed');
+  assert.equal(activities[0]?.detail, 'run_workspace_view_required');
+  assert.equal(activities[1]?.label, 'tool call failed');
+  assert.equal(activities[1]?.detail, 'output.artifactId is required; output.uri is required; output.contentHash is required');
+
+  const summary = deriveRunLoopSummary({
+    events,
+    completed: true,
+    failed: false,
+    lastSequence: 3,
+    pendingConfirmations: [],
+    status: 'succeeded',
+  } as unknown as RunViewState, { disconnected: false, fixture: false, streamError: false });
+  assert.equal(summary.label, 'Tool failed');
+};
+
 export const verifyRunComposerSmoke = async () => {
   verifyMessageDeltaStreamingSmoke();
+  verifyToolFailureSmoke();
 
   const runConsole = await readProjectFile('src/features/runs/pages/RunConsolePage.tsx');
   const runViewModel = await readProjectFile('src/features/runs/run-view-model.ts');
@@ -67,7 +122,9 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(chatStream, /assistantTextFromEvent/);
   assert.match(chatStream, /message_update/);
   assert.match(chatStream, /text_delta/);
+  assert.match(chatStream, /toolFailureDetail/);
   assert.match(chatStream, /Activity · \{activities\.length\}/);
+  assert.match(runConsole, /runLoopSummary\.label/);
   assert.match(runConsole, /Connect Control Plane/);
   assert.match(runConsole, /ComposerSelectors/);
   assert.match(runConsole, /handleComposerAction/);

@@ -265,7 +265,7 @@ export function RunConsolePage() {
             <span className="font-medium text-wg-text-primary">{sessionTitle}</span>
             <span className={needsApproval ? 'flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-honey' : 'flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-text-muted'}>
               <span className={needsApproval ? 'h-1.5 w-1.5 rounded-full bg-wg-honey' : 'h-1.5 w-1.5 rounded-full bg-wg-text-faint'} />
-              {liveRunState ? taskStatusLabel(liveRunState.status) : isOffline ? 'Offline draft' : 'Ready'}
+              {liveRunState ? runLoopSummary.label : isOffline ? 'Offline draft' : 'Ready'}
             </span>
           </div>
           <div className="mt-0.5 text-xs text-wg-text-muted">
@@ -335,7 +335,7 @@ export function RunConsolePage() {
             <div className="rounded-md border border-wg-border-subtle bg-wg-bg-surface p-4">
               <div className="mb-4 flex items-center justify-between">
                 <div className="text-[12px] font-medium text-wg-text-primary">Conversation</div>
-                <span className="text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">{taskStatusLabel(liveRunState?.status)}</span>
+                <span className="text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">{liveRunState ? runLoopSummary.label : taskStatusLabel(liveRunState?.status)}</span>
               </div>
               <ChatStream events={liveRunState?.events ?? []} messages={visibleMessages} developerMode={developerMode} streaming={runIsActive || creatingRun} />
             </div>
