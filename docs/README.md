@@ -1,0 +1,59 @@
+# Waggle Desktop Engineering Docs
+
+This directory is the routing table for build, integration, testing, packaging, and release documentation. Keep this page short; link to task-specific documents instead of duplicating procedures.
+
+## Start here by task
+
+| Task | Canonical document | Purpose |
+| --- | --- | --- |
+| Run the app quickly from the current source tree | [`build-install-implementation.md`](./build-install-implementation.md#1-fast-development-start-current-source) | First-principles local loop: build current code, write a fixed local profile, launch Electron directly. |
+| Decide which checks prove a code change | [`agent-harness-testing.md`](./agent-harness-testing.md) | Static smoke, Electron harness, live Control Plane acceptance. |
+| Map frontend features to required tests | [`frontend-feature-test-matrix.md`](./frontend-feature-test-matrix.md) | Current frontend feature projection, MVP alignment, test-case matrix, and known gaps. |
+| Validate CI, package, release, and artifact behavior | [`cicd.md`](./cicd.md) | GitHub workflows, package scripts, development artifacts, release installers. |
+| Reason about Windows installers and local install scripts | [`build-install-implementation.md`](./build-install-implementation.md) | Build/install/start flows, channel differences, Smart App Control constraints. |
+| Run product-level acceptance scenarios | [`test-cases.md`](./test-cases.md) | Session-first, chat, governance approval, model/tool failure handling. |
+
+## Validation ladder
+
+Use the smallest ladder that proves the change.
+
+| Change type | Minimum validation |
+| --- | --- |
+| Pure docs | `npm test` if smoke tests assert the edited doc/script text; otherwise no build required. |
+| Type-only / renderer logic | `npm run typecheck` + `npm test` |
+| Runtime, model, streaming, IPC, or Electron shell | `npm run typecheck` + `npm test` + `npm run build` + `npm run test:desktop:harness` |
+| Web bundle behavior | Add `npm run build:web` |
+| Real Control Plane/model/provider behavior | Add `node scripts/tests/live-ui-send.mjs` and, when needed, a live tool/model scenario |
+| Packaging/install/release path | Add `npm run desktop:build-install` or the release-channel command documented in `build-install-implementation.md` |
+
+## Two launch paths, one environment contract
+
+Waggle Desktop has two intentionally different launch paths:
+
+1. **Development quick start**: launch the current repository build directly with `npm run desktop:start:current`. This avoids installer/version drift and always points at `http://127.0.0.1:8787` unless explicitly overridden.
+2. **Published install start**: consume CI/CD artifacts or release installers and launch the installed application. This validates packaging, installer behavior, shortcuts, and OS trust policy.
+
+Both paths must honor the same runtime configuration contract:
+
+- Control Plane default URL: `http://127.0.0.1:8787`.
+- Server profiles are stored in the Electron user-data profile for the launch mode.
+- Waggle model config uses OpenCode-like files: `~/.config/waggle/config.json` plus `~/.local/share/waggle/auth.json` for local secret fallback.
+- Config files store only `{env:...}` or `{waggle_auth:...}` references; raw API keys must not enter config, git, traces, evidence, or renderer localStorage.
+
+## Script index
+
+| Script | Use |
+| --- | --- |
+| `npm run dev` | Electron/Vite development server. Useful for UI iteration, not production-path acceptance. |
+| `npm run desktop:start:current` | Preferred local acceptance launch for current source build. Resets `.local/current-desktop-user-data`. |
+| `npm run desktop:start:current:preserve` | Same current-build launch, preserving local Desktop state. |
+| `npm run test:desktop:harness` | Builds Electron, starts a mock Control Plane, drives the real renderer via CDP. |
+| `npm run test:frontend:user-flows` | Same Electron/CDP user-operation functional flow, named from the frontend feature matrix. |
+| `npm run test:frontend:matrix` | Verifies every FE-* frontend test case is documented and mapped to executable code or manual/live steps. |
+| `node scripts/tests/live-ui-send.mjs` | Sends a real UI message through a live Control Plane and verifies SSE deltas. |
+| `npm run ci` | CI parity: typecheck, smoke tests, Electron build, web build. |
+| `npm run desktop:build-install` | Development-channel package/install validation. Does not replace `desktop:start:current` for day-to-day source verification. |
+
+## Maintenance rule
+
+When scripts or runtime contracts change, update exactly one detailed topic document and keep this index as a router. Do not copy full command ladders into every document.

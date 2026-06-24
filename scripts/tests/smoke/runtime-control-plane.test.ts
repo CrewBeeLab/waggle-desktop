@@ -15,6 +15,10 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.ok(demoRunModelSurface.explain.some((item) => item.message.includes('no raw model credential')));
 
   const runtimeStore = await readProjectFile('src/shared/waggle/runtime-store.ts');
+  const desktopApi = await readProjectFile('src/electron/shared/desktop-api.ts');
+  const mainProcess = await readProjectFile('src/electron/main/index.ts');
+  const preload = await readProjectFile('src/electron/preload/index.ts');
+  const waggleModelConfigStore = await readProjectFile('src/electron/main/waggle-model-config-store.ts');
   const runtimeConnection = await readProjectFile('src/shared/waggle/runtime-connection.ts');
   const runtimeFixtures = await readProjectFile('src/shared/waggle/runtime-fixtures.ts');
   const runtimeModels = await readProjectFile('src/shared/waggle/runtime-models.ts');
@@ -46,7 +50,19 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.match(runtimeArchitectureSource, /isRunnableAgentPackage/);
   assert.match(runtimeStore, /resolveAgentPackageIdForSession\(get\(\)\.agentPackages, options\?\.agentPackageId\)/);
   assert.match(runtimeArchitectureSource, /RunModelRequest/);
-  assert.match(runtimeArchitectureSource, /credential:\s*\{\s*type:\s*'env_ref'/);
+  assert.match(runtimeStore, /type:\s*'env_ref'/);
+  assert.match(runtimeStore, /type:\s*'inline_api_key'/);
+  assert.match(runtimeStore, /persist:\s*false/);
+  assert.match(runtimeStore, /waggle_desktop_config/);
+  assert.match(runtimeStore, /waggleConfig\.getAuthKey/);
+  assert.match(desktopApi, /waggleConfig/);
+  assert.match(preload, /waggleConfig:saveModelProvider/);
+  assert.match(mainProcess, /WaggleModelConfigStore/);
+  assert.match(waggleModelConfigStore, /\.config'.*'waggle'.*'config\.json'/s);
+  assert.match(waggleModelConfigStore, /\.local'.*'share'.*'waggle'.*'auth\.json'/s);
+  assert.match(waggleModelConfigStore, /Refusing to write raw API key into Waggle config/);
+  assert.match(waggleModelConfigStore, /\{waggle_auth:\$\{providerId\}\}/);
+  assert.match(waggleModelConfigStore, /\{env:\$\{request\.credential\.envKey\.trim\(\)\}\}/);
   assert.match(runtimeArchitectureSource, /toRunModelReasoningEffort/);
   assert.match(runtimeArchitectureSource, /controlPlaneUrlStorageKey/);
   assert.match(runtimeArchitectureSource, /defaultApiBaseUrl/);

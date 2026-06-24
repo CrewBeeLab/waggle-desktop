@@ -8,10 +8,13 @@ export const verifyNavigationAndGatewaySmoke = async () => {
   assert.match(appRoutes, /readLastWorkbenchSelection/);
   assert.match(appRoutes, /projects\.getSession/);
   assert.match(appRoutes, /path="session\/:sessionId"/);
+  assert.match(appRoutes, /CompatibilityPage/);
+  assert.match(appRoutes, /ProjectSettingsPage/);
+  assert.match(appRoutes, /path="compatibility"/);
+  assert.match(appRoutes, /path="settings" element=\{<ProjectSettingsPage \/>\}/);
   assert.doesNotMatch(appRoutes, /runs\.get/);
   assert.doesNotMatch(appRoutes, /BrowserRouter/);
   assert.doesNotMatch(appRoutes, /ProjectDashboardPage/);
-  assert.doesNotMatch(appRoutes, /ProjectSettingsPage/);
 
   const gateway = await readProjectFile('src/features/projects/pages/GatewayPage.tsx');
   assert.match(gateway, /Waggle Desktop/);
@@ -30,4 +33,12 @@ export const verifyNavigationAndGatewaySmoke = async () => {
   assert.match(app, /lastSelection\.projectId[\s\S]*setTargetPath\('\/start'\)/);
   assert.doesNotMatch(app, /runExists[\s\S]*session\/\$\{lastSelection\.sessionId\}\/run\/\$\{lastSelection\.runId\}/);
   assert.doesNotMatch(app, /sess_2\/run\/run_8A9B1/);
+
+  const projectFilesPane = await readProjectFile('src/features/workbench/components/ProjectFilesPane.tsx');
+  assert.match(projectFilesPane, /Project settings/);
+  assert.match(projectFilesPane, /\/workbench\/\$\{projectId\}\/settings/);
+
+  const settingsPage = await readProjectFile('src/features/settings/pages/SettingsPage.tsx');
+  assert.match(settingsPage, /Open Compatibility Page/);
+  assert.match(settingsPage, /to="\/compatibility"/);
 };

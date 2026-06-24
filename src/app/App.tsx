@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from '@/app/layout/AppShell';
 import { readLastWorkbenchSelection } from '@/app/state/ui-store';
+import { CompatibilityPage } from '@/features/compatibility/pages/CompatibilityPage';
 import { GatewayPage } from '@/features/projects/pages/GatewayPage';
 import { RunConsolePage } from '@/features/runs/pages/RunConsolePage';
 import { SettingsPage } from '@/features/settings/pages/SettingsPage';
 import { EmptyWorkbenchPage } from '@/features/workbench/pages/EmptyWorkbenchPage';
+import { ProjectSettingsPage } from '@/features/workbench/pages/ProjectSettingsPage';
 import { WorkbenchPage } from '@/features/workbench/pages/WorkbenchPage';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
@@ -88,8 +90,10 @@ export default function App() {
           <Route index element={<InitialRedirect />} />
           <Route path="start" element={<GatewayPage />} />
           <Route path="settings" element={<SettingsPage />} />
+          <Route path="compatibility" element={<CompatibilityPage />} />
           <Route path="workbench/:projectId" element={<WorkbenchPage />}>
             <Route index element={<EmptyWorkbenchPage />} />
+            <Route path="settings" element={<ProjectSettingsPage />} />
             <Route path="session/:sessionId" element={<RunConsolePage />} />
           </Route>
         </Route>

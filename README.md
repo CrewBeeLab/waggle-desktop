@@ -1,14 +1,51 @@
 # Waggle Desktop
 
-Waggle Desktop is the reference desktop client and governance console for Waggle. It provides a Project-first UI for inspecting AgentRuns, tool calls, confirmations, RunPermissionBoundaries, trace evidence, and compatibility status.
+Waggle Desktop is the reference desktop client and Direct Mode workbench for Waggle. It provides a Session-first UI for AgentRuns, streaming chat, tool calls, confirmations, RunPermissionBoundaries, evidence, diagnostics, and model configuration.
 
-## Run Locally
+## Start here
 
-**Prerequisites:**  Node.js
+- Full engineering documentation map: [`docs/README.md`](./docs/README.md)
+- Build/install details: [`docs/build-install-implementation.md`](./docs/build-install-implementation.md)
+- Test and integration acceptance: [`docs/agent-harness-testing.md`](./docs/agent-harness-testing.md)
+- CI/CD and release artifacts: [`docs/cicd.md`](./docs/cicd.md)
 
+## Fast local development start
 
-1. Install dependencies:
-   `npm install`
-2. Configure the Waggle Control Plane endpoint in your local environment or in the app settings. If unset, Waggle Desktop uses the default Control Plane URL: `http://127.0.0.1:8787`.
-3. Run the app:
-   `npm run dev`
+Prerequisites: Node.js and a Waggle Control Plane at `http://127.0.0.1:8787` for live integration.
+
+```bash
+npm install
+npm run build
+npm run desktop:start:current
+```
+
+`desktop:start:current` launches the current repository build directly, writes a fixed local server profile for `http://127.0.0.1:8787`, and avoids installer/package version drift. Use this for normal development acceptance.
+
+For Vite/Electron hot iteration only:
+
+```bash
+npm run dev
+```
+
+## Default validation
+
+```bash
+npm run typecheck
+npm test
+npm run build
+npm run build:web
+npm run test:desktop:harness
+```
+
+For live backend acceptance:
+
+```bash
+node scripts/tests/live-ui-send.mjs
+```
+
+## Runtime configuration contract
+
+- Default Control Plane URL: `http://127.0.0.1:8787`.
+- Waggle model config: `~/.config/waggle/config.json`.
+- Local auth fallback: `~/.local/share/waggle/auth.json`.
+- Config stores only `{env:...}` or `{waggle_auth:...}` references; raw API keys must not be committed or written to ordinary metadata.

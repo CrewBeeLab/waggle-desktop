@@ -1,9 +1,36 @@
 import { create } from 'zustand';
 import { defaultModelProviders, type ComposerModelSelection, type ModelProviderViewModel } from '@/features/models/model-provider-catalog';
 
-export type InspectorTab = 'file' | 'diff' | 'approval' | 'activity' | 'scope' | 'trace' | 'evidence' | 'raw' | 'provider';
-export type SidebarTab = 'sessions' | 'files' | 'changes';
+export type InspectorTab =
+  | 'details'
+  | 'approval'
+  | 'changes'
+  | 'developer.providerSurface'
+  | 'developer.boundary'
+  | 'developer.activityLog'
+  | 'developer.auditBundle'
+  | 'developer.raw';
+export type SidebarTab = 'sessions' | 'files' | 'changes' | 'doctor' | 'developer';
 export type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high';
+
+export interface ToolInspectorPreview {
+  label?: string;
+  content?: string;
+  path?: string;
+  lineCount?: number;
+}
+
+export interface ToolInspectorSnapshot {
+  toolCallId: string;
+  toolName: string;
+  title: string;
+  summary: string;
+  target?: string;
+  status: string;
+  durationMs?: number;
+  inputPreview?: ToolInspectorPreview;
+  outputPreview?: ToolInspectorPreview;
+}
 
 export interface ComposerAgentSelection {
   agentId?: string;
@@ -43,6 +70,7 @@ interface UIState {
   selectedSessionId?: string;
   selectedRunId?: string;
   selectedObject: SelectedObject;
+  selectedToolDetail?: ToolInspectorSnapshot;
   modelProviders: ModelProviderViewModel[];
   selectedAgent: ComposerAgentSelection;
   selectedModel: ComposerModelSelection;
@@ -62,10 +90,12 @@ interface UIState {
   setSessionId: (id: string | undefined) => void;
   setRunId: (id: string | undefined) => void;
   setSelectedObject: (obj: SelectedObject) => void;
+  setSelectedToolDetail: (detail: ToolInspectorSnapshot | undefined) => void;
   setSelectedAgent: (agent: ComposerAgentSelection) => void;
   setSelectedModel: (model: ComposerModelSelection) => void;
   setReasoningEffort: (effort: ReasoningEffort) => void;
   upsertModelProvider: (provider: ModelProviderViewModel) => void;
+  refreshModelProvidersFromWaggleConfig: () => Promise<void>;
 }
 
 const developerModeStorageKey = 'waggle.desktop.developerMode';
@@ -147,6 +177,18 @@ const readModelProviders = (): ModelProviderViewModel[] => {
   return defaultModelProviders;
 };
 
+const providerStatusFromCredential = (source: string | undefined, keyFingerprint: string | undefined): ModelProviderViewModel['status'] => {
+  if (source === 'none') return 'local';
+  if (source === 'env') return 'connected';
+  if (source === 'waggle_auth') return keyFingerprint ? 'connected' : 'missing_key';
+  return 'missing_key';
+};
+
+const providerKindFromConfig = (kind: string): ModelProviderViewModel['kind'] => {
+  if (kind === 'openai' || kind === 'anthropic' || kind === 'google' || kind === 'openrouter' || kind === 'github-copilot' || kind === 'ollama' || kind === 'openai-compatible') return kind;
+  return 'openai-compatible';
+};
+
 const persistModelProviders = (_providers: ModelProviderViewModel[]) => {
   try {
     globalThis.localStorage?.removeItem(modelProvidersStorageKey);
@@ -165,7 +207,7 @@ export const useUIStore = create<UIState>((set) => ({
   sidebarCollapsed: false,
   inspectorCollapsed: false,
   developerMode: readDeveloperModePreference(),
-  activeInspectorTab: 'file',
+  activeInspectorTab: 'details',
   activeSidebarTab: 'sessions',
   pendingActionsOpen: false,
   diagnosticsOpen: false,
@@ -176,6 +218,7 @@ export const useUIStore = create<UIState>((set) => ({
   selectedSessionId: undefined,
   selectedRunId: undefined,
   selectedObject: { type: 'none' },
+  selectedToolDetail: undefined,
   modelProviders: readModelProviders(),
   selectedAgent: {},
   selectedModel: initialSelectedModel,
@@ -229,6 +272,7 @@ export const useUIStore = create<UIState>((set) => ({
       } : {}),
     };
   }),
+  setSelectedToolDetail: (selectedToolDetail) => set({ selectedToolDetail }),
   setSelectedAgent: (selectedAgent) => set({ selectedAgent }),
   setSelectedModel: (selectedModel) => set((state) => {
     persistModelPreference(selectedModel, state.reasoningEffort);
@@ -245,4 +289,35 @@ export const useUIStore = create<UIState>((set) => ({
     persistModelProviders(modelProviders);
     return { modelProviders };
   }),
+  refreshModelProvidersFromWaggleConfig: async () => {
+    if (!window.waggleDesktop) return;
+    const waggleConfig = await window.waggleDesktop.waggleConfig.load();
+    const configuredProviders: ModelProviderViewModel[] = waggleConfig.providers.map((provider) => ({
+      id: provider.id,
+      name: provider.name,
+      kind: providerKindFromConfig(provider.kind),
+      status: providerStatusFromCredential(provider.credentialSource, provider.keyFingerprint),
+      baseURL: provider.baseURL,
+      credentialEnvKey: provider.credentialSource === 'env' ? provider.keyFingerprint : undefined,
+      credentialSource: provider.credentialSource,
+      credentialRef: provider.credentialRef,
+      keyFingerprint: provider.keyFingerprint,
+      models: provider.models.map((model) => ({
+        providerId: provider.id,
+        modelId: model.modelId,
+        displayName: model.name ?? model.modelId,
+        supportsReasoning: true,
+        supportsTools: true,
+      })),
+    })).filter((provider) => provider.models.length > 0);
+
+    const configuredModel = waggleConfig.model?.includes('/') ? waggleConfig.model : undefined;
+    const [providerId, modelId] = configuredModel?.split('/') ?? [];
+    set((state) => ({
+      modelProviders: [...defaultModelProviders, ...configuredProviders],
+      ...(providerId && modelId && configuredProviders.some((provider) => provider.id === providerId && provider.models.some((model) => model.modelId === modelId))
+        ? { selectedModel: { providerId, modelId, source: 'global' as const } }
+        : { selectedModel: state.selectedModel }),
+    }));
+  },
 }));

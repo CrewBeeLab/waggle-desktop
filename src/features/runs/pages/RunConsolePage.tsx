@@ -1,8 +1,8 @@
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Send, StopCircle } from 'lucide-react';
-import { useUIStore } from '@/app/state/ui-store';
+import { useUIStore, type ToolInspectorSnapshot } from '@/app/state/ui-store';
 import { useSelectedModelLabel } from '@/features/models/components/ModelProviderControls';
 import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors';
 import { RunErrorNoticePanel } from '@/features/runs/components/RunErrorNoticePanel';
@@ -11,7 +11,7 @@ import { ChatStream } from '@/features/runs/components/ChatStream';
 import type { ChatMessage } from '@/features/runs/components/ChatStream';
 import { ToolCallCard } from '@/features/runs/components/ToolCallCard';
 import { describeComposerSendError, describeLiveRunError, type RunErrorNotice } from '@/features/runs/run-error-view-model';
-import { confirmationId, confirmationPath, confirmationSummary, confirmationToolName, deriveRunLoopSummary, extractRunEventText, humanizeRunEvent, taskStatusLabel } from '@/features/runs/run-view-model';
+import { deriveRunLoopSummary, taskStatusLabel } from '@/features/runs/run-view-model';
 import { demoRunContext } from '@/shared/fixtures/demo-workspace';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
@@ -21,6 +21,7 @@ export function RunConsolePage() {
   const setRunId = useUIStore((state) => state.setRunId);
   const selectedObject = useUIStore((state) => state.selectedObject);
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
+  const setSelectedToolDetail = useUIStore((state) => state.setSelectedToolDetail);
   const setActiveInspectorTab = useUIStore((state) => state.setActiveInspectorTab);
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const setConnectControlPlaneOpen = useUIStore((state) => state.setConnectControlPlaneOpen);
@@ -38,9 +39,14 @@ export function RunConsolePage() {
   const createWorkbenchRun = useWaggleRuntimeStore((state) => state.createWorkbenchRun);
   const refreshPendingActions = useWaggleRuntimeStore((state) => state.refreshPendingActions);
   const refreshProjectChanges = useWaggleRuntimeStore((state) => state.refreshProjectChanges);
+  const projectChanges = useWaggleRuntimeStore((state) => state.projectChanges);
   const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
   const [liveRunState, setLiveRunState] = useState<RunViewState | null>(null);
   const [liveRunError, setLiveRunError] = useState<RunErrorNotice | null>(null);
+  const pendingLiveRunStateRef = useRef<RunViewState | null>(null);
+  const liveRunStateFrameRef = useRef<number | null>(null);
+  const liveRunStateTimerRef = useRef<number | null>(null);
+  const lastLiveRunStateFlushAtRef = useRef(0);
   const [sessionMessages, setSessionMessages] = useState<ChatMessage[]>([]);
   const [optimisticMessages, setOptimisticMessages] = useState<ChatMessage[]>([]);
   const [composerText, setComposerText] = useState('');
@@ -61,6 +67,27 @@ export function RunConsolePage() {
   const runLoopSummary = deriveRunLoopSummary(liveRunState, { disconnected: isOffline, fixture: isFixture, streamError: Boolean(liveRunError) });
   const visibleMessages = [...sessionMessages, ...optimisticMessages];
   const hasConversation = Boolean(liveRunState && liveRunState.events.length > 0) || visibleMessages.length > 0;
+
+  const scheduleLiveRunStateFlush = (state: RunViewState) => {
+    pendingLiveRunStateRef.current = state;
+    if (liveRunStateFrameRef.current !== null || liveRunStateTimerRef.current !== null) return;
+
+    const scheduleFrame = () => {
+      liveRunStateTimerRef.current = null;
+      liveRunStateFrameRef.current = window.requestAnimationFrame(() => {
+        liveRunStateFrameRef.current = null;
+        const nextState = pendingLiveRunStateRef.current;
+        if (nextState) {
+          lastLiveRunStateFlushAtRef.current = performance.now();
+          setLiveRunState(nextState);
+        }
+      });
+    };
+
+    const elapsed = performance.now() - lastLiveRunStateFlushAtRef.current;
+    if (elapsed >= 50) scheduleFrame();
+    else liveRunStateTimerRef.current = window.setTimeout(scheduleFrame, 50 - elapsed);
+  };
 
   const loadSessionMessages = async () => {
     if (!sessionId || sessionId === 'sdk' || server.mode === 'fixture') {
@@ -109,7 +136,7 @@ export function RunConsolePage() {
     void (async () => {
       try {
         for await (const state of client.watchRun(runId, { signal: controller.signal })) {
-          setLiveRunState(state);
+          scheduleLiveRunStateFlush(state);
           setLiveRunError(null);
 
           if (state.pendingConfirmations.length > 0) {
@@ -126,7 +153,17 @@ export function RunConsolePage() {
       }
     })();
 
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (liveRunStateFrameRef.current !== null) {
+        window.cancelAnimationFrame(liveRunStateFrameRef.current);
+        liveRunStateFrameRef.current = null;
+      }
+      if (liveRunStateTimerRef.current !== null) {
+        window.clearTimeout(liveRunStateTimerRef.current);
+        liveRunStateTimerRef.current = null;
+      }
+    };
   }, [client, projectId, refreshPendingActions, refreshProjectChanges, runId, server.mode, sessionId]);
 
   useEffect(() => {
@@ -146,8 +183,9 @@ export function RunConsolePage() {
     return () => window.removeEventListener('keydown', stopOnEscape);
   }, [runIsActive]);
 
-  const selectToolCall = (toolCallId: string) => {
+  const selectToolCall = (toolCallId: string, detail?: ToolInspectorSnapshot) => {
     if (projectId && sessionId && runId) {
+      setSelectedToolDetail(detail);
       setSelectedObject({ type: 'toolCall', projectId, sessionId, runId, toolCallId });
     }
   };
@@ -155,10 +193,21 @@ export function RunConsolePage() {
   const isSelected = (toolCallId: string) => selectedObject.type === 'toolCall' && selectedObject.toolCallId === toolCallId;
 
   const reviewDiff = (path = 'src/middleware/auth.ts') => {
-    setActiveInspectorTab('diff');
+    setActiveInspectorTab('changes');
     if (projectId) {
       setSelectedObject({ type: 'file', projectId, path });
     }
+  };
+
+  const canApproveConfirmation = (_confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => {
+    if (requiredReview === 'none') return true;
+    if (requiredReview === 'command') return Boolean(target && target !== 'pending-change');
+    if (requiredReview === 'diff' || requiredReview === 'file') {
+      if (!target || target === 'pending-change') return false;
+      const relatedChange = projectChanges.changes.find((change) => change.path === target);
+      return Boolean(relatedChange?.diff);
+    }
+    return false;
   };
 
   const decideLiveApproval = async (confirmationId: string, decision: 'approve' | 'deny') => {
@@ -305,39 +354,23 @@ export function RunConsolePage() {
       <div className="flex-1 space-y-6 overflow-y-auto scroll-smooth p-6">
         {hasConversation ? (
           <div className="mx-auto w-full max-w-4xl space-y-3">
-            {(liveRunState?.pendingConfirmations.length ?? 0) > 0 && (
-              <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
-                <div className="mb-3 text-sm font-medium text-wg-text-primary">Action required</div>
-                <div className="space-y-2">
-                  {liveRunState?.pendingConfirmations.map((confirmation, index) => {
-                    const confirmationIdValue = confirmationId(confirmation, index);
-                    const path = confirmationPath(confirmation);
-                    return (
-                      <div key={confirmationIdValue}>
-                        <ToolCallCard
-                          id={confirmationIdValue}
-                          selected={isSelected(confirmationIdValue)}
-                          mode="ask"
-                          toolName={confirmationToolName(confirmation)}
-                          summary={confirmationSummary(confirmation)}
-                          targetLabel={path}
-                          onSelect={selectToolCall}
-                          onReviewDiff={() => reviewDiff(path)}
-                          onApprove={() => void decideLiveApproval(confirmationIdValue, 'approve')}
-                          onDeny={() => void decideLiveApproval(confirmationIdValue, 'deny')}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
             <div className="rounded-md border border-wg-border-subtle bg-wg-bg-surface p-4">
               <div className="mb-4 flex items-center justify-between">
                 <div className="text-[12px] font-medium text-wg-text-primary">Conversation</div>
                 <span className="text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">{liveRunState ? runLoopSummary.label : taskStatusLabel(liveRunState?.status)}</span>
               </div>
-              <ChatStream events={liveRunState?.events ?? []} messages={visibleMessages} developerMode={developerMode} streaming={runIsActive || creatingRun} />
+              <ChatStream
+                events={liveRunState?.events ?? []}
+                messages={visibleMessages}
+                developerMode={developerMode}
+                streaming={runIsActive || creatingRun}
+                pendingConfirmations={liveRunState?.pendingConfirmations ?? []}
+                onSelectTool={selectToolCall}
+                onReviewDiff={reviewDiff}
+                onApproveConfirmation={(id) => void decideLiveApproval(id, 'approve')}
+                onDenyConfirmation={(id) => void decideLiveApproval(id, 'deny')}
+                canApproveConfirmation={canApproveConfirmation}
+              />
             </div>
           </div>
         ) : isFixture ? (

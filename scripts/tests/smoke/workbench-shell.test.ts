@@ -10,12 +10,20 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(projectFilesPane, /Sessions/);
   assert.match(projectFilesPane, /Files/);
   assert.match(projectFilesPane, /Changes/);
+  assert.match(projectFilesPane, /Doctor/);
+  assert.match(projectFilesPane, /Developer/);
   assert.match(projectFilesPane, /New Session/);
   assert.match(projectFilesPane, /createProjectSession/);
   assert.match(projectFilesPane, /updateProjectSessionTitle/);
   assert.match(projectFilesPane, /archiveProjectSession/);
   assert.match(projectFilesPane, /Search files/);
-  assert.match(projectFilesPane, /setActiveInspectorTab\(hasChange \? 'diff' : 'file'\)/);
+  assert.match(projectFilesPane, /Workbench activities/);
+  assert.match(projectFilesPane, /refreshDiagnostics/);
+  assert.match(projectFilesPane, /Runtime checks/);
+  assert.match(projectFilesPane, /Developer Mode keeps governance records discoverable/);
+  assert.match(projectFilesPane, /setActiveInspectorTab\(hasChange \? 'changes' : 'details'\)/);
+  assert.match(projectFilesPane, /setDiagnosticsOpen/);
+  assert.match(projectFilesPane, /toggleDeveloperMode/);
   assert.doesNotMatch(projectFilesPane, /sessionStatusLabel/);
   assert.doesNotMatch(projectFilesPane, /sessionStatusDotClass/);
   assert.doesNotMatch(projectFilesPane, /Teams \/ Agents/);
@@ -30,13 +38,15 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(uiStore, /readLastWorkbenchSelection/);
   assert.match(uiStore, /setSessionId/);
   assert.match(uiStore, /setConnectControlPlaneOpen/);
-  assert.match(uiStore, /InspectorTab = 'file' \| 'diff' \| 'approval' \| 'activity' \| 'scope' \| 'trace' \| 'evidence' \| 'raw' \| 'provider'/);
-  assert.match(uiStore, /SidebarTab = 'sessions' \| 'files' \| 'changes'/);
+  assert.match(uiStore, /'developer\.providerSurface'/);
+  assert.match(uiStore, /'developer\.auditBundle'/);
+  assert.match(uiStore, /activeInspectorTab: 'details'/);
+  assert.match(uiStore, /SidebarTab = 'sessions' \| 'files' \| 'changes' \| 'doctor' \| 'developer'/);
   assert.match(uiStore, /activeSidebarTab: 'sessions'/);
   assert.doesNotMatch(uiStore, /ActivityId/);
 
   const appShell = await readProjectFile('src/app/layout/AppShell.tsx');
-  assert.doesNotMatch(appShell, /ActivityRail/);
+  assert.doesNotMatch(appShell, /HomePage/);
 
   const workbenchPage = await readProjectFile('src/features/workbench/pages/WorkbenchPage.tsx');
   assert.match(workbenchPage, /Navigate to="\/start" replace/);

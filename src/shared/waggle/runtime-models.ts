@@ -113,6 +113,8 @@ export interface CreateWorkbenchRunOptions {
     modelId: string;
     baseURL?: string;
     credentialEnvKey?: string;
+    credentialSource?: 'env' | 'waggle_auth' | 'none' | 'unknown' | 'control-plane';
+    credentialRef?: string;
     source?: 'session' | 'project' | 'global';
   };
   reasoningEffort?: 'auto' | 'low' | 'medium' | 'high';

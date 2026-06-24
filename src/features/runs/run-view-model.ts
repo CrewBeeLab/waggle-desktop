@@ -14,7 +14,7 @@ export const humanizeRunEvent = (type: string) => {
   if (normalized.includes('provider') && normalized.includes('surface')) return 'Capability scope prepared';
   if (normalized.includes('boundary')) return 'Scope checked';
   if (normalized.includes('worker')) return 'Worker active';
-  if (normalized.includes('tool') && normalized.includes('started')) return 'Agent used a tool';
+  if (normalized.includes('tool') && normalized.includes('started')) return 'Tool started';
   if (normalized.includes('confirmation')) return 'Approval requested';
   if (normalized.includes('evidence')) return 'Audit updated';
   if (normalized.includes('terminal') || normalized.includes('complete')) return 'Task completed';

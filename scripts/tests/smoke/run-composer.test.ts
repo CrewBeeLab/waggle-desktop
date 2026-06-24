@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import { buildActivities, buildLiveMessages } from '../../../src/features/runs/components/ChatStream.tsx';
+import { AssistantTextStreamBuffer, buildTimelineSegments } from '../../../src/features/runs/timeline-segments.ts';
 import { describeComposerSendError, describeLiveRunError } from '../../../src/features/runs/run-error-view-model.ts';
 import { deriveRunLoopSummary } from '../../../src/features/runs/run-view-model.ts';
 import { readProjectFile } from '../helpers/project.ts';
@@ -105,14 +106,156 @@ const verifyToolFailureSmoke = () => {
   assert.equal(summary.label, 'Tool failed');
 };
 
+const verifyTimelineInterleavingSmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_run_started',
+      runId: 'run_timeline_smoke',
+      sequence: 1,
+      type: 'run.started',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: { input: { task: 'Replace node-fetch' } },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_text_delta_1',
+      runId: 'run_timeline_smoke',
+      sequence: 2,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.001Z',
+      payload: { assistantMessageEvent: { type: 'text_delta', delta: 'I will inspect the file.' } },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_tool_started',
+      runId: 'run_timeline_smoke',
+      sequence: 3,
+      type: 'tool.call.started',
+      timestamp: '2026-01-01T00:00:00.002Z',
+      payload: { toolCallId: 'call_read', toolName: 'workspace.read', input: { path: 'src/middleware/auth.ts' } },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_tool_completed',
+      runId: 'run_timeline_smoke',
+      sequence: 4,
+      type: 'tool.call.completed',
+      timestamp: '2026-01-01T00:00:00.003Z',
+      payload: { toolCallId: 'call_read', toolName: 'workspace.read', output: { lineCount: 145, preview: 'import fetch from "node-fetch";' }, durationMs: 145 },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_text_delta_2',
+      runId: 'run_timeline_smoke',
+      sequence: 5,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.004Z',
+      payload: { assistantMessageEvent: { type: 'text_delta', delta: 'I found the import.' } },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_message_completed',
+      runId: 'run_timeline_smoke',
+      sequence: 6,
+      type: 'message.completed',
+      timestamp: '2026-01-01T00:00:00.005Z',
+      payload: { message: { role: 'assistant', content: 'I found the import. Done.' } },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const timeline = buildTimelineSegments(events, [], false, true);
+  assert.deepEqual(timeline.map((segment) => segment.type), ['user_message', 'assistant_text', 'tool_call', 'assistant_text']);
+  const tool = timeline.find((segment) => segment.type === 'tool_call');
+  assert.equal(tool?.title, 'Read file');
+  assert.equal(tool?.target, 'src/middleware/auth.ts');
+  const assistantSegments = timeline.filter((segment) => segment.type === 'assistant_text');
+  assert.equal(assistantSegments.at(-1)?.text, 'I found the import. Done.');
+  assert.equal(assistantSegments.at(-1)?.streaming, false);
+};
+
+const verifyHistoricalMessagesDoNotHideNewRunSmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_new_run_delta',
+      runId: 'run_new',
+      sequence: 1,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: { assistantMessageEvent: { type: 'text_delta', delta: 'New live output' } },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const timeline = buildTimelineSegments(events, [{ role: 'assistant', content: 'Old answer', runId: 'run_old' }], false, true);
+  assert.ok(timeline.some((segment) => segment.type === 'assistant_text' && segment.runId === 'run_new' && segment.text === 'New live output'));
+};
+
+const verifyStreamBufferSmoke = () => {
+  const buffer = new AssistantTextStreamBuffer();
+  buffer.append('一二三');
+  assert.equal(buffer.shouldFlush(10), false);
+  assert.equal(buffer.shouldFlush(60), true);
+  assert.equal(buffer.flush(60), '一二三');
+  const timedBuffer = new AssistantTextStreamBuffer();
+  timedBuffer.append('短', 1000);
+  assert.equal(timedBuffer.shouldFlush(1010), false);
+  buffer.append('四五六七八九十十一十二十三十四十五十六');
+  assert.equal(buffer.shouldFlush(70), true);
+};
+
+const verifyUserMessageCompletedIsNotAssistantSmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_user_message_completed',
+      runId: 'run_failed_auth_smoke',
+      sequence: 1,
+      type: 'message.completed',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: { type: 'message_end', message: { role: 'user', content: '1' } },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_assistant_auth_failed',
+      runId: 'run_failed_auth_smoke',
+      sequence: 2,
+      type: 'message.completed',
+      timestamp: '2026-01-01T00:00:00.001Z',
+      payload: { type: 'message_end', message: { role: 'assistant', content: [], errorMessage: '401 token expired' } },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_run_failed',
+      runId: 'run_failed_auth_smoke',
+      sequence: 3,
+      type: 'run.failed',
+      timestamp: '2026-01-01T00:00:00.002Z',
+      payload: { error: '401 token expired' },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const messages = buildLiveMessages(events, [
+    { role: 'user', content: '1', runId: 'run_failed_auth_smoke' },
+    { role: 'assistant', content: 'Run failed: 401 token expired', runId: 'run_failed_auth_smoke' },
+  ], false, false);
+  assert.equal(messages.filter((message) => message.role === 'assistant' && message.content === '1').length, 0);
+  assert.equal(messages.filter((message) => message.role === 'assistant' && message.content.includes('401 token expired')).length, 1);
+};
+
 export const verifyRunComposerSmoke = async () => {
   verifyMessageDeltaStreamingSmoke();
   verifyToolFailureSmoke();
+  verifyTimelineInterleavingSmoke();
+  verifyHistoricalMessagesDoNotHideNewRunSmoke();
+  verifyStreamBufferSmoke();
+  verifyUserMessageCompletedIsNotAssistantSmoke();
 
   const runConsole = await readProjectFile('src/features/runs/pages/RunConsolePage.tsx');
   const runViewModel = await readProjectFile('src/features/runs/run-view-model.ts');
   const composerRunRequest = await readProjectFile('src/features/runs/composer-run-request.ts');
   const chatStream = await readProjectFile('src/features/runs/components/ChatStream.tsx');
+  const timelineSegments = await readProjectFile('src/features/runs/timeline-segments.ts');
   assert.match(runConsole, /pendingConfirmations/);
   assert.match(runConsole, /decidePendingAction/);
   assert.match(runConsole, /deriveRunLoopSummary/);
@@ -120,18 +263,39 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runViewModel, /Waiting for your approval/);
   assert.match(runViewModel, /confirmationToolName/);
   assert.match(chatStream, /assistantTextFromEvent/);
-  assert.match(chatStream, /message_update/);
-  assert.match(chatStream, /text_delta/);
+  assert.match(chatStream, /MarkdownText/);
+  assert.match(chatStream, /renderInlineMarkdown/);
+  assert.match(chatStream, /<pre/);
+  assert.match(timelineSegments, /message_update/);
+  assert.match(timelineSegments, /text_delta/);
   assert.match(chatStream, /toolFailureDetail/);
-  assert.match(chatStream, /Activity · \{activities\.length\}/);
+  assert.match(chatStream, /ConversationTimeline/);
+  assert.match(chatStream, /ToolCallSegmentView/);
+  assert.match(chatStream, /requestAnimationFrame/);
+  assert.match(chatStream, /visibleText \?\? ''/);
+  assert.match(chatStream, /canApproveConfirmation/);
+  assert.match(chatStream, /approveDisabledReason/);
+  assert.match(timelineSegments, /AssistantTextStreamBuffer/);
+  assert.match(timelineSegments, /buildTimelineSegments/);
+  assert.match(timelineSegments, /redactText/);
+  assert.match(timelineSegments, /secret\|password\|authorization/);
+  assert.match(timelineSegments, /exitCode/);
+  assert.match(timelineSegments, /stdout/);
+  assert.match(timelineSegments, /additions/);
+  assert.doesNotMatch(chatStream, /Activity · \{activities\.length\}/);
+  assert.doesNotMatch(runViewModel, /Agent used a tool/);
   assert.match(runConsole, /runLoopSummary\.label/);
   assert.match(runConsole, /Connect Control Plane/);
   assert.match(runConsole, /ComposerSelectors/);
   assert.match(runConsole, /handleComposerAction/);
   assert.match(runConsole, /runIsActive/);
   assert.match(runConsole, /optimisticMessages/);
+  assert.match(runConsole, /scheduleLiveRunStateFlush/);
+  assert.match(runConsole, /requestAnimationFrame/);
+  assert.match(runConsole, /canApproveConfirmation/);
+  assert.match(runConsole, /relatedChange\?\.diff/);
   assert.match(runConsole, /streaming=\{runIsActive \|\| creatingRun\}/);
-  assert.match(runConsole, /setActiveInspectorTab\('diff'\)/);
+  assert.match(runConsole, /setActiveInspectorTab\('changes'\)/);
   assert.doesNotMatch(runConsole, /setActiveSidebarTab/);
   assert.match(runConsole, /Choose or connect a model/);
   assert.match(runConsole, /createComposerRunOptions/);
@@ -142,6 +306,8 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(composerRunRequest, /resolveComposerModel/);
   assert.match(composerRunRequest, /createComposerRunOptions/);
   assert.match(composerRunRequest, /credentialEnvKey/);
+  assert.match(composerRunRequest, /credentialSource/);
+  assert.match(composerRunRequest, /credentialRef/);
   assert.doesNotMatch(runConsole, /Connect to a live Waggle Control Plane before sending/);
   assert.match(runConsole, /sendFollowUpOnEnter/);
   assert.match(runConsole, /disabled=\{creatingRun\}/);

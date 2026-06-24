@@ -32,6 +32,7 @@ export const verifyRendererBoundarySmoke = async () => {
     assert.doesNotMatch(source, /@crewbeelab\/waggle-(?:core|runtime)/);
     assert.doesNotMatch(source, /from ['"](?:node:fs|fs)['"]/);
     assert.doesNotMatch(source, /localStorage\.setItem\([^\n)]*token/i);
-    assert.doesNotMatch(source, /apiKey\s*:/);
+    assert.doesNotMatch(source, /localStorage\.setItem\([^\n)]*apiKey/i);
+    assert.doesNotMatch(source, /modelProvidersStorageKey[\s\S]*apiKey/i);
   }
 };

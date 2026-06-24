@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 import { BookOpen, CheckCircle2, Code2, Cpu, Database, KeyRound, Plug, Server, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
 import { ModelSelectorPopover, useSelectedModelLabel } from '@/features/models/components/ModelProviderControls';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 interface DesktopDiagnosticsView {
+  waggleConfigPath?: string;
+  waggleAuthPath?: string;
   secureTokenStore: 'electron-safe-storage' | 'unavailable';
   sidecar: {
     status: 'not_implemented_p0';
@@ -147,7 +150,7 @@ export function SettingsPage() {
                 <Cpu size={14} /> Models & Providers
               </h2>
               <p className="max-w-3xl text-sm leading-relaxed text-wg-text-muted">
-                Model providers and API keys are owned by Waggle Control Plane global configuration. Desktop selects from the backend surface and currently uses: <span className="text-wg-text-secondary">{modelLabel}</span>.
+                Desktop reads and writes Waggle OpenCode-like model config, stores local secrets in Waggle auth fallback, and injects run-scoped credentials. Current model: <span className="text-wg-text-secondary">{modelLabel}</span>.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -169,11 +172,17 @@ export function SettingsPage() {
                 </div>
                 <div className="mt-3 grid gap-1 text-xs text-wg-text-muted">
                   <span>Models: {provider.models.map((model) => model.displayName).join(', ')}</span>
-                  <span>Key: {provider.keyFingerprint ?? (provider.status === 'local' ? 'local / no key' : 'not saved')}</span>
-                </div>
+                <span>Credential: {provider.credentialSource === 'env' ? `env ${provider.keyFingerprint ?? provider.credentialEnvKey}` : provider.credentialSource === 'waggle_auth' ? `local auth ${provider.keyFingerprint ?? 'missing key'}` : provider.keyFingerprint ?? (provider.status === 'local' ? 'local / no key' : 'not saved')}</span>
               </div>
-            ))}
+            </div>
+          ))}
           </div>
+          {diagnostics?.waggleConfigPath && (
+            <div className="mt-3 rounded border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-[11px] text-wg-text-muted">
+              Config: <span className="font-mono text-wg-text-secondary">{diagnostics.waggleConfigPath}</span><br />
+              Local auth fallback: <span className="font-mono text-wg-text-secondary">{diagnostics.waggleAuthPath}</span>
+            </div>
+          )}
         </section>
 
         <section className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5">
@@ -271,6 +280,9 @@ export function SettingsPage() {
             <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
               Open Connection & Runtime Drawer
             </button>
+            <Link to="/compatibility" className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
+              Open Compatibility Page
+            </Link>
           </div>
           {developerMode ? (
             <pre className="overflow-x-auto rounded border border-wg-border-subtle bg-wg-bg-app p-3 font-mono text-[10px] leading-relaxed text-wg-text-secondary">

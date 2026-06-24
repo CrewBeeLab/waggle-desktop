@@ -18,6 +18,11 @@ const desktopApi: WaggleDesktopAPI = {
     get: (profileId) => ipcRenderer.invoke('secureToken:get', profileId),
     clear: (profileId) => ipcRenderer.invoke('secureToken:clear', profileId),
   },
+  waggleConfig: {
+    load: () => ipcRenderer.invoke('waggleConfig:load'),
+    saveModelProvider: (request) => ipcRenderer.invoke('waggleConfig:saveModelProvider', request),
+    getAuthKey: (providerId) => ipcRenderer.invoke('waggleConfig:getAuthKey', providerId),
+  },
   dialog: {
     openDirectory: () => ipcRenderer.invoke('dialog:openDirectory'),
     saveFile: (options) => ipcRenderer.invoke('dialog:saveFile', options),

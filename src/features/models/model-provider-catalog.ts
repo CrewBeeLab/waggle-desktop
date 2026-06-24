@@ -18,6 +18,8 @@ export interface ModelProviderViewModel {
   status: ModelProviderStatus;
   baseURL?: string;
   credentialEnvKey?: string;
+  credentialSource?: 'control-plane' | 'env' | 'waggle_auth' | 'none' | 'unknown';
+  credentialRef?: string;
   keyFingerprint?: string;
   models: ModelViewModel[];
 }

@@ -1,4 +1,5 @@
 import { verifyBuildAndPackagingSmoke } from './smoke/build-and-packaging.test.ts';
+import { verifyFrontendFeatureMatrix } from './smoke/frontend-feature-matrix.test.ts';
 import { verifyInspectorAndModelSurfacesSmoke } from './smoke/inspector-and-model-surfaces.test.ts';
 import { verifyNavigationAndGatewaySmoke } from './smoke/navigation-and-gateway.test.ts';
 import { verifyRendererBoundarySmoke } from './smoke/renderer-boundaries.test.ts';
@@ -7,6 +8,7 @@ import { verifyRuntimeControlPlaneSmoke } from './smoke/runtime-control-plane.te
 import { verifyWorkbenchShellSmoke } from './smoke/workbench-shell.test.ts';
 
 await verifyBuildAndPackagingSmoke();
+await verifyFrontendFeatureMatrix();
 await verifyRuntimeControlPlaneSmoke();
 await verifyWorkbenchShellSmoke();
 await verifyRunComposerSmoke();

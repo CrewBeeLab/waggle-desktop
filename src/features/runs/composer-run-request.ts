@@ -31,6 +31,8 @@ export const createComposerRunOptions = (input: {
         ...input.selectedModel,
         baseURL: input.currentProvider?.baseURL,
         credentialEnvKey: input.currentProvider?.credentialEnvKey,
+        credentialSource: input.currentProvider?.credentialSource,
+        credentialRef: input.currentProvider?.credentialRef,
       },
     }),
     reasoningEffort: input.reasoningEffort,

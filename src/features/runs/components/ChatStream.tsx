@@ -1,16 +1,30 @@
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
-import { extractRunEventText, humanizeRunEvent } from '../run-view-model';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, FileText, GitPullRequest, ShieldQuestion, Terminal, X } from 'lucide-react';
+import type { ToolInspectorSnapshot } from '@/app/state/ui-store';
+import { cn } from '@/shared/lib/cn';
+import {
+  AssistantTextStreamBuffer,
+  assistantTextFromEvent,
+  buildTimelineSegments,
+  toolFailureDetail,
+  type TimelineSegment,
+  type ToolCallSegment,
+} from '@/features/runs/timeline-segments';
+import { confirmationId, confirmationPath, confirmationSummary, confirmationToolName } from '@/features/runs/run-view-model';
 
 type ChatStreamProps = {
   events: RunViewState['events'];
   messages?: ChatMessage[];
   developerMode: boolean;
   streaming?: boolean;
+  pendingConfirmations?: unknown[];
+  onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void;
+  onReviewDiff?: (path?: string) => void;
+  onApproveConfirmation?: (confirmationId: string) => void;
+  onDenyConfirmation?: (confirmationId: string) => void;
+  canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean;
 };
-
-const record = (value: unknown): Record<string, unknown> | undefined => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined);
-const stringValue = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
-const rawStringValue = (value: unknown) => (typeof value === 'string' && value.length > 0 ? value : undefined);
 
 export type ChatMessage = {
   role: 'user' | 'assistant';
@@ -25,92 +39,7 @@ type ActivityItem = {
   detail?: string;
 };
 
-const toolTarget = (payload: Record<string, unknown> | undefined) => stringValue(payload?.path) ?? stringValue(payload?.filePath) ?? stringValue(payload?.target) ?? stringValue(record(payload?.input)?.path);
-
-const toolFailureDetail = (payload: Record<string, unknown> | undefined) => {
-  const output = record(payload?.output);
-  const error = record(payload?.error);
-  const details = record(payload?.details);
-  const schemaErrors = Array.isArray(payload?.schemaErrors) ? payload.schemaErrors.filter((item): item is string => typeof item === 'string' && item.trim().length > 0) : [];
-  if (schemaErrors.length > 0) return schemaErrors.join('; ');
-  return stringValue(output?.error)
-    ?? stringValue(output?.message)
-    ?? stringValue(details?.reason)
-    ?? stringValue(details?.status)
-    ?? stringValue(error?.message)
-    ?? stringValue(payload?.error)
-    ?? stringValue(payload?.message);
-};
-
-const textFromContentPart = (part: unknown, developerMode: boolean): string | undefined => {
-  const partRecord = record(part);
-  if (!partRecord) return stringValue(part);
-  const type = stringValue(partRecord.type)?.toLowerCase();
-  if (type === 'thinking' && !developerMode) return undefined;
-  return stringValue(partRecord.text) ?? (developerMode ? stringValue(partRecord.thinking) : undefined);
-};
-
-const textFromMessageLike = (value: unknown, developerMode: boolean): string | undefined => {
-  const direct = stringValue(value);
-  if (direct) return direct;
-  if (Array.isArray(value)) {
-    const text = value.flatMap((part) => textFromContentPart(part, developerMode) ?? []).join('');
-    return text.trim() || undefined;
-  }
-  const valueRecord = record(value);
-  if (!valueRecord) return undefined;
-  return textFromMessageLike(valueRecord.content, developerMode)
-    ?? textFromMessageLike(valueRecord.text, developerMode)
-    ?? textFromMessageLike(valueRecord.delta, developerMode)
-    ?? textFromMessageLike(valueRecord.partial, developerMode);
-};
-
-const assistantTextFromEvent = (event: RunViewState['events'][number], developerMode: boolean): string => {
-  if (event.kind !== 'run_event') return '';
-  const type = event.type.toLowerCase();
-  const payload = record(event.payload);
-  const assistantMessageEvent = record(payload?.assistantMessageEvent);
-
-  if (type === 'message.delta') {
-    const deltaType = stringValue(assistantMessageEvent?.type)?.toLowerCase();
-    if (deltaType === 'text_delta') return rawStringValue(assistantMessageEvent?.delta) ?? rawStringValue(payload?.delta) ?? '';
-    if (!assistantMessageEvent && rawStringValue(payload?.delta)) return rawStringValue(payload?.delta) ?? '';
-    return '';
-  }
-
-  const candidates = [
-    payload?.finalText,
-    payload?.content,
-    payload?.text,
-    payload?.delta,
-    record(payload?.message),
-    record(payload?.partial),
-    record(payload?.output),
-    record(payload?.result),
-    record(payload?.resultSummary),
-    record(payload?.runtimeResult),
-    record(assistantMessageEvent?.partial),
-    assistantMessageEvent?.delta,
-  ];
-  const shouldShow = type.includes('message')
-    || type.includes('delta')
-    || type.includes('assistant')
-    || type === 'run.succeeded'
-    || type === 'run.completed';
-  if (!shouldShow) return '';
-  for (const candidate of candidates) {
-    const text = textFromMessageLike(candidate, developerMode);
-    if (text) return text;
-  }
-  return extractRunEventText(event);
-};
-
-const taskFromEvent = (event: RunViewState['events'][number]) => {
-  if (event.kind !== 'run_event' || event.type !== 'run.started') return undefined;
-  const payload = record(event.payload);
-  const input = record(payload?.input);
-  return stringValue(input?.task);
-};
+const record = (value: unknown): Record<string, unknown> | undefined => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined);
 
 const sameMessage = (left: ChatMessage, right: ChatMessage) => left.role === right.role && left.content === right.content && (left.runId === undefined || right.runId === undefined || left.runId === right.runId);
 
@@ -121,117 +50,180 @@ const appendIfMissing = (messages: ChatMessage[], message: ChatMessage) => {
 
 export const buildLiveMessages = (events: RunViewState['events'], messages: ChatMessage[], developerMode: boolean, streaming: boolean): ChatMessage[] => {
   const merged = [...messages];
-  const runId = events.find((event) => event.kind === 'run_event')?.runId;
-  const eventTask = events.map(taskFromEvent).find(Boolean);
-  if (eventTask) appendIfMissing(merged, { role: 'user', content: eventTask, runId });
-
-  let assistantText = '';
-  for (const event of events) {
-    if (event.kind !== 'run_event') continue;
-    const text = assistantTextFromEvent(event, developerMode);
-    if (!text) continue;
-    const type = event.type.toLowerCase();
-    if (type.includes('message_update') || type === 'message.completed' || type === 'run.succeeded' || type === 'run.completed') {
-      assistantText = text;
-    } else if (type.includes('delta')) {
-      assistantText += text;
-    } else {
-      assistantText = assistantText ? `${assistantText}\n${text}` : text;
-    }
-  }
-
-  if (assistantText.trim()) {
-    for (let index = merged.length - 1; index >= 0; index -= 1) {
-      const message = merged[index];
-      if (message?.pending && message.role === 'assistant' && (runId === undefined || message.runId === runId)) merged.splice(index, 1);
-    }
-    appendIfMissing(merged, { role: 'assistant', content: assistantText.trim(), runId });
-  } else if (streaming && runId && !merged.some((message) => message.role === 'assistant' && message.runId === runId)) {
-    appendIfMissing(merged, { role: 'assistant', content: '', runId, pending: true });
+  const timeline = buildTimelineSegments(events, messages, developerMode, streaming);
+  for (const segment of timeline) {
+    if (segment.type === 'user_message') appendIfMissing(merged, { role: 'user', content: segment.text, runId: segment.runId });
+    if (segment.type === 'assistant_text') appendIfMissing(merged, { role: 'assistant', content: segment.text, runId: segment.runId, pending: segment.streaming && !segment.text });
   }
   return merged;
 };
 
-export const buildActivities = (events: RunViewState['events'], developerMode: boolean): ActivityItem[] => events.flatMap((event) => {
-  if (event.kind !== 'run_event') return [];
-  const normalizedType = event.type.toLowerCase();
-  const isTool = normalizedType.includes('tool') || normalizedType.includes('workspace.') || normalizedType.includes('shell.');
-  if (!developerMode && !isTool) return [];
+export const buildActivities = (events: RunViewState['events'], developerMode: boolean): ActivityItem[] => {
+  const timeline = buildTimelineSegments(events, [], developerMode, false);
+  return timeline.flatMap((segment) => {
+    if (segment.type !== 'tool_call') return [];
+    return [{ id: segment.id, label: segment.status === 'failed' ? 'tool call failed' : segment.title, detail: segment.status === 'failed' ? segment.summary : segment.target ?? segment.summary }];
+  });
+};
 
-  const payload = record(event.payload);
-  const detail = normalizedType.includes('failed')
-    ? toolFailureDetail(payload) ?? toolTarget(payload) ?? extractRunEventText(event) ?? stringValue(payload?.toolName) ?? stringValue(payload?.name)
-    : toolTarget(payload) ?? extractRunEventText(event) ?? stringValue(payload?.toolName) ?? stringValue(payload?.name);
-  return [{ id: `${event.sequence}:${event.type}`, label: humanizeRunEvent(event.type), detail }];
-});
+const useBufferedTimeline = (segments: TimelineSegment[]) => {
+  const buffersRef = useRef(new Map<string, { buffer: AssistantTextStreamBuffer; sourceText: string }>());
+  const [visibleText, setVisibleText] = useState<Record<string, string>>({});
 
-export function ChatStream({ events, messages = [], developerMode, streaming = false }: ChatStreamProps) {
-  const activities = buildActivities(events, developerMode);
-  const liveMessages = buildLiveMessages(events, messages, developerMode, streaming);
+  useEffect(() => {
+    let cancelled = false;
+    let frame: number | undefined;
 
-  if (liveMessages.length > 0) {
-    return (
-      <div className="space-y-6">
-        {liveMessages.map((message, index) => (
-          <div key={`${message.runId ?? 'message'}:${index}`}>
-            <ChatBubble role={message.role} text={message.content} muted={message.pending ? 'Thinking…' : undefined} streaming={message.pending || (streaming && message.role === 'assistant' && index === liveMessages.length - 1)} />
-          </div>
-        ))}
-        <ActivityList activities={activities} developerMode={developerMode} />
-      </div>
-    );
-  }
+    const flush = (now: number) => {
+      if (cancelled) return;
+      const updates: Record<string, string> = {};
 
-  const blocks: { role: 'user' | 'assistant'; text: string; input?: string }[] = [];
-  let currentBlock: { role: 'assistant'; text: string } | null = null;
+      for (const segment of segments) {
+        if (segment.type !== 'assistant_text') continue;
+        const existing = buffersRef.current.get(segment.id);
+        if (!segment.streaming) {
+          buffersRef.current.set(segment.id, { buffer: new AssistantTextStreamBuffer(), sourceText: segment.text });
+          updates[segment.id] = segment.text;
+          continue;
+        }
 
-  for (const event of events) {
-    if (event.kind !== 'run_event') continue;
-    
-    const payload = record(event.payload);
-    const input = record(payload?.input);
-    const task = typeof input?.task === 'string' ? input.task : undefined;
-    const isUser = event.type === 'run.started' && task;
-
-    if (isUser) {
-      if (currentBlock) blocks.push(currentBlock);
-      blocks.push({ role: 'user', input: task, text: '' });
-      currentBlock = null;
-    } else {
-      if (!currentBlock) {
-        currentBlock = { role: 'assistant', text: '' };
+        const entry = existing ?? { buffer: new AssistantTextStreamBuffer(), sourceText: '' };
+        if (!existing) buffersRef.current.set(segment.id, entry);
+        const delta = segment.text.startsWith(entry.sourceText) ? segment.text.slice(entry.sourceText.length) : segment.text;
+        entry.sourceText = segment.text;
+        if (delta) entry.buffer.append(delta, now);
+        if (entry.buffer.shouldFlush(now)) updates[segment.id] = entry.buffer.flush(now);
       }
-      
-      const text = extractRunEventText(event);
-      const shouldShowEventText = developerMode || (!event.type.includes('tool') && !event.type.includes('confirmation') && !event.type.includes('context') && !event.type.includes('provider') && !event.type.includes('permission'));
-      if (text && shouldShowEventText) {
-        currentBlock.text += (currentBlock.text ? '\n' : '') + text;
+
+      if (Object.keys(updates).length > 0) {
+        setVisibleText((current) => ({ ...current, ...updates }));
       }
-    }
+    };
+
+    const fallbackTimer = window.setTimeout(() => flush(performance.now()), 80);
+    frame = window.requestAnimationFrame(flush);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(fallbackTimer);
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+    };
+  }, [segments]);
+
+  return visibleText;
+};
+
+export function ChatStream({ events, messages = [], developerMode, streaming = false, pendingConfirmations = [], onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation }: ChatStreamProps) {
+  const segments = useMemo(() => buildTimelineSegments(events, messages, developerMode, streaming), [developerMode, events, messages, streaming]);
+  const visibleText = useBufferedTimeline(segments);
+
+  if (segments.length === 0) {
+    return <div className="text-[12px] text-wg-text-muted">Waiting for the first timeline event.</div>;
   }
-  if (currentBlock) blocks.push(currentBlock);
 
   return (
-    <div className="space-y-6">
-      {blocks.map((block, idx) => (
-        <div key={idx}>
-          <ChatBubble role={block.role} text={block.role === 'user' ? block.input ?? '' : block.text} muted={block.role === 'assistant' && (!block.text || developerMode) ? 'Thinking…' : undefined} streaming={streaming && block.role === 'assistant' && idx === blocks.length - 1} />
+    <ConversationTimeline
+      segments={segments}
+      visibleText={visibleText}
+      developerMode={developerMode}
+      onSelectTool={onSelectTool}
+      onReviewDiff={onReviewDiff}
+      pendingConfirmations={pendingConfirmations}
+      onApproveConfirmation={onApproveConfirmation}
+      onDenyConfirmation={onDenyConfirmation}
+      canApproveConfirmation={canApproveConfirmation}
+    />
+  );
+}
+
+function ConversationTimeline({ segments, visibleText, developerMode, pendingConfirmations, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation }: { segments: TimelineSegment[]; visibleText: Record<string, string>; developerMode: boolean; pendingConfirmations: unknown[]; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string) => void; onApproveConfirmation?: (confirmationId: string) => void; onDenyConfirmation?: (confirmationId: string) => void; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean }) {
+  const existingApprovals = new Set(segments.flatMap((segment) => segment.type === 'approval' ? [segment.confirmationId] : []));
+  const inlinePendingConfirmations = pendingConfirmations
+    .map((confirmation, index) => ({
+      id: confirmationId(confirmation, index),
+      title: confirmationToolName(confirmation).toLowerCase().includes('shell') ? 'Approve command?' : 'Approve file modification?',
+      reason: confirmationSummary(confirmation),
+      target: confirmationPath(confirmation),
+      requiredReview: confirmationToolName(confirmation).toLowerCase().includes('shell') ? 'command' as const : 'diff' as const,
+    }))
+    .filter((confirmation) => !existingApprovals.has(confirmation.id));
+
+  return (
+    <div className="space-y-5">
+      {segments.map((segment) => (
+        <TimelineSegmentView
+          key={segment.id}
+          segment={segment}
+          visibleText={visibleText[segment.id]}
+          developerMode={developerMode}
+          onSelectTool={onSelectTool}
+          onReviewDiff={onReviewDiff}
+          onApproveConfirmation={onApproveConfirmation}
+          onDenyConfirmation={onDenyConfirmation}
+          canApproveConfirmation={canApproveConfirmation}
+        />
+      ))}
+      {inlinePendingConfirmations.map((confirmation) => (
+        <div key={confirmation.id}>
+          <ApprovalSegmentView
+            title={confirmation.title}
+            reason={confirmation.reason}
+            target={confirmation.target}
+            reviewLabel={confirmation.requiredReview === 'command' ? 'Review command' : 'Review diff'}
+            onReview={() => onReviewDiff?.(confirmation.target)}
+            canApprove={canApproveConfirmation?.(confirmation.id, confirmation.target, confirmation.requiredReview) ?? true}
+            approveDisabledReason={confirmation.requiredReview === 'diff' ? 'Diff is not ready yet.' : 'Review details are not ready yet.'}
+            onApprove={() => onApproveConfirmation?.(confirmation.id)}
+            onDeny={() => onDenyConfirmation?.(confirmation.id)}
+          />
         </div>
       ))}
-      <ActivityList activities={activities} developerMode={developerMode} />
     </div>
   );
 }
 
-function ChatBubble({ role, text, muted, streaming }: { role: 'user' | 'assistant'; text: string; muted?: string; streaming?: boolean }) {
+const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visibleText, developerMode, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation }: { segment: TimelineSegment; visibleText?: string; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string) => void; onApproveConfirmation?: (confirmationId: string) => void; onDenyConfirmation?: (confirmationId: string) => void; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean }) {
+  if (segment.type === 'user_message') return <ChatBubble role="user" text={segment.text} />;
+  if (segment.type === 'assistant_text') {
+    const displayText = segment.streaming ? visibleText ?? '' : segment.text;
+    return <ChatBubble role="assistant" text={displayText} muted={!displayText ? 'Thinking…' : undefined} streaming={segment.streaming} stableMarkdown={segment.renderMode === 'markdown_stable'} />;
+  }
+  if (segment.type === 'tool_call') return <ToolCallSegmentView segment={segment} developerMode={developerMode} onSelectTool={onSelectTool} onReviewDiff={onReviewDiff} />;
+  if (segment.type === 'approval') {
+    return (
+      <ApprovalSegmentView
+        title={segment.title}
+        reason={segment.reason}
+        target={segment.target}
+        reviewLabel={segment.requiredReview === 'command' ? 'Review command' : 'Review diff'}
+        onReview={() => onReviewDiff?.(segment.target)}
+        canApprove={canApproveConfirmation?.(segment.confirmationId, segment.target, segment.requiredReview ?? 'none') ?? true}
+        approveDisabledReason={segment.requiredReview === 'diff' ? 'Diff is not ready yet.' : 'Review details are not ready yet.'}
+        onApprove={() => onApproveConfirmation?.(segment.confirmationId)}
+        onDeny={() => onDenyConfirmation?.(segment.confirmationId)}
+      />
+    );
+  }
+  return (
+    <div className="ml-10 rounded-md border border-wg-danger/30 bg-wg-danger/5 p-3 text-[12px] text-wg-danger">
+      <div className="font-medium">{segment.title}</div>
+      <div className="mt-1 text-wg-danger/80">{segment.detail}</div>
+    </div>
+  );
+});
+
+function ChatBubble({ role, text, muted, streaming, stableMarkdown = true }: { role: 'user' | 'assistant'; text: string; muted?: string; streaming?: boolean; stableMarkdown?: boolean }) {
   return (
     <div className="flex gap-4">
       <div className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-bold shadow-sm ${role === 'user' ? 'bg-wg-bg-surface border border-wg-border-subtle text-wg-text-primary' : 'bg-gradient-to-b from-wg-honey/20 to-transparent border border-wg-honey/30 text-wg-honey'}`}>
         {role === 'user' ? 'U' : 'W'}
       </div>
-      <div className="flex-1 pt-0.5">
+      <div className="min-w-0 flex-1 pt-0.5">
         {text ? (
-          <div className={role === 'user' ? 'text-[13px] leading-relaxed text-wg-text-primary font-medium whitespace-pre-wrap break-words' : 'text-[13px] leading-relaxed text-wg-text-secondary whitespace-pre-wrap break-words'}>{text}{streaming && role === 'assistant' && <span className="ml-1 inline-block h-3 w-1 animate-pulse rounded bg-wg-honey align-[-1px]" />}</div>
+          <div className={role === 'user' ? 'text-[13px] leading-relaxed text-wg-text-primary font-medium break-words' : 'text-[13px] leading-relaxed text-wg-text-secondary break-words'}>
+            {stableMarkdown ? <MarkdownText text={text} /> : <StreamingText text={text} />}
+            {streaming && role === 'assistant' && <span className="ml-1 inline-block h-3 w-1 animate-pulse rounded bg-wg-honey align-[-1px]" />}
+          </div>
         ) : muted ? (
           <div className="text-[12px] text-wg-text-muted">{muted}{streaming && role === 'assistant' && <span className="ml-1 animate-pulse text-wg-honey">●</span>}</div>
         ) : null}
@@ -240,25 +232,143 @@ function ChatBubble({ role, text, muted, streaming }: { role: 'user' | 'assistan
   );
 }
 
-function ActivityList({ activities, developerMode }: { activities: ActivityItem[]; developerMode: boolean }) {
-  if (activities.length === 0) return null;
+function StreamingText({ text }: { text: string }) {
+  return <span className="block whitespace-pre-wrap">{renderInlineMarkdown(text)}</span>;
+}
 
+function MarkdownText({ text }: { text: string }) {
+  const blocks = text.split(/```/g);
   return (
-    <details className="ml-10 rounded-md border border-wg-border-subtle bg-wg-bg-panel/40 px-3 py-2 text-[12px] text-wg-text-muted">
-      <summary className="cursor-pointer select-none font-medium text-wg-text-secondary hover:text-wg-text-primary">
-        Activity · {activities.length} {developerMode ? 'events' : 'tool actions'}
-      </summary>
-      <div className="mt-2 space-y-1.5">
-        {activities.map((activity) => (
-          <div key={activity.id} className="flex items-start gap-2 rounded border border-wg-border-subtle/60 bg-wg-bg-surface/60 px-2 py-1.5">
-            <span className="mt-1 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-wg-text-faint" />
-            <span className="min-w-0">
-              <span className="block text-wg-text-secondary">{activity.label}</span>
-              {activity.detail && <span className="mt-0.5 block truncate font-mono text-[11px] text-wg-text-faint">{activity.detail}</span>}
-            </span>
-          </div>
-        ))}
-      </div>
-    </details>
+    <div className="space-y-2">
+      {blocks.map((block, index) => index % 2 === 1 ? (
+        <pre key={index} className="overflow-x-auto rounded-md border border-wg-border-subtle bg-wg-bg-app p-3 font-mono text-[12px] leading-relaxed text-wg-text-secondary">
+          {block.replace(/^\w+\n/, '').trimEnd()}
+        </pre>
+      ) : (
+        <span key={index} className="block whitespace-pre-wrap">{renderInlineMarkdown(block)}</span>
+      ))}
+    </div>
   );
 }
+
+function renderInlineMarkdown(text: string) {
+  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).filter(Boolean);
+  return parts.map((part, index) => {
+    if (part.startsWith('`') && part.endsWith('`')) {
+      return <code key={index} className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1 py-0.5 font-mono text-[12px] text-wg-text-primary">{part.slice(1, -1)}</code>;
+    }
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return <strong key={index} className="font-semibold text-wg-text-primary">{part.slice(2, -2)}</strong>;
+    }
+    return part;
+  });
+}
+
+function ToolCallSegmentView({ segment, developerMode, onSelectTool, onReviewDiff }: { segment: ToolCallSegment; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string) => void }) {
+  const [expanded, setExpanded] = useState(segment.status === 'failed' || segment.status === 'needs_approval');
+  const isPatch = segment.toolName.toLowerCase().includes('patch') || segment.toolName.toLowerCase().includes('write');
+  const Icon = segment.toolName.toLowerCase().includes('shell') ? Terminal : isPatch ? GitPullRequest : FileText;
+  const failure = segment.status === 'failed' ? toolFailureDetail(record({ output: { error: segment.summary } })) ?? segment.summary : undefined;
+
+  return (
+    <div className="ml-10">
+      <div
+        className={cn(
+          'rounded-md border bg-wg-bg-panel transition-colors',
+          segment.status === 'failed' ? 'border-wg-danger/30' : segment.status === 'needs_approval' ? 'border-wg-honey/30' : 'border-wg-border-subtle',
+        )}
+      >
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onSelectTool?.(segment.toolCallId, {
+              toolCallId: segment.toolCallId,
+              toolName: segment.toolName,
+              title: segment.title,
+              summary: segment.summary,
+              target: segment.target,
+              status: segment.status,
+              durationMs: segment.durationMs,
+              inputPreview: segment.inputPreview,
+              outputPreview: segment.outputPreview,
+            });
+            setExpanded((current) => !current);
+          }}
+          className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12px]"
+        >
+          <StatusIcon status={segment.status} />
+          <Icon size={14} className="text-wg-text-muted" />
+          <span className="font-medium text-wg-text-secondary">{segment.title}</span>
+          {segment.target && <span className="min-w-0 truncate font-mono text-[11px] text-wg-text-muted">{segment.target}</span>}
+          <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[10px] text-wg-text-faint">
+            {segment.durationMs ? `${segment.durationMs}ms` : segment.status}
+          </span>
+          {expanded ? <ChevronDown size={13} className="text-wg-text-faint" /> : <ChevronRight size={13} className="text-wg-text-faint" />}
+        </button>
+
+        {expanded && (
+          <div className="space-y-2 border-t border-wg-border-subtle px-3 py-3 text-[12px]">
+            <p className={segment.status === 'failed' ? 'text-wg-danger' : 'text-wg-text-secondary'}>{failure ?? segment.summary}</p>
+            {segment.inputPreview && <ToolPreviewBlock title={segment.inputPreview.label ?? 'Input'} content={segment.inputPreview.content} path={segment.inputPreview.path} lineCount={segment.inputPreview.lineCount} />}
+            {segment.outputPreview && <ToolPreviewBlock title={segment.outputPreview.label ?? 'Output'} content={segment.outputPreview.content} path={segment.outputPreview.path} lineCount={segment.outputPreview.lineCount} />}
+            <div className="flex flex-wrap gap-2">
+              {isPatch && (
+                <button type="button" onClick={() => onReviewDiff?.(segment.target)} className="rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-1 text-[11px] font-medium text-wg-text-secondary transition-colors hover:border-wg-border-default hover:text-wg-text-primary">
+                  Review diff
+                </button>
+              )}
+              {developerMode && <span className="rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-1 font-mono text-[10px] text-wg-text-faint">{segment.toolName}</span>}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function StatusIcon({ status }: { status: ToolCallSegment['status'] }) {
+  if (status === 'running') return <Clock size={13} className="text-wg-honey" />;
+  if (status === 'failed') return <X size={13} className="text-wg-danger" />;
+  if (status === 'denied') return <AlertTriangle size={13} className="text-wg-honey" />;
+  if (status === 'needs_approval') return <ShieldQuestion size={13} className="text-wg-honey" />;
+  return <Check size={13} className="text-wg-success" />;
+}
+
+function ToolPreviewBlock({ title, content, path, lineCount }: { title: string; content?: string; path?: string; lineCount?: number }) {
+  return (
+    <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-2">
+      <div className="mb-1 flex items-center justify-between gap-3 text-[10px] font-semibold uppercase tracking-wider text-wg-text-faint">
+        <span>{title}</span>
+        {lineCount ? <span>{lineCount} lines</span> : null}
+      </div>
+      {path && <div className="mb-1 truncate font-mono text-[11px] text-wg-text-secondary">{path}</div>}
+      {content && <pre className="max-h-44 overflow-auto whitespace-pre-wrap rounded bg-wg-bg-app p-2 font-mono text-[11px] leading-relaxed text-wg-text-muted">{content}</pre>}
+    </div>
+  );
+}
+
+function ApprovalSegmentView({ title, reason, target, reviewLabel, canApprove = true, approveDisabledReason = 'Required review is not ready yet.', onReview, onApprove, onDeny }: { title: string; reason: string; target?: string; reviewLabel: string; canApprove?: boolean; approveDisabledReason?: string; onReview?: () => void; onApprove?: () => void; onDeny?: () => void }) {
+  return (
+    <div className="ml-10 rounded-md border border-wg-honey/30 bg-wg-bg-panel p-3">
+      <div className="mb-1 flex items-center gap-2 text-[13px] font-medium text-wg-text-primary">
+        <ShieldQuestion size={14} className="text-wg-honey" />
+        {title}
+      </div>
+      <p className="text-[12px] leading-relaxed text-wg-text-secondary">{reason}</p>
+      {target && <div className="mt-2 rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-1 font-mono text-[11px] text-wg-text-secondary">{target}</div>}
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <button type="button" onClick={onReview} className="rounded border border-wg-border-default bg-wg-bg-surface px-2.5 py-1 text-[11px] font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary">
+          {reviewLabel}
+        </button>
+        <div className="flex gap-2">
+          <button type="button" onClick={onDeny} disabled={!onDeny} className="rounded px-2.5 py-1 text-[11px] font-medium text-wg-text-muted transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">Deny</button>
+          <button type="button" onClick={onApprove} disabled={!onApprove || !canApprove} title={!canApprove ? approveDisabledReason : 'Approve once'} className="rounded border border-wg-border-subtle bg-wg-bg-elevated px-2.5 py-1 text-[11px] font-medium text-wg-text-primary transition-colors hover:bg-wg-bg-surface hover:border-wg-border-default disabled:cursor-not-allowed disabled:opacity-50">Approve once</button>
+        </div>
+      </div>
+      {!canApprove && <div className="mt-2 text-[11px] text-wg-text-muted">{approveDisabledReason}</div>}
+    </div>
+  );
+}
+
+export { assistantTextFromEvent };

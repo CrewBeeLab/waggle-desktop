@@ -16,18 +16,17 @@ interface InspectorTabDefinition {
 }
 
 const baseTabs: InspectorTabDefinition[] = [
-  { id: 'file', label: 'File', icon: FileCode2 },
-  { id: 'diff', label: 'Diff', icon: GitPullRequest },
+  { id: 'details', label: 'Details', icon: FileCode2 },
   { id: 'approval', label: 'Approval', icon: ShieldQuestion },
-  { id: 'activity', label: 'Activity', icon: Activity },
+  { id: 'changes', label: 'Changes', icon: GitPullRequest },
 ];
 
 const developerTabs: InspectorTabDefinition[] = [
-  { id: 'scope', label: 'Scope', icon: ShieldQuestion, developerOnly: true },
-  { id: 'trace', label: 'Trace', icon: Activity, developerOnly: true },
-  { id: 'evidence', label: 'Evidence', icon: Download, developerOnly: true },
-  { id: 'raw', label: 'Raw', icon: Braces, developerOnly: true },
-  { id: 'provider', label: 'Provider', icon: Braces, developerOnly: true },
+  { id: 'developer.providerSurface', label: 'Provider Surface', icon: Braces, developerOnly: true },
+  { id: 'developer.boundary', label: 'Permissions & Scope', icon: ShieldQuestion, developerOnly: true },
+  { id: 'developer.activityLog', label: 'Activity Log', icon: Activity, developerOnly: true },
+  { id: 'developer.auditBundle', label: 'Audit Bundle', icon: Download, developerOnly: true },
+  { id: 'developer.raw', label: 'Raw', icon: Braces, developerOnly: true },
 ];
 
 export function ContextualInspector() {
@@ -35,6 +34,7 @@ export function ContextualInspector() {
   const toggleInspector = useUIStore((state) => state.toggleInspector);
   const developerMode = useUIStore((state) => state.developerMode);
   const selectedObject = useUIStore((state) => state.selectedObject);
+  const selectedToolDetail = useUIStore((state) => state.selectedToolDetail);
   const activeTab = useUIStore((state) => state.activeInspectorTab);
   const setActiveTab = useUIStore((state) => state.setActiveInspectorTab);
   const client = useWaggleRuntimeStore((state) => state.client);
@@ -93,13 +93,13 @@ export function ContextualInspector() {
     }
 
     if (selectedObject.type === 'file') {
-      setActiveTab(projectChanges.changes.some((change) => change.path === selectedObject.path) ? 'diff' : 'file');
+      setActiveTab(projectChanges.changes.some((change) => change.path === selectedObject.path) ? 'changes' : 'details');
     }
   }, [projectChanges.changes, selectedObject, setActiveTab]);
 
   useEffect(() => {
     if (!availableTabs.some((tab) => tab.id === activeTab)) {
-      setActiveTab(availableTabs[0]?.id ?? 'file');
+      setActiveTab(availableTabs[0]?.id ?? 'details');
     }
   }, [activeTab, availableTabs, setActiveTab]);
 
@@ -325,7 +325,7 @@ export function ContextualInspector() {
       </div>
 
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
-        {activeTab === 'file' && (
+        {activeTab === 'details' && (
           <div className="space-y-3 text-sm">
             {selectedPath ? (
               <>
@@ -340,16 +340,51 @@ export function ContextualInspector() {
 {selectedChange?.diff ?? `// ${selectedPath}
 // The SDK currently exposes filesystem binding, artifacts, tool calls, and evidence paths.
 // A public file content/read-range endpoint is required before Desktop can render live file contents.
-// If this path is modified by a patch ask, open Diff or export Evidence.`}
+// If this path is modified by a patch ask, open Changes or export the audit bundle.`}
                 </pre>
               </>
             ) : (
-              <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-sm text-wg-text-muted">Select a file from Project Files to preview it here.</div>
+              <div className="space-y-3">
+                {selectedObject.type === 'toolCall' && selectedToolDetail && (
+                  <div className="space-y-3">
+                    <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+                      <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">Tool activity</div>
+                      <div className="text-sm font-medium text-wg-text-primary">{selectedToolDetail.title}</div>
+                      <div className="mt-1 font-mono text-[11px] text-wg-text-faint">{selectedToolDetail.toolName} · {selectedToolDetail.status}{selectedToolDetail.durationMs ? ` · ${selectedToolDetail.durationMs}ms` : ''}</div>
+                      {selectedToolDetail.target && <div className="mt-2 truncate font-mono text-xs text-wg-text-secondary">{selectedToolDetail.target}</div>}
+                      <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">{selectedToolDetail.summary}</p>
+                    </div>
+                    {[selectedToolDetail.inputPreview, selectedToolDetail.outputPreview].filter(Boolean).map((preview) => (
+                      <div key={`${preview?.label ?? 'preview'}:${preview?.path ?? ''}`} className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+                        <div className="mb-1 flex items-center justify-between gap-3 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">
+                          <span>{preview?.label ?? 'Preview'}</span>
+                          {preview?.lineCount ? <span>{preview.lineCount} lines</span> : null}
+                        </div>
+                        {preview?.path && <div className="mb-2 truncate font-mono text-[11px] text-wg-text-secondary">{preview.path}</div>}
+                        {preview?.content && <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded border border-wg-border-subtle bg-wg-bg-app p-2 font-mono text-[11px] leading-relaxed text-wg-text-muted">{preview.content}</pre>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-sm text-wg-text-muted">
+                  {selectedObject.type === 'none' && 'Select a session, file, change, approval, or activity item to inspect.'}
+                  {selectedObject.type === 'project' && 'Select an item in Sessions, Project Files, Changes, or the conversation to inspect it.'}
+                  {selectedObject.type === 'session' && 'This session is ready for messages. Use the composer in the center panel to continue.'}
+                  {selectedObject.type === 'run' && 'Current task activity appears here when Waggle reports events or asks for approval.'}
+                  {selectedObject.type === 'toolCall' && !selectedToolDetail && 'Operation details are summarized in the conversation. Developer Mode can show raw activity records.'}
+                  {selectedObject.type === 'confirmation' && 'Review the proposed change before approving or denying this request.'}
+                  {selectedObject.type === 'boundary' && 'Permission details are available in Developer Mode.'}
+                  {selectedObject.type === 'traceEvent' && 'Activity log details are available in Developer Mode.'}
+                </div>
+                <div className="rounded border border-wg-border-subtle bg-wg-bg-app p-3 text-xs leading-relaxed text-wg-text-muted">
+                  Default Inspector tabs stay task-focused. Provider surfaces, permission boundaries, raw events, and audit records are available only when Developer Mode is enabled.
+                </div>
+              </div>
             )}
           </div>
         )}
 
-        {activeTab === 'diff' && (
+        {activeTab === 'changes' && (
           <div className="space-y-3 text-sm">
             {(selectedChange ? [selectedChange] : projectChanges.changes).slice(0, 6).map((change) => (
               <div key={change.id} className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
@@ -381,7 +416,7 @@ export function ContextualInspector() {
               </div>
               <p className="text-xs leading-relaxed text-wg-text-muted">{activeApproval?.description ?? 'Pending approvals will appear here when the run requests confirmation.'}</p>
               <div className="mt-3 flex items-center justify-between gap-2">
-                <button type="button" onClick={() => setActiveTab('diff')} disabled={!activeApproval} className="rounded border border-wg-border-default bg-wg-bg-panel px-3 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">Review diff</button>
+                <button type="button" onClick={() => setActiveTab('changes')} disabled={!activeApproval} className="rounded border border-wg-border-default bg-wg-bg-panel px-3 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">Review diff</button>
                 <div className="ml-auto flex gap-2">
                   <button type="button" onClick={() => void decideApproval('deny')} disabled={!activeApproval || server.mode === 'fixture'} className="rounded border border-wg-border-default bg-transparent px-3 py-1.5 text-xs font-medium text-wg-text-muted transition-colors hover:border-wg-danger/40 hover:text-wg-danger disabled:cursor-not-allowed disabled:opacity-50">Deny</button>
                   <button type="button" onClick={() => void decideApproval('approve')} disabled={!activeApproval || server.mode === 'fixture'} className="rounded border border-wg-honey/35 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-50">Approve once</button>
@@ -394,23 +429,7 @@ export function ContextualInspector() {
           </div>
         )}
 
-        {activeTab === 'activity' && (
-          <div className="space-y-3 text-sm">
-            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-sm text-wg-text-muted">
-              {selectedObject.type === 'none' && 'Select a file, diff, approval, or activity item to inspect.'}
-              {selectedObject.type === 'project' && 'Select an item in Sessions, Files, Changes, or the conversation to inspect it.'}
-              {selectedObject.type === 'session' && 'This session is ready for messages. Use the composer in the center panel to continue.'}
-              {selectedObject.type === 'run' && 'Current response activity appears here when Waggle reports events or asks for approval.'}
-              {selectedObject.type === 'toolCall' && 'Operation details are summarized in the conversation. Developer Mode can show raw activity records.'}
-              {selectedObject.type === 'confirmation' && 'Review the proposed change before approving or denying this request.'}
-              {selectedObject.type === 'boundary' && 'Scope details are available in Developer Mode.'}
-              {selectedObject.type === 'traceEvent' && 'Trace details are available in Developer Mode.'}
-              {selectedObject.type === 'file' && 'Open File or Diff to inspect this path.'}
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'scope' && developerMode && (
+        {activeTab === 'developer.boundary' && developerMode && (
           <div className="space-y-3 text-sm text-wg-text-muted">
             {activeBoundary ? (
               <>
@@ -453,7 +472,7 @@ export function ContextualInspector() {
           </div>
         )}
 
-        {activeTab === 'provider' && developerMode && (
+        {activeTab === 'developer.providerSurface' && developerMode && (
           <div className="space-y-3 text-sm text-wg-text-muted">
             {providerSurface && (
               <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
@@ -481,7 +500,7 @@ export function ContextualInspector() {
           </div>
         )}
 
-        {activeTab === 'trace' && developerMode && (
+        {activeTab === 'developer.activityLog' && developerMode && (
           <div className="space-y-2 text-sm text-wg-text-muted">
             {evidence?.events.length ? evidence.events.map((event, index) => (
               <div key={`${event.kind}-${event.kind === 'run_event' ? event.sequence : index}`} className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
@@ -492,7 +511,7 @@ export function ContextualInspector() {
           </div>
         )}
 
-        {activeTab === 'evidence' && developerMode && (
+        {activeTab === 'developer.auditBundle' && developerMode && (
           <div className="space-y-3">
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">
               <div className="mb-2 text-sm font-medium text-wg-text-primary">Developer audit</div>
@@ -510,7 +529,7 @@ export function ContextualInspector() {
           </div>
         )}
 
-        {activeTab === 'raw' && developerMode && (
+        {activeTab === 'developer.raw' && developerMode && (
           <div className="space-y-3">
           <pre className="overflow-x-auto rounded border border-wg-border-subtle bg-wg-bg-app p-3 font-mono text-[10px] leading-relaxed text-wg-text-secondary">
             {JSON.stringify({

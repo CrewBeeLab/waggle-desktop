@@ -16,11 +16,43 @@ export interface ServerProfile {
 export interface DesktopDiagnostics {
   app: DesktopAppInfo;
   serverProfilesPath: string;
+  waggleConfigPath: string;
+  waggleAuthPath: string;
   secureTokenStore: 'electron-safe-storage' | 'unavailable';
   sidecar: {
     supported: false;
     status: 'not_implemented_p0';
   };
+}
+
+export interface WaggleModelConfigProvider {
+  id: string;
+  name: string;
+  kind: 'openai-compatible' | 'openai' | 'anthropic' | 'google' | 'openrouter' | 'ollama' | string;
+  baseURL?: string;
+  credentialRef?: string;
+  credentialSource: 'env' | 'waggle_auth' | 'none' | 'unknown';
+  keyFingerprint?: string;
+  models: Array<{ modelId: string; name?: string }>;
+}
+
+export interface WaggleModelConfigState {
+  model?: string;
+  smallModel?: string;
+  providers: WaggleModelConfigProvider[];
+  configPath: string;
+  authPath: string;
+}
+
+export interface SaveWaggleModelProviderRequest {
+  providerId: string;
+  name: string;
+  kind: 'openai-compatible' | 'openai' | 'anthropic' | 'google' | 'openrouter' | 'ollama' | string;
+  baseURL?: string;
+  modelId: string;
+  modelName?: string;
+  credential: { mode: 'env'; envKey: string } | { mode: 'local_api_key'; secret: string } | { mode: 'none' };
+  setDefault?: boolean;
 }
 
 export interface WaggleDesktopAPI {
@@ -39,6 +71,11 @@ export interface WaggleDesktopAPI {
     set(profileId: string, token: string): Promise<void>;
     get(profileId: string): Promise<string | undefined>;
     clear(profileId: string): Promise<void>;
+  };
+  waggleConfig: {
+    load(): Promise<WaggleModelConfigState>;
+    saveModelProvider(request: SaveWaggleModelProviderRequest): Promise<WaggleModelConfigState>;
+    getAuthKey(providerId: string): Promise<string | undefined>;
   };
   dialog: {
     openDirectory(): Promise<string | undefined>;

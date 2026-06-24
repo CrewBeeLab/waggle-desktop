@@ -1,0 +1,559 @@
+import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
+import type { ChatMessage } from '@/features/runs/components/ChatStream';
+import { confirmationId, confirmationPath, confirmationSummary, confirmationToolName, extractRunEventText } from '@/features/runs/run-view-model';
+
+export type TimelineStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'denied' | 'needs_approval';
+
+export interface TimelineSegmentBase {
+  id: string;
+  runId: string;
+  sessionId?: string;
+  sequenceStart: number;
+  sequenceEnd?: number;
+  createdAt: string;
+  updatedAt?: string;
+  status?: TimelineStatus;
+}
+
+export interface UserMessageSegment extends TimelineSegmentBase {
+  type: 'user_message';
+  text: string;
+}
+
+export interface AssistantTextSegment extends TimelineSegmentBase {
+  type: 'assistant_text';
+  messageId: string;
+  partId: string;
+  text: string;
+  streaming: boolean;
+  renderMode: 'plain_streaming' | 'markdown_stable';
+}
+
+export interface ToolPreview {
+  kind: 'text' | 'code' | 'file' | 'diff' | 'terminal' | 'json_summary';
+  label?: string;
+  content?: string;
+  path?: string;
+  lineCount?: number;
+  truncated?: boolean;
+}
+
+export interface ToolCallSegment extends TimelineSegmentBase {
+  type: 'tool_call';
+  toolCallId: string;
+  toolName: string;
+  title: string;
+  subtitle?: string;
+  summary: string;
+  target?: string;
+  inputPreview?: ToolPreview;
+  outputPreview?: ToolPreview;
+  durationMs?: number;
+  status: Exclude<TimelineStatus, 'pending'>;
+  risk?: 'low' | 'medium' | 'high' | 'critical';
+}
+
+export interface ApprovalSegment extends TimelineSegmentBase {
+  type: 'approval';
+  confirmationId: string;
+  title: string;
+  reason: string;
+  target?: string;
+  risk: 'medium' | 'high' | 'critical';
+  requiredReview?: 'diff' | 'command' | 'file' | 'none';
+  actions: Array<'review_diff' | 'approve_once' | 'deny' | 'approve_always'>;
+  toolCallId?: string;
+}
+
+export interface ErrorSegment extends TimelineSegmentBase {
+  type: 'error';
+  title: string;
+  detail: string;
+}
+
+export type TimelineSegment = UserMessageSegment | AssistantTextSegment | ToolCallSegment | ApprovalSegment | ErrorSegment;
+
+type RunEvent = Extract<RunViewState['events'][number], { kind: 'run_event' }>;
+
+const record = (value: unknown): Record<string, unknown> | undefined => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined);
+const stringValue = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+const rawStringValue = (value: unknown) => (typeof value === 'string' && value.length > 0 ? value : undefined);
+const numberValue = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+
+const textFromContentPart = (part: unknown, developerMode: boolean): string | undefined => {
+  const partRecord = record(part);
+  if (!partRecord) return stringValue(part);
+  const type = stringValue(partRecord.type)?.toLowerCase();
+  if (type === 'thinking' && !developerMode) return undefined;
+  return stringValue(partRecord.text) ?? (developerMode ? stringValue(partRecord.thinking) : undefined);
+};
+
+const textFromMessageLike = (value: unknown, developerMode: boolean): string | undefined => {
+  const direct = stringValue(value);
+  if (direct) return direct;
+  if (Array.isArray(value)) {
+    const text = value.flatMap((part) => textFromContentPart(part, developerMode) ?? []).join('');
+    return text.trim() || undefined;
+  }
+  const valueRecord = record(value);
+  if (!valueRecord) return undefined;
+  return textFromMessageLike(valueRecord.content, developerMode)
+    ?? textFromMessageLike(valueRecord.text, developerMode)
+    ?? textFromMessageLike(valueRecord.delta, developerMode)
+    ?? textFromMessageLike(valueRecord.partial, developerMode);
+};
+
+export const assistantTextFromEvent = (event: RunViewState['events'][number], developerMode: boolean): string => {
+  if (event.kind !== 'run_event') return '';
+  const type = event.type.toLowerCase();
+  const payload = record(event.payload);
+  const message = record(payload?.message);
+  const messageRole = stringValue(message?.role)?.toLowerCase();
+  const assistantMessageEvent = record(payload?.assistantMessageEvent);
+
+  if (type.includes('message') && messageRole && messageRole !== 'assistant') return '';
+
+  if (type === 'message.delta') {
+    const deltaType = stringValue(assistantMessageEvent?.type)?.toLowerCase();
+    if (deltaType === 'text_delta') return rawStringValue(assistantMessageEvent?.delta) ?? rawStringValue(payload?.delta) ?? '';
+    if (!assistantMessageEvent && rawStringValue(payload?.delta)) return rawStringValue(payload?.delta) ?? '';
+    return '';
+  }
+
+  const candidates = [
+    payload?.finalText,
+    payload?.content,
+    payload?.text,
+    payload?.delta,
+    payload?.error,
+    message,
+    message?.errorMessage,
+    record(payload?.partial),
+    record(payload?.output),
+    record(payload?.result),
+    record(payload?.resultSummary),
+    record(payload?.runtimeResult),
+    record(assistantMessageEvent?.partial),
+    assistantMessageEvent?.delta,
+  ];
+  const shouldShow = type.includes('message')
+    || type.includes('delta')
+    || type.includes('assistant')
+    || type === 'run.succeeded'
+    || type === 'run.completed';
+  if (!shouldShow) return '';
+  for (const candidate of candidates) {
+    const text = textFromMessageLike(candidate, developerMode);
+    if (text) return text;
+  }
+  return extractRunEventText(event);
+};
+
+export class AssistantTextStreamBuffer {
+  private committed = '';
+  private pending = '';
+  private lastFlushAt = 0;
+
+  append(delta: string, now?: number) {
+    if (!this.committed && !this.pending && now !== undefined && this.lastFlushAt === 0) {
+      this.lastFlushAt = now;
+    }
+    this.pending += delta;
+  }
+
+  shouldFlush(now: number) {
+    if (!this.pending) return false;
+    if (this.pending.length >= 16) return true;
+    if (now - this.lastFlushAt >= 50) return true;
+    if (/[。！？.!?\n]$/.test(this.pending)) return true;
+    return false;
+  }
+
+  flush(now: number) {
+    this.committed += this.pending;
+    this.pending = '';
+    this.lastFlushAt = now;
+    return this.committed;
+  }
+
+  reset(text = '') {
+    this.committed = text;
+    this.pending = '';
+    this.lastFlushAt = 0;
+  }
+}
+
+const eventTimestamp = (event: RunEvent) => stringValue(event.timestamp) ?? new Date().toISOString();
+
+const taskFromEvent = (event: RunEvent) => {
+  if (event.type !== 'run.started') return undefined;
+  const payload = record(event.payload);
+  const input = record(payload?.input);
+  return stringValue(input?.task);
+};
+
+const payloadInput = (payload: Record<string, unknown> | undefined) => record(payload?.input) ?? record(payload?.arguments) ?? record(payload?.params);
+const payloadOutput = (payload: Record<string, unknown> | undefined) => record(payload?.output) ?? record(payload?.result) ?? record(payload?.runtimeResult);
+
+const firstTarget = (payload: Record<string, unknown> | undefined) => {
+  const input = payloadInput(payload);
+  const output = payloadOutput(payload);
+  return stringValue(payload?.path)
+    ?? stringValue(payload?.filePath)
+    ?? stringValue(payload?.target)
+    ?? stringValue(payload?.command)
+    ?? stringValue(payload?.query)
+    ?? stringValue(input?.path)
+    ?? stringValue(input?.filePath)
+    ?? stringValue(input?.target)
+    ?? stringValue(input?.command)
+    ?? stringValue(input?.query)
+    ?? stringValue(input?.url)
+    ?? stringValue(input?.name)
+    ?? stringValue(output?.path)
+    ?? stringValue(output?.filePath)
+    ?? stringValue(output?.artifactPath)
+    ?? stringValue(output?.uri);
+};
+
+const toolNameFromPayload = (payload: Record<string, unknown> | undefined, fallback: string) => stringValue(payload?.toolName) ?? stringValue(payload?.name) ?? fallback;
+
+const toolCallIdFromPayload = (payload: Record<string, unknown> | undefined, event: RunEvent) => stringValue(payload?.toolCallId)
+  ?? stringValue(payload?.callId)
+  ?? stringValue(payload?.id)
+  ?? `${event.runId}:tool:${event.sequence}`;
+
+const durationFromPayload = (payload: Record<string, unknown> | undefined) => numberValue(payload?.durationMs) ?? numberValue(payload?.elapsedMs) ?? numberValue(payloadOutput(payload)?.durationMs);
+
+const toolStatusFromType = (type: string): ToolCallSegment['status'] => {
+  const normalized = type.toLowerCase();
+  if (normalized.includes('failed') || normalized.includes('error')) return 'failed';
+  if (normalized.includes('denied') || normalized.includes('rejected')) return 'denied';
+  if (normalized.includes('confirmation') || normalized.includes('required') || normalized.includes('ask')) return 'needs_approval';
+  if (normalized.includes('started') || normalized.includes('delta') || normalized.includes('running')) return 'running';
+  return 'succeeded';
+};
+
+const humanToolTitle = (toolName: string) => {
+  const normalized = toolName.toLowerCase();
+  if (normalized.includes('read')) return 'Read file';
+  if (normalized.includes('search') || normalized.includes('grep')) return 'Search project';
+  if (normalized.includes('artifact') || normalized.includes('create')) return normalized.includes('write') ? 'Write file' : 'Created file';
+  if (normalized.includes('patch') || normalized.includes('write')) return 'Prepared file change';
+  if (normalized.includes('shell') || normalized.includes('exec') || normalized.includes('bash')) return 'Shell';
+  if (normalized.includes('network') || normalized.includes('fetch')) return 'Network request';
+  return toolName.replace(/[._-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
+};
+
+const toolSummary = (toolName: string, target: string | undefined, status: ToolCallSegment['status'], payload: Record<string, unknown> | undefined) => {
+  const explicit = stringValue(payload?.summary) ?? stringValue(payloadOutput(payload)?.summary);
+  if (explicit) return explicit;
+  if (status === 'failed') return toolFailureDetail(payload) ?? `${humanToolTitle(toolName)} failed.`;
+  if (status === 'denied') return `${humanToolTitle(toolName)} was denied.`;
+  const output = payloadOutput(payload);
+  const exitCode = numberValue(output?.exitCode) ?? numberValue(payload?.exitCode);
+  const additions = numberValue(output?.additions) ?? numberValue(payload?.additions);
+  const deletions = numberValue(output?.deletions) ?? numberValue(payload?.deletions);
+  if ((toolName.includes('shell') || toolName.includes('exec')) && exitCode !== undefined) return `${humanToolTitle(toolName)} · ${target ?? 'command'} · exit ${exitCode}`;
+  if ((toolName.includes('patch') || toolName.includes('write')) && (additions !== undefined || deletions !== undefined)) return `${humanToolTitle(toolName)} · ${target ?? 'file'} · +${additions ?? 0} -${deletions ?? 0}`;
+  if (target) return `${humanToolTitle(toolName)} · ${target}`;
+  return humanToolTitle(toolName);
+};
+
+export const toolFailureDetail = (payload: Record<string, unknown> | undefined) => {
+  const output = payloadOutput(payload);
+  const error = record(payload?.error);
+  const details = record(payload?.details);
+  const schemaErrors = Array.isArray(payload?.schemaErrors) ? payload.schemaErrors.filter((item): item is string => typeof item === 'string' && item.trim().length > 0) : [];
+  if (schemaErrors.length > 0) return schemaErrors.join('; ');
+  return stringValue(output?.error)
+    ?? stringValue(output?.message)
+    ?? stringValue(details?.reason)
+    ?? stringValue(details?.status)
+    ?? stringValue(error?.message)
+    ?? stringValue(payload?.error)
+    ?? stringValue(payload?.message);
+};
+
+const redactText = (value: string | undefined, context = '') => {
+  if (!value) return undefined;
+  if (/\.env(?:\.|$|\/|\\)/i.test(context)) return '[redacted .env content]';
+  return value
+    .replace(/((?:api[_-]?key|token|secret|password|authorization)\s*[:=]\s*)([^\s"'`,;]+)/gi, '$1[redacted]')
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+\-/=]+/gi, '$1[redacted]');
+};
+
+const truncatePreview = (value: string | undefined, context = '') => {
+  const redacted = redactText(value, context);
+  if (!redacted) return undefined;
+  const lines = redacted.split(/\r?\n/).slice(0, 12).join('\n');
+  return lines.length > 1200 ? `${lines.slice(0, 1200)}…` : lines;
+};
+
+const stringifyResults = (value: unknown) => {
+  if (!Array.isArray(value)) return undefined;
+  return value.slice(0, 12).map((item) => {
+    const itemRecord = record(item);
+    if (!itemRecord) return typeof item === 'string' ? item : JSON.stringify(item);
+    const path = stringValue(itemRecord.path) ?? stringValue(itemRecord.filePath) ?? stringValue(itemRecord.uri) ?? 'result';
+    const line = numberValue(itemRecord.line) ?? numberValue(itemRecord.lineNumber);
+    const text = stringValue(itemRecord.preview) ?? stringValue(itemRecord.text) ?? stringValue(itemRecord.content);
+    return `${path}${line ? `:${line}` : ''}${text ? ` ${text}` : ''}`;
+  }).join('\n');
+};
+
+const previewFromRecord = (label: string, value: Record<string, unknown> | undefined, target?: string, kindHint?: ToolPreview['kind']): ToolPreview | undefined => {
+  if (!value) return undefined;
+  const command = stringValue(value.command);
+  const cwd = stringValue(value.cwd);
+  const exitCode = numberValue(value.exitCode);
+  const stdout = stringValue(value.stdout);
+  const stderr = stringValue(value.stderr);
+  const query = stringValue(value.query);
+  const results = stringifyResults(value.results ?? value.matches);
+  const additions = numberValue(value.additions);
+  const deletions = numberValue(value.deletions);
+  const artifactId = stringValue(value.artifactId);
+  const uri = stringValue(value.uri);
+  const content = command
+    ? [`Command: ${command}`, cwd ? `CWD: ${cwd}` : undefined, exitCode !== undefined ? `exit ${exitCode}` : undefined, stdout ? `stdout:\n${stdout}` : undefined, stderr ? `stderr:\n${stderr}` : undefined].filter(Boolean).join('\n')
+    : query
+      ? [`Query: ${query}`, results].filter(Boolean).join('\n')
+      : additions !== undefined || deletions !== undefined
+        ? [`+${additions ?? 0} -${deletions ?? 0}`, stringValue(value.diff) ?? stringValue(value.patch)].filter(Boolean).join('\n')
+        : artifactId || uri
+          ? [`artifactId: ${artifactId ?? 'unknown'}`, uri ? `uri: ${uri}` : undefined, stringValue(value.preview) ?? stringValue(value.content)].filter(Boolean).join('\n')
+          : stringValue(value.preview)
+            ?? stringValue(value.content)
+            ?? stringValue(value.text)
+            ?? stdout
+            ?? stderr
+            ?? stringValue(value.error)
+            ?? stringValue(value.message);
+  const path = target ?? stringValue(value.path) ?? stringValue(value.filePath) ?? stringValue(value.artifactPath) ?? uri;
+  const lineCount = numberValue(value.lineCount) ?? numberValue(value.lines);
+  if (!content && !path && !lineCount) return undefined;
+  const kind: ToolPreview['kind'] = kindHint ?? (command || stdout || stderr ? 'terminal' : additions !== undefined || deletions !== undefined || value.diff || value.patch ? 'diff' : path ? 'file' : 'json_summary');
+  const redactedContent = truncatePreview(content, `${label} ${path ?? ''}`);
+  return { kind, label, content: redactedContent, path, lineCount, truncated: Boolean(content && (content.length > 1200 || content.split(/\r?\n/).length > 12)) };
+};
+
+const toolPreviewKind = (toolName: string, side: 'input' | 'output'): ToolPreview['kind'] | undefined => {
+  const normalized = toolName.toLowerCase();
+  if (normalized.includes('shell') || normalized.includes('exec') || normalized.includes('bash')) return 'terminal';
+  if (normalized.includes('patch')) return 'diff';
+  if (normalized.includes('search') || normalized.includes('grep')) return 'text';
+  if (normalized.includes('read') || normalized.includes('artifact') || normalized.includes('write')) return side === 'output' && normalized.includes('patch') ? 'diff' : 'file';
+  return undefined;
+};
+
+const isToolEvent = (event: RunEvent) => {
+  const type = event.type.toLowerCase();
+  return type.includes('tool') || type.includes('workspace.') || type.includes('shell.');
+};
+
+const isConfirmationEvent = (event: RunEvent) => {
+  const type = event.type.toLowerCase();
+  return type.includes('confirmation') || type.includes('permission');
+};
+
+const appendMessages = (segments: TimelineSegment[], messages: ChatMessage[]) => {
+  messages.forEach((message, index) => {
+    if (!message.content.trim() && !message.pending) return;
+    const base = {
+      id: `message:${message.runId ?? 'session'}:${index}`,
+      runId: message.runId ?? 'session',
+      sequenceStart: -1000 + index,
+      createdAt: '',
+      status: message.pending ? 'running' as const : 'succeeded' as const,
+    };
+    if (message.role === 'user') {
+      segments.push({ ...base, type: 'user_message', text: message.content });
+      return;
+    }
+    segments.push({
+      ...base,
+      type: 'assistant_text',
+      messageId: base.id,
+      partId: `${base.id}:part`,
+      text: message.content,
+      streaming: Boolean(message.pending),
+      renderMode: message.pending ? 'plain_streaming' : 'markdown_stable',
+    });
+  });
+};
+
+const upsertToolSegment = (segments: TimelineSegment[], event: RunEvent) => {
+  const payload = record(event.payload);
+  const toolName = toolNameFromPayload(payload, event.type);
+  const toolCallId = toolCallIdFromPayload(payload, event);
+  const existing = segments.find((segment): segment is ToolCallSegment => segment.type === 'tool_call' && segment.toolCallId === toolCallId);
+  const status = toolStatusFromType(event.type);
+  const target = firstTarget(payload) ?? existing?.target;
+  const next: ToolCallSegment = {
+    id: `tool:${toolCallId}`,
+    runId: event.runId,
+    sequenceStart: existing?.sequenceStart ?? event.sequence,
+    sequenceEnd: event.sequence,
+    createdAt: existing?.createdAt ?? eventTimestamp(event),
+    updatedAt: eventTimestamp(event),
+    type: 'tool_call',
+    toolCallId,
+    toolName,
+    title: humanToolTitle(toolName),
+    summary: toolSummary(toolName, target, status, payload),
+    target,
+    inputPreview: previewFromRecord('Input', payloadInput(payload), target, toolPreviewKind(toolName, 'input')) ?? existing?.inputPreview,
+    outputPreview: previewFromRecord('Output', payloadOutput(payload), target, toolPreviewKind(toolName, 'output')) ?? existing?.outputPreview,
+    durationMs: durationFromPayload(payload) ?? existing?.durationMs,
+    status: status === 'running' ? existing?.status === 'needs_approval' ? 'needs_approval' : 'running' : status,
+    risk: existing?.risk,
+  };
+
+  if (existing) {
+    Object.assign(existing, next);
+    return;
+  }
+  segments.push(next);
+};
+
+const appendApprovalSegment = (segments: TimelineSegment[], event: RunEvent) => {
+  const payload = record(event.payload);
+  const confirmation = record(payload?.confirmation) ?? payload;
+  const index = segments.filter((segment) => segment.type === 'approval').length;
+  const id = confirmationId(confirmation, index);
+  const target = confirmationPath(confirmation);
+  const toolName = confirmationToolName(confirmation);
+  const toolCallId = stringValue(confirmation?.toolCallId) ?? stringValue(payload?.toolCallId);
+  const existing = segments.find((segment): segment is ApprovalSegment => segment.type === 'approval' && segment.confirmationId === id);
+  const next: ApprovalSegment = {
+    id: `approval:${id}`,
+    runId: event.runId,
+    sequenceStart: existing?.sequenceStart ?? event.sequence,
+    sequenceEnd: event.sequence,
+    createdAt: existing?.createdAt ?? eventTimestamp(event),
+    updatedAt: eventTimestamp(event),
+    type: 'approval',
+    confirmationId: id,
+    title: toolName.toLowerCase().includes('shell') ? 'Approve command?' : 'Approve file modification?',
+    reason: confirmationSummary(confirmation),
+    target,
+    risk: toolName.toLowerCase().includes('shell') ? 'high' : 'medium',
+    requiredReview: toolName.toLowerCase().includes('shell') ? 'command' : 'diff',
+    actions: ['review_diff', 'deny', 'approve_once'],
+    status: event.type.toLowerCase().includes('resolved') ? 'succeeded' : 'needs_approval',
+    toolCallId,
+  };
+  if (existing) Object.assign(existing, next);
+  else segments.push(next);
+};
+
+export const buildTimelineSegments = (events: RunViewState['events'], messages: ChatMessage[], developerMode: boolean, streaming: boolean): TimelineSegment[] => {
+  const segments: TimelineSegment[] = [];
+  appendMessages(segments, messages);
+
+  const sortedEvents = events
+    .filter((event): event is RunEvent => event.kind === 'run_event')
+    .slice()
+    .sort((left, right) => left.sequence - right.sequence);
+
+  const hasAuthoritativeAssistantMessageForRun = (runId: string) => messages.some((message) => message.role === 'assistant' && !message.pending && (!message.runId || message.runId === runId));
+  let activeTextSegment: AssistantTextSegment | undefined;
+
+  for (const event of sortedEvents) {
+    const task = taskFromEvent(event);
+    if (task && !segments.some((segment) => segment.type === 'user_message' && segment.text === task)) {
+      segments.push({ id: `user:${event.runId}:${event.sequence}`, runId: event.runId, sequenceStart: event.sequence, createdAt: eventTimestamp(event), type: 'user_message', text: task, status: 'succeeded' });
+      activeTextSegment = undefined;
+      continue;
+    }
+
+    if (isToolEvent(event)) {
+      activeTextSegment = undefined;
+      upsertToolSegment(segments, event);
+      continue;
+    }
+
+    if (isConfirmationEvent(event)) {
+      activeTextSegment = undefined;
+      appendApprovalSegment(segments, event);
+      continue;
+    }
+
+    const text = hasAuthoritativeAssistantMessageForRun(event.runId) ? '' : assistantTextFromEvent(event, developerMode);
+    if (text) {
+      const type = event.type.toLowerCase();
+      if (type.includes('message_update') || type === 'message.completed' || type === 'run.succeeded' || type === 'run.completed') {
+        if (activeTextSegment && activeTextSegment.runId === event.runId) {
+          activeTextSegment.text = text || activeTextSegment.text;
+          activeTextSegment.sequenceEnd = event.sequence;
+          activeTextSegment.updatedAt = eventTimestamp(event);
+          activeTextSegment.streaming = false;
+          activeTextSegment.renderMode = 'markdown_stable';
+          activeTextSegment.status = 'succeeded';
+        } else {
+          activeTextSegment = {
+            id: `assistant:${event.runId}:${event.sequence}`,
+            runId: event.runId,
+            sequenceStart: event.sequence,
+            sequenceEnd: event.sequence,
+            createdAt: eventTimestamp(event),
+            type: 'assistant_text',
+            messageId: stringValue(record(event.payload)?.messageId) ?? `message:${event.runId}`,
+            partId: stringValue(record(event.payload)?.partId) ?? `part:${event.sequence}`,
+            text,
+            streaming: false,
+            renderMode: 'markdown_stable',
+            status: 'succeeded',
+          };
+          segments.push(activeTextSegment);
+        }
+      } else {
+        if (!activeTextSegment) {
+          activeTextSegment = {
+            id: `assistant:${event.runId}:${event.sequence}`,
+            runId: event.runId,
+            sequenceStart: event.sequence,
+            createdAt: eventTimestamp(event),
+            type: 'assistant_text',
+            messageId: stringValue(record(event.payload)?.messageId) ?? `message:${event.runId}`,
+            partId: stringValue(record(event.payload)?.partId) ?? `part:${event.sequence}`,
+            text: '',
+            streaming: true,
+            renderMode: 'plain_streaming',
+            status: 'running',
+          };
+          segments.push(activeTextSegment);
+        }
+        activeTextSegment.text += type.includes('delta') ? text : `${activeTextSegment.text ? '\n' : ''}${text}`;
+        activeTextSegment.sequenceEnd = event.sequence;
+        activeTextSegment.updatedAt = eventTimestamp(event);
+      }
+      continue;
+    }
+
+    if (event.type.toLowerCase().includes('failed')) {
+      const detail = extractRunEventText(event) || stringValue(record(event.payload)?.error) || 'Run failed.';
+      segments.push({ id: `error:${event.runId}:${event.sequence}`, runId: event.runId, sequenceStart: event.sequence, createdAt: eventTimestamp(event), type: 'error', title: 'Task failed', detail, status: 'failed' });
+    }
+  }
+
+  if (streaming && !segments.some((segment) => segment.type === 'assistant_text' && segment.streaming)) {
+    const runId = sortedEvents[0]?.runId ?? messages.find((message) => message.runId)?.runId ?? 'pending';
+    segments.push({
+      id: `assistant:${runId}:pending`,
+      runId,
+      sequenceStart: Number.MAX_SAFE_INTEGER - 1,
+      createdAt: '',
+      type: 'assistant_text',
+      messageId: `message:${runId}:pending`,
+      partId: `part:${runId}:pending`,
+      text: '',
+      streaming: true,
+      renderMode: 'plain_streaming',
+      status: 'running',
+    });
+  }
+
+  return segments.sort((left, right) => left.sequenceStart - right.sequenceStart);
+};

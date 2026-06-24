@@ -2,10 +2,12 @@ import { app, BrowserWindow, dialog, ipcMain, Notification, safeStorage, shell }
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { ServerProfileStore } from './server-profile-store';
+import { WaggleModelConfigStore } from './waggle-model-config-store';
 import type { ServerProfile } from '../shared/desktop-api';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const profileStore = new ServerProfileStore();
+const waggleModelConfigStore = new WaggleModelConfigStore();
 
 function createWindow() {
   const mainWindow = new BrowserWindow({
@@ -76,6 +78,8 @@ function registerIpc() {
       mode: 'electron' as const,
     },
     serverProfilesPath: profileStore.filePath,
+    waggleConfigPath: waggleModelConfigStore.configPath,
+    waggleAuthPath: waggleModelConfigStore.authPath,
     secureTokenStore: safeStorage.isEncryptionAvailable() ? 'electron-safe-storage' as const : 'unavailable' as const,
     sidecar: { supported: false as const, status: 'not_implemented_p0' as const },
   }));
@@ -89,6 +93,10 @@ function registerIpc() {
   ipcMain.handle('secureToken:set', (_event, profileId: string, token: string) => profileStore.setToken(profileId, token));
   ipcMain.handle('secureToken:get', (_event, profileId: string) => profileStore.getToken(profileId));
   ipcMain.handle('secureToken:clear', (_event, profileId: string) => profileStore.clearToken(profileId));
+
+  ipcMain.handle('waggleConfig:load', () => waggleModelConfigStore.load());
+  ipcMain.handle('waggleConfig:saveModelProvider', (_event, request) => waggleModelConfigStore.saveModelProvider(request));
+  ipcMain.handle('waggleConfig:getAuthKey', (_event, providerId: string) => waggleModelConfigStore.getAuthKey(providerId));
 
   ipcMain.handle('dialog:openDirectory', async () => {
     const result = await dialog.showOpenDialog({ properties: ['openDirectory'] });

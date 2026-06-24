@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -194,6 +194,30 @@ async function writeServerProfile(userDataDir, url) {
     activeProfileId: 'waggle-desktop-default',
     profiles: [{ id: 'waggle-desktop-default', label: 'Default Control Plane', baseUrl: url, createdAt: nowValue, updatedAt: nowValue }],
     tokens: {},
+  }, null, 2), 'utf8');
+}
+
+async function writeHarnessWaggleModelConfig(configHome, dataHome) {
+  const configDir = path.join(configHome, 'waggle');
+  const authDir = path.join(dataHome, 'waggle');
+  await mkdir(configDir, { recursive: true });
+  await mkdir(authDir, { recursive: true });
+  await writeFile(path.join(configDir, 'config.json'), JSON.stringify({
+    $schema: 'https://waggle.dev/config.json',
+    model: 'zai/glm-5.1',
+    small_model: 'zai/glm-5.1',
+    provider: {
+      zai: {
+        name: 'Z.ai',
+        kind: 'openai-compatible',
+        options: { baseURL: 'https://open.bigmodel.cn/api/coding/paas/v4', apiKey: '{waggle_auth:zai}' },
+        models: { 'glm-5.1': { name: 'GLM 5.1' } },
+      },
+    },
+  }, null, 2), 'utf8');
+  await writeFile(path.join(authDir, 'auth.json'), JSON.stringify({
+    version: 1,
+    providers: { zai: { apiKey: 'harness-zai-secret', updatedAt: now() } },
   }, null, 2), 'utf8');
 }
 
@@ -444,29 +468,55 @@ const pageHelpers = String.raw`
 })()
 `;
 
+async function runUserFlowStep(ids, name, action) {
+  console.log(`[harness:user-flow] ${ids.join(', ')} - ${name}`);
+  await action();
+}
+
 async function driveHarness(cdp) {
   await cdp.send('Runtime.enable');
   await cdp.send('Page.enable');
 
   const call = (body) => cdp.eval(`(async () => { const h = ${pageHelpers}; ${body} })()`);
 
-  await call(`await h.waitText('Connected', 20000); await h.waitText('Harness Project', 20000); return true;`);
-  await call(`if (!h.textOf().includes('Waggle Agent Workbench')) await h.clickText('Harness Project'); await h.waitText('Waggle Agent Workbench', 20000); await h.waitText('Sessions'); await h.waitText('Files'); await h.waitText('Changes'); return true;`);
-  await call(`await h.setTextarea('Explain this project and identify the key entry points. Then propose a minimal safe patch.'); await h.clickSelector('button[title="Start task"]'); return true;`);
-  await call(`await h.waitText('Conversation', 20000); await h.waitText('I will inspect the project and use the governed workspace tools', 20000); await h.waitText('Action required', 20000); await h.waitText('${changedPath}', 20000); return true;`);
-  await call(`const text = h.textOf(); const phrase = 'I will inspect the project and use the governed workspace tools'; const count = text.split(phrase).length - 1; if (count !== 1) throw new Error('Assistant streaming text repeated full partial content: ' + count + ' -- ' + text.slice(0, 2000)); return true;`);
-  await call(`await h.clickText('Review diff'); await h.waitText('Diff', 12000); await h.waitText('${changedPath}', 12000); return true;`);
-  await call(`await h.clickText('Approve'); return true;`);
-  await call(`await h.clickText('Changes'); await h.waitText('${changedPath}', 12000); await h.clickText('${changedPath}'); await h.waitText('Copy path', 12000); return true;`);
-  await call(`await h.clickText('DEV'); await h.waitText('Scope', 12000); await h.clickText('Scope'); await h.waitText('RunPermissionBoundary', 12000); return true;`);
-  await call(`await h.clickSelector('button[title="Diagnostics"]'); await h.waitText('Connection & Runtime', 12000); await h.waitText('Harness provider surface', 12000).catch(() => true); return true;`);
-  await call(`await h.clickSelector('a[title="Settings"]'); await h.waitText('Reference Client Configuration', 12000); await h.waitText('MODELS & PROVIDERS', 12000); await h.waitText('Control Plane global configuration', 12000); return true;`);
+  await runUserFlowStep(['FE-CON-02', 'FE-CON-04'], 'Open Desktop and project', async () => {
+    await call(`await h.waitText('Connected', 20000); await h.waitText('Harness Project', 20000); return true;`);
+    await call(`if (!h.textOf().includes('Waggle Agent Workbench')) await h.clickText('Harness Project'); await h.waitText('Waggle Agent Workbench', 20000); await h.waitText('Sessions'); await h.waitText('Files'); await h.waitText('Changes'); return true;`);
+  });
+  await runUserFlowStep(['FE-RUN-01', 'FE-RUN-05', 'FE-RUN-06'], 'Start task from Workbench composer', async () => {
+    await call(`await h.setTextarea('Explain this project and identify the key entry points. Then propose a minimal safe patch.'); await h.clickSelector('button[title="Start task"]'); return true;`);
+  });
+  await runUserFlowStep(['FE-CHAT-01', 'FE-CHAT-05', 'FE-APP-01'], 'Watch stream and approval request', async () => {
+    await call(`await h.waitText('Conversation', 20000); await h.waitText('I will inspect the project and use the governed workspace tools', 20000); await h.waitText('Action required', 20000); await h.waitText('${changedPath}', 20000); return true;`);
+    await call(`const text = h.textOf(); const phrase = 'I will inspect the project and use the governed workspace tools'; const count = text.split(phrase).length - 1; if (count !== 1) throw new Error('Assistant streaming text repeated full partial content: ' + count + ' -- ' + text.slice(0, 2000)); return true;`);
+  });
+  await runUserFlowStep(['FE-APP-02', 'FE-FILE-04', 'FE-CHG-02'], 'Review requested change', async () => {
+    await call(`await h.clickText('Review diff'); await h.waitText('Changes', 12000); await h.waitText('${changedPath}', 12000); return true;`);
+  });
+  await runUserFlowStep(['FE-APP-03'], 'Approve once', async () => {
+    await call(`await h.clickText('Approve'); return true;`);
+  });
+  await runUserFlowStep(['FE-CHG-01', 'FE-FILE-01', 'FE-CHG-04'], 'Open Changes and select affected path', async () => {
+    await call(`await h.clickText('Changes'); await h.waitText('${changedPath}', 12000); await h.clickText('${changedPath}'); await h.waitText('Copy path', 12000); return true;`);
+  });
+  await runUserFlowStep(['FE-DEV-02', 'FE-DEV-03', 'FE-DEV-04', 'FE-DEV-05'], 'Enable Developer Mode and inspect governance records', async () => {
+    await call(`await h.clickText('DEV'); await h.waitText('Permissions & Scope', 12000); await h.clickText('Permissions & Scope'); await h.waitText('RunPermissionBoundary', 12000); return true;`);
+  });
+  await runUserFlowStep(['FE-SET-02'], 'Open Connection and Runtime diagnostics', async () => {
+    await call(`await h.clickSelector('button[title="Diagnostics"]'); await h.waitText('Connection & Runtime', 12000); await h.waitText('Harness provider surface', 12000).catch(() => true); return true;`);
+  });
+  await runUserFlowStep(['FE-SET-05', 'FE-SEC-03'], 'Open Settings and verify credential behavior', async () => {
+    await call(`await h.clickSelector('a[title="Settings"]'); await h.waitText('Reference Client Configuration', 12000); await h.waitText('MODELS & PROVIDERS', 12000); await h.waitText('run-scoped credentials', 12000); return true;`);
+  });
 }
 
 async function main() {
   const server = await createMockControlPlane();
   const userDataDir = await mkdtemp(path.join(tmpdir(), 'waggle-desktop-harness-'));
+  const configHome = await mkdtemp(path.join(tmpdir(), 'waggle-desktop-config-'));
+  const dataHome = await mkdtemp(path.join(tmpdir(), 'waggle-desktop-data-'));
   await writeServerProfile(userDataDir, baseUrl);
+  await writeHarnessWaggleModelConfig(configHome, dataHome);
   let electron;
   let cdp;
 
@@ -474,7 +524,7 @@ async function main() {
     console.log(`[harness] mock Control Plane: ${baseUrl}`);
     if (!process.env.npm_execpath) throw new Error('npm_execpath is required to run the harness build step. Run this script through npm.');
     await run(process.execPath, [process.env.npm_execpath, 'run', 'build'], {
-      env: { ...process.env, VITE_WAGGLE_CONTROL_PLANE_URL: baseUrl },
+      env: { ...process.env, VITE_WAGGLE_CONTROL_PLANE_URL: baseUrl, WAGGLE_DESKTOP_CONFIG_HOME: configHome, WAGGLE_DESKTOP_DATA_HOME: dataHome },
     });
 
     electron = spawn(electronPath, [
@@ -483,7 +533,7 @@ async function main() {
       path.join(root, 'dist-electron/main/index.js'),
     ], {
       cwd: root,
-      env: { ...process.env, VITE_WAGGLE_CONTROL_PLANE_URL: baseUrl },
+      env: { ...process.env, VITE_WAGGLE_CONTROL_PLANE_URL: baseUrl, WAGGLE_DESKTOP_CONFIG_HOME: configHome, WAGGLE_DESKTOP_DATA_HOME: dataHome },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     electron.stdout.on('data', (chunk) => process.stdout.write(`[electron] ${chunk}`));
@@ -502,8 +552,19 @@ async function main() {
     if (state.sessionRunRequests.length !== 1 || state.projectRunRequests.length !== 0) {
       throw new Error(`Expected one session-scoped run and no project-scoped runs. sessionRuns=${state.sessionRunRequests.length} projectRuns=${state.projectRunRequests.length}`);
     }
-    if (state.sessionRunRequests[0]?.modelRequest) {
-      throw new Error('Default composer should not send a renderer-defined modelRequest; Control Plane owns model selection.');
+    const modelRequest = state.sessionRunRequests[0]?.modelRequest;
+    if (modelRequest?.providerId !== 'zai' || modelRequest?.modelId !== 'glm-5.1') {
+      throw new Error(`Expected configured zai/glm-5.1 modelRequest. request=${JSON.stringify(state.sessionRunRequests[0]).slice(0, 1000)}`);
+    }
+    if (modelRequest?.credential?.type !== 'inline_api_key' || modelRequest.credential.persist !== false || modelRequest.credential.apiKey !== 'harness-zai-secret') {
+      throw new Error(`Expected run-scoped inline model credential with persist=false. modelRequest=${JSON.stringify(modelRequest)}`);
+    }
+    const configText = await readFile(path.join(configHome, 'waggle', 'config.json'), 'utf8');
+    if (configText.includes('harness-zai-secret')) {
+      throw new Error('Raw model API key leaked into Waggle config file.');
+    }
+    if (!configText.includes('{waggle_auth:zai}')) {
+      throw new Error('Waggle config did not keep waggle_auth credential reference.');
     }
 
     console.log('[harness] desktop Agent Harness smoke test passed');
@@ -519,6 +580,12 @@ async function main() {
     await new Promise((resolve) => server.close(resolve));
     await rm(userDataDir, { recursive: true, force: true }).catch((error) => {
       console.warn(`[harness] unable to remove temporary userDataDir ${userDataDir}: ${error instanceof Error ? error.message : error}`);
+    });
+    await rm(configHome, { recursive: true, force: true }).catch((error) => {
+      console.warn(`[harness] unable to remove temporary configHome ${configHome}: ${error instanceof Error ? error.message : error}`);
+    });
+    await rm(dataHome, { recursive: true, force: true }).catch((error) => {
+      console.warn(`[harness] unable to remove temporary dataHome ${dataHome}: ${error instanceof Error ? error.message : error}`);
     });
   }
 }

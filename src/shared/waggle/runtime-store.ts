@@ -539,15 +539,27 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
 
     const runtimeClient = get().client;
     const taskInput = options?.task?.trim() || 'Continue this Waggle Desktop task.';
+    const waggleAuthProviderId = options?.model?.credentialRef?.match(/^\{waggle_auth:([^}]+)\}$/)?.[1] ?? options?.model?.providerId;
+    const inlineModelSecret = options?.model?.credentialSource === 'waggle_auth' && waggleAuthProviderId && window.waggleDesktop
+      ? await window.waggleDesktop.waggleConfig.getAuthKey(waggleAuthProviderId)
+      : undefined;
+    const modelCredential: RunModelRequest['credential'] | undefined = inlineModelSecret
+      ? { type: 'inline_api_key', apiKey: inlineModelSecret, persist: false }
+      : options?.model?.credentialEnvKey
+        ? { type: 'env_ref', envKey: options.model.credentialEnvKey }
+        : undefined;
+    if (options?.model?.credentialSource === 'waggle_auth' && !inlineModelSecret) {
+      throw new Error(`Local Waggle auth key is missing for provider ${waggleAuthProviderId}. Re-save the model provider in Desktop settings.`);
+    }
     const modelRequest: RunModelRequest | undefined = options?.model ? {
       providerId: options.model.providerId,
       modelId: options.model.modelId,
       ...(options.model.baseURL ? { baseUrl: options.model.baseURL } : {}),
-      ...(options.model.credentialEnvKey ? { credential: { type: 'env_ref', envKey: options.model.credentialEnvKey } } : {}),
+      ...(modelCredential ? { credential: modelCredential } : {}),
       settings: {
         ...(toRunModelReasoningEffort(options.reasoningEffort) ? { reasoningEffort: toRunModelReasoningEffort(options.reasoningEffort) } : {}),
       },
-      reason: `Waggle Desktop Direct Mode model selection (${options.model.source ?? 'session'} preference). Raw model credentials stay outside renderer state and ordinary metadata.`,
+      reason: options.model.credentialSource === 'waggle_auth' ? 'waggle_desktop_config' : `Waggle Desktop Direct Mode model selection (${options.model.source ?? 'session'} preference). Raw model credentials stay outside renderer state and ordinary metadata.`,
     } : undefined;
     const modelReasoningLabel = options?.reasoningEffort ?? 'auto';
     const explicitSessionId = options?.sessionId && options.sessionId !== 'sdk' ? options.sessionId : undefined;

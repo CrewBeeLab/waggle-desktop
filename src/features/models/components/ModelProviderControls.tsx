@@ -106,17 +106,52 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
 export function ConnectModelProviderDialog() {
   const open = useUIStore((state) => state.connectProviderOpen);
   const setOpen = useUIStore((state) => state.setConnectProviderOpen);
-  const [kind, setKind] = useState<ModelProviderKind>('openai');
-  const [displayName, setDisplayName] = useState('OpenAI');
-  const [baseURL, setBaseURL] = useState('https://api.openai.com/v1');
-  const [apiKey, setApiKey] = useState('');
+  const setSelectedModel = useUIStore((state) => state.setSelectedModel);
+  const refreshModelProvidersFromWaggleConfig = useUIStore((state) => state.refreshModelProvidersFromWaggleConfig);
+  const [providerId, setProviderId] = useState('zai');
+  const [kind, setKind] = useState<ModelProviderKind>('openai-compatible');
+  const [displayName, setDisplayName] = useState('Z.ai');
+  const [baseURL, setBaseURL] = useState('https://open.bigmodel.cn/api/coding/paas/v4');
+  const [modelId, setModelId] = useState('glm-5.1');
+  const [modelName, setModelName] = useState('GLM 5.1');
+  const [credentialMode, setCredentialMode] = useState<'env' | 'local_api_key'>('local_api_key');
+  const [envKey, setEnvKey] = useState('ZAI_API_KEY');
+  const [localSecret, setLocalSecret] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   if (!open) return null;
 
-  const saveProvider = () => {
-    setMessage('Model provider storage must be handled by Waggle Control Plane. This Desktop build will not save API keys or provider definitions in renderer state. Use the server global model configuration until the Control Plane exposes a model settings API.');
-    setApiKey('');
+  const saveProvider = async () => {
+    if (!window.waggleDesktop) {
+      setMessage('Desktop model config requires Electron. Web preview cannot write ~/.config/waggle/config.json.');
+      return;
+    }
+
+    setSaving(true);
+    setMessage(null);
+    try {
+      await window.waggleDesktop.waggleConfig.saveModelProvider({
+        providerId: providerId.trim(),
+        name: displayName.trim(),
+        kind,
+        baseURL: baseURL.trim(),
+        modelId: modelId.trim(),
+        modelName: modelName.trim(),
+        credential: credentialMode === 'env'
+          ? { mode: 'env', envKey: envKey.trim() }
+          : { mode: 'local_api_key', secret: localSecret.trim() },
+        setDefault: true,
+      });
+      await refreshModelProvidersFromWaggleConfig();
+      setSelectedModel({ providerId: providerId.trim(), modelId: modelId.trim(), source: 'global' });
+      setLocalSecret('');
+      setMessage('Saved Waggle model config. Config stores only credential references; local API key is kept in Waggle auth fallback.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Unable to save Waggle model config.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -125,11 +160,14 @@ export function ConnectModelProviderDialog() {
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <h2 className="text-lg font-medium text-wg-text-primary">Model provider settings</h2>
-            <p className="mt-1 text-sm text-wg-text-muted">Waggle Desktop reads model selection from the Control Plane. API keys must be stored by Waggle backend configuration, not renderer local state.</p>
+            <p className="mt-1 text-sm text-wg-text-muted">Waggle Desktop writes OpenCode-like Waggle config and injects run-scoped credentials without persisting raw keys in renderer state.</p>
           </div>
           <button type="button" onClick={() => setOpen(false)} className="text-wg-text-muted hover:text-wg-text-primary">×</button>
         </div>
         <div className="grid gap-3">
+          <label className="text-xs text-wg-text-muted">Provider id
+            <input value={providerId} onChange={(event) => setProviderId(event.target.value)} placeholder="zai" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary" />
+          </label>
           <label className="text-xs text-wg-text-muted">Provider type
             <select value={kind} onChange={(event) => { const next = event.target.value as ModelProviderKind; setKind(next); setDisplayName(modelProviderKindLabels[next]); setBaseURL(next === 'ollama' ? 'http://localhost:11434/v1' : next === 'openai-compatible' ? '' : baseURL); }} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary">
               {Object.entries(modelProviderKindLabels).filter(([id]) => id !== 'control-plane').map(([id, label]) => <option key={id} value={id}>{label}</option>)}
@@ -141,14 +179,38 @@ export function ConnectModelProviderDialog() {
           <label className="text-xs text-wg-text-muted">Base URL
             <input value={baseURL} onChange={(event) => setBaseURL(event.target.value)} placeholder="https://api.openai.com/v1" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary" />
           </label>
-          <label className="text-xs text-wg-text-muted">Credential environment variable
-            <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={kind === 'ollama' ? 'No key needed for local Ollama' : 'OPENAI_API_KEY'} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary" />
-          </label>
+          <div className="grid gap-3 md:grid-cols-2">
+            <label className="text-xs text-wg-text-muted">Model id
+              <input value={modelId} onChange={(event) => setModelId(event.target.value)} placeholder="glm-5.1" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary" />
+            </label>
+            <label className="text-xs text-wg-text-muted">Model name
+              <input value={modelName} onChange={(event) => setModelName(event.target.value)} placeholder="GLM 5.1" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary" />
+            </label>
+          </div>
+          <div className="rounded-md border border-wg-border-subtle bg-wg-bg-surface p-3">
+            <div className="mb-2 text-[11px] font-medium text-wg-text-secondary">Credential mode</div>
+            <div className="mb-3 flex gap-2">
+              <button type="button" onClick={() => setCredentialMode('local_api_key')} className={credentialMode === 'local_api_key' ? 'rounded border border-wg-honey/40 bg-wg-honey/10 px-2 py-1 text-xs text-wg-honey' : 'rounded border border-wg-border-subtle px-2 py-1 text-xs text-wg-text-muted'}>Local API key</button>
+              <button type="button" onClick={() => setCredentialMode('env')} className={credentialMode === 'env' ? 'rounded border border-wg-honey/40 bg-wg-honey/10 px-2 py-1 text-xs text-wg-honey' : 'rounded border border-wg-border-subtle px-2 py-1 text-xs text-wg-text-muted'}>Env ref</button>
+            </div>
+            {credentialMode === 'env' ? (
+              <label className="text-xs text-wg-text-muted">Environment variable
+                <input value={envKey} onChange={(event) => setEnvKey(event.target.value)} placeholder="ZAI_API_KEY" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-panel px-3 py-2 font-mono text-xs text-wg-text-primary" />
+              </label>
+            ) : (
+              <label className="text-xs text-wg-text-muted">Local API key
+                <input type="password" value={localSecret} onChange={(event) => setLocalSecret(event.target.value)} placeholder="Paste key; saved only to ~/.local/share/waggle/auth.json" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-panel px-3 py-2 font-mono text-xs text-wg-text-primary" />
+              </label>
+            )}
+          </div>
+          <div className="rounded border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-[11px] leading-relaxed text-wg-text-muted">
+            Config file stores <span className="font-mono text-wg-text-secondary">{'{env:...}'}</span> or <span className="font-mono text-wg-text-secondary">{'{waggle_auth:...}'}</span> only. Raw keys are never written to Waggle config or renderer localStorage.
+          </div>
         </div>
         {message && <div className="mt-3 rounded border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-secondary">{message}</div>}
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={() => setMessage('Runtime model verification is performed by Waggle Control Plane when a run is created.')} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary hover:bg-wg-bg-surface">Explain</button>
-          <button type="button" onClick={saveProvider} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey hover:bg-wg-honey/15">Use Control Plane config</button>
+          <button type="button" onClick={() => setMessage('Each run sends a run-scoped modelRequest. Local auth keys become inline_api_key credentials with persist=false.')} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary hover:bg-wg-bg-surface">Explain</button>
+          <button type="button" onClick={() => void saveProvider()} disabled={saving} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-60">{saving ? 'Saving…' : 'Save Waggle config'}</button>
         </div>
       </div>
     </div>
