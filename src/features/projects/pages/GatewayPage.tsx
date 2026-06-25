@@ -20,7 +20,7 @@ export function GatewayPage() {
   const [connecting, setConnecting] = useState(false);
   const [connectionMessage, setConnectionMessage] = useState<string | null>(null);
   const [creatingLocalProject, setCreatingLocalProject] = useState(false);
-  const [creatingSandboxProject, setCreatingSandboxProject] = useState(false);
+  const [creatingManagedProject, setCreatingManagedProject] = useState(false);
   const isConnected = server.mode === 'live' && server.status === 'connected';
   const liveProjects = projects.filter((project) => project.origin === 'sdk');
 
@@ -94,7 +94,7 @@ export function GatewayPage() {
     }
   };
 
-  const createSandboxProject = async () => {
+  const createManagedProject = async () => {
     setOpenError(null);
 
     if (!isConnected) {
@@ -102,14 +102,14 @@ export function GatewayPage() {
       return;
     }
 
-    setCreatingSandboxProject(true);
+    setCreatingManagedProject(true);
     try {
       const projectId = await createProject();
       navigate(`/workbench/${projectId}`);
     } catch (error) {
       setOpenError(error instanceof Error ? error.message : 'Unable to create a Project.');
     } finally {
-      setCreatingSandboxProject(false);
+      setCreatingManagedProject(false);
     }
   };
 
@@ -244,8 +244,8 @@ export function GatewayPage() {
           <div className="col-span-3 flex flex-col">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-wg-text-primary">Recent Projects</h3>
-              <button type="button" onClick={() => void createSandboxProject()} disabled={!isConnected || creatingSandboxProject} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">
-                <Plus size={14} /> New Sandbox
+              <button type="button" onClick={() => void createManagedProject()} disabled={!isConnected || creatingManagedProject} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">
+                <Plus size={14} /> New Managed Workspace
               </button>
             </div>
 
@@ -256,7 +256,7 @@ export function GatewayPage() {
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium text-wg-text-primary">{creatingLocalProject ? 'Creating Project…' : 'Open Local Folder'}</div>
-                  <div className="mt-0.5 truncate text-xs text-wg-text-muted">Bind host_local filesystem via desktop template</div>
+                  <div className="mt-0.5 truncate text-xs text-wg-text-muted">Use the selected machine folder as a process_local desktop workspace</div>
                 </div>
               </button>
 
@@ -268,7 +268,7 @@ export function GatewayPage() {
 
               {isConnected && liveProjects.length === 0 && (
                 <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel/50 p-5 text-sm text-wg-text-muted">
-                  Connected. Create a sandbox or open a local folder to start your first Project.
+                  Connected. Create a managed workspace or open a local folder to start your first Project.
                 </div>
               )}
 

@@ -260,15 +260,17 @@ export const useUIStore = create<UIState>((set) => ({
     }
     return { selectedRunId: id };
   }),
-  setSelectedObject: (obj) => set(() => {
+  setSelectedObject: (obj) => set((state) => {
     const selection = lastSelectionFromObject(obj);
-    if (selection?.projectId) persistLastWorkbenchSelection(selection);
+    const selectedRunId = selection?.runId
+      ?? (obj.type === 'session' && state.selectedProjectId === obj.projectId && state.selectedSessionId === obj.sessionId ? state.selectedRunId : undefined);
+    if (selection?.projectId) persistLastWorkbenchSelection({ ...selection, ...(selectedRunId ? { runId: selectedRunId } : {}) });
     return {
       selectedObject: obj,
       ...(selection ? {
         selectedProjectId: selection.projectId,
         selectedSessionId: selection.sessionId,
-        selectedRunId: selection.runId,
+        selectedRunId,
       } : {}),
     };
   }),

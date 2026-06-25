@@ -60,8 +60,8 @@ Use it to decide what must be tested before claiming frontend readiness.
 | --- | --- | --- |
 | Recent live Project list | Implemented | `GatewayPage`, `runtime-store.refreshProjects` |
 | Open Project Workbench | Implemented | `GatewayPage`, `WorkbenchPage` |
-| Create sandbox Project | Implemented | `GatewayPage`, `runtime-store.createProject` |
-| Open local folder as `host_local` Project | Implemented | Electron `dialog.openDirectory`, `createProject({ rootPath })` |
+| Create managed workspace Project | Implemented | `GatewayPage`, `runtime-store.createProject`; sends `managed_workspace` for the connected Control Plane environment |
+| Open local folder as `process_local` Project | Implemented | Electron `dialog.openDirectory`, `createProject({ rootPath })`; the selected physical folder must be visible to the local sidecar or explicitly mounted Control Plane |
 | `desktop-default` template on create | Implemented | `runtime-store.createProject` |
 | Typeless Project UI; no `project.kind` / `source.type` branching | Implemented | `runtime-projections.mapProject`, smoke assertions |
 | Archive Project | Implemented | `GatewayPage`, `runtime-store.archiveProject` |
@@ -257,8 +257,8 @@ npm run test:frontend:matrix
 
 | ID | Scenario | Minimum layer | Key assertions |
 | --- | --- | --- | --- |
-| FE-PRJ-01 | Create sandbox Project | Harness/live | Request uses `templateId=desktop-default`, sandbox filesystem config, typeless project semantics. |
-| FE-PRJ-02 | Open local folder Project | Manual Electron + live | Native directory picker opens; created project uses `host_local`; project opens in Workbench. |
+| FE-PRJ-01 | Create managed workspace Project | Harness/live | Request uses `templateId=desktop-default`, `managed_workspace` filesystem config, and typeless project semantics. |
+| FE-PRJ-02 | Open local folder Project | Manual Electron + live | Native directory picker opens; created project uses `process_local` with `desktop_local` placement; project opens in Workbench when the selected physical folder is visible to the Control Plane/sidecar, otherwise a clear mount/sidecar error is shown. |
 | FE-PRJ-03 | Archive Project | Harness/manual | Project disappears from recent live projects; errors are surfaced if archive fails. |
 | FE-SES-01 | Create Session from sidebar | Harness/live | Session route opens; session appears in list; selected object is session. |
 | FE-SES-02 | Create Session from top bar | Harness/live | New Session button creates a persistent session and navigates to it. |
@@ -400,7 +400,7 @@ Use this section when a test case cannot be fully executed by `npm run test:fron
 | FE-CON-01 | Start without a saved server profile or temporarily point to an invalid profile. | Launch with `npm run desktop:start:current`; observe the first screen. | Start window is visible; connection panel is visible; project actions are disabled until connection succeeds; Diagnostics is reachable. |
 | FE-CON-03 | Stop Control Plane or set URL to an unreachable host. | Open Start or connection dialog; enter bad URL; click Save & Connect. | Real connection error is shown; Retry/Edit Server/Diagnostics are visible; app does not enter fake connected state. |
 | FE-CON-05 | Use an offline or fixture route manually. | Navigate to a Workbench URL while disconnected. | App redirects to Start or shows connection-required UI; fixture project is not treated as live. |
-| FE-PRJ-02 | Run Electron with live Control Plane. | Click Open Local Folder; choose a local directory. | Native directory picker opens; resulting Project opens; Project settings/Doctor describe host_local filesystem binding. |
+| FE-PRJ-02 | Run Electron with live Control Plane. | Click Open Local Folder; choose a local directory. | Native directory picker opens; resulting Project opens when the selected physical folder is visible to the Control Plane/sidecar; Docker-only visibility failures explain that Desktop will not substitute `/tmp` or `/app`. Project settings/Doctor describe the process_local desktop filesystem binding. |
 | FE-PRJ-03 | Have at least one live Project. | From Start, hover/select a Project and click Archive. | Project is archived/removed from recent list or an explicit backend error is shown. |
 
 #### Session and composer manual cases
@@ -461,7 +461,7 @@ Use this section when a test case cannot be fully executed by `npm run test:fron
 - Connect to local/remote Control Plane.
 - Bootstrap, compatibility, and doctor diagnostics.
 - Create/open/archive typeless Projects.
-- Create sandbox or host-local filesystem Projects using `desktop-default`.
+- Create managed_workspace or process_local filesystem Projects using `desktop-default`; local folder Projects keep the selected physical folder as source of truth and require a local sidecar or explicit Docker bind mount/container path mapping.
 - Select AgentPackage and create/open/archive/rename Sessions.
 - Create session-scoped runs and observe events.
 - Render conversation, message deltas, tool activity, approval cards, and run errors.

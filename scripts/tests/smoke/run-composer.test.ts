@@ -53,6 +53,41 @@ const verifyMessageDeltaStreamingSmoke = () => {
   assert.doesNotMatch(assistantMessage?.content ?? '', /private reasoning/);
 };
 
+const verifyLegacyPartialDeltaStreamingSmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_legacy_partial_1',
+      runId: 'run_legacy_partial_smoke',
+      sequence: 1,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: {
+        message: { role: 'assistant', content: [{ type: 'text', text: 'Hello' }] },
+        assistantMessageEvent: { type: 'text_delta', partial: { content: [{ type: 'text', text: 'Hello' }] } },
+      },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_legacy_partial_2',
+      runId: 'run_legacy_partial_smoke',
+      sequence: 2,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.001Z',
+      payload: {
+        message: { role: 'assistant', content: [{ type: 'text', text: 'Hello, world' }] },
+        assistantMessageEvent: { type: 'text_delta', partial: { content: [{ type: 'text', text: 'Hello, world' }] } },
+      },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const timeline = buildTimelineSegments(events, [], false, true);
+  const assistantSegment = timeline.find((segment) => segment.type === 'assistant_text');
+  assert.equal(assistantSegment?.text, 'Hello, world');
+  assert.equal(assistantSegment?.streaming, true);
+  assert.doesNotMatch(assistantSegment?.text ?? '', /HelloHello/);
+};
+
 const verifyToolFailureSmoke = () => {
   const events = [
     {
@@ -197,9 +232,10 @@ const verifyStreamBufferSmoke = () => {
   assert.equal(buffer.shouldFlush(10), false);
   assert.equal(buffer.shouldFlush(60), true);
   assert.equal(buffer.flush(60), '一二三');
+  assert.equal(buffer.getCommitted(), '一二三');
   const timedBuffer = new AssistantTextStreamBuffer();
-  timedBuffer.append('短', 1000);
-  assert.equal(timedBuffer.shouldFlush(1010), false);
+  timedBuffer.append('短');
+  assert.equal(timedBuffer.shouldFlush(10), false);
   buffer.append('四五六七八九十十一十二十三十四十五十六');
   assert.equal(buffer.shouldFlush(70), true);
 };
@@ -245,6 +281,7 @@ const verifyUserMessageCompletedIsNotAssistantSmoke = () => {
 
 export const verifyRunComposerSmoke = async () => {
   verifyMessageDeltaStreamingSmoke();
+  verifyLegacyPartialDeltaStreamingSmoke();
   verifyToolFailureSmoke();
   verifyTimelineInterleavingSmoke();
   verifyHistoricalMessagesDoNotHideNewRunSmoke();
@@ -257,6 +294,8 @@ export const verifyRunComposerSmoke = async () => {
   const chatStream = await readProjectFile('src/features/runs/components/ChatStream.tsx');
   const timelineSegments = await readProjectFile('src/features/runs/timeline-segments.ts');
   assert.match(runConsole, /pendingConfirmations/);
+  assert.match(runConsole, /streamRun/);
+  assert.match(runConsole, /reduceRunViewState/);
   assert.match(runConsole, /decidePendingAction/);
   assert.match(runConsole, /deriveRunLoopSummary/);
   assert.match(runViewModel, /deriveRunLoopSummary/);
@@ -266,7 +305,7 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(chatStream, /MarkdownText/);
   assert.match(chatStream, /renderInlineMarkdown/);
   assert.match(chatStream, /<pre/);
-  assert.match(timelineSegments, /message_update/);
+  assert.match(timelineSegments, /withLegacyMessagePartIds/);
   assert.match(timelineSegments, /text_delta/);
   assert.match(chatStream, /toolFailureDetail/);
   assert.match(chatStream, /ConversationTimeline/);
@@ -277,6 +316,10 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(chatStream, /approveDisabledReason/);
   assert.match(timelineSegments, /AssistantTextStreamBuffer/);
   assert.match(timelineSegments, /buildTimelineSegments/);
+  assert.match(timelineSegments, /OrderedRunEventQueue/);
+  assert.match(timelineSegments, /reduceTimelineEvent/);
+  assert.match(timelineSegments, /buildToolSegmentView/);
+  assert.match(timelineSegments, /ToolCallPublicView/);
   assert.match(timelineSegments, /redactText/);
   assert.match(timelineSegments, /secret\|password\|authorization/);
   assert.match(timelineSegments, /exitCode/);
@@ -292,6 +335,7 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /optimisticMessages/);
   assert.match(runConsole, /scheduleLiveRunStateFlush/);
   assert.match(runConsole, /requestAnimationFrame/);
+  assert.doesNotMatch(runConsole, /watchRun/);
   assert.match(runConsole, /canApproveConfirmation/);
   assert.match(runConsole, /relatedChange\?\.diff/);
   assert.match(runConsole, /streaming=\{runIsActive \|\| creatingRun\}/);

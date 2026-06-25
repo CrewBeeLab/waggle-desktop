@@ -1,6 +1,6 @@
 import { useEffect, useState, type KeyboardEvent } from 'react';
 import { ArrowRight, MessageSquarePlus } from 'lucide-react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
 import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors';
 import { RunErrorNoticePanel } from '@/features/runs/components/RunErrorNoticePanel';
@@ -17,9 +17,11 @@ const quickPrompts = [
 
 export function EmptyWorkbenchPage() {
   const { projectId, sessionId: routeSessionId } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const selectedObject = useUIStore((state) => state.selectedObject);
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
+  const setRunId = useUIStore((state) => state.setRunId);
   const selectedAgent = useUIStore((state) => state.selectedAgent);
   const selectedModel = useUIStore((state) => state.selectedModel);
   const reasoningEffort = useUIStore((state) => state.reasoningEffort);
@@ -34,6 +36,7 @@ export function EmptyWorkbenchPage() {
   const [creatingRun, setCreatingRun] = useState(false);
   const [error, setError] = useState<RunErrorNotice | string | null>(null);
   const project = projects.find((item) => item.id === projectId);
+  const routeRunId = new URLSearchParams(location.search).get('runId') ?? undefined;
   const sessionId = routeSessionId ?? (selectedObject.type === 'session' && selectedObject.projectId === projectId ? selectedObject.sessionId : undefined);
   const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel);
   const isOffline = server.mode === 'fixture' || server.status !== 'connected';
@@ -41,6 +44,11 @@ export function EmptyWorkbenchPage() {
 
   useEffect(() => {
     if (projectId && routeSessionId) {
+      if (routeRunId) {
+        setRunId(routeRunId);
+        setSelectedObject({ type: 'run', projectId, sessionId: routeSessionId, runId: routeRunId });
+        return;
+      }
       setSelectedObject({ type: 'session', projectId, sessionId: routeSessionId });
       return;
     }
@@ -48,7 +56,7 @@ export function EmptyWorkbenchPage() {
     if (projectId && selectedObject.type === 'none') {
       setSelectedObject({ type: 'project', projectId });
     }
-  }, [projectId, routeSessionId, selectedObject.type, setSelectedObject]);
+  }, [projectId, routeRunId, routeSessionId, selectedObject.type, setRunId, setSelectedObject]);
 
   const startTask = async () => {
     if (!projectId || !text.trim() || creatingRun) return;
@@ -67,7 +75,10 @@ export function EmptyWorkbenchPage() {
     setError(null);
     try {
       const runId = await createWorkbenchRun(projectId, createComposerRunOptions({ selectedAgent, selectedModel, currentProvider, reasoningEffort, sessionId, task: text }));
-      navigate(`/workbench/${projectId}/session/${runId.sessionId ?? sessionId ?? 'sdk'}`);
+      const nextSessionId = runId.sessionId ?? sessionId ?? 'sdk';
+      setRunId(runId.runId);
+      setSelectedObject({ type: 'run', projectId, sessionId: nextSessionId, runId: runId.runId });
+      navigate(`/workbench/${projectId}/session/${nextSessionId}?runId=${encodeURIComponent(runId.runId)}`);
     } catch (nextError) {
       setError(describeComposerSendError(nextError, 'new-task'));
     } finally {

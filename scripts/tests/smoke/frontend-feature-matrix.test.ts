@@ -39,7 +39,7 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
       'scripts/tests/smoke/navigation-and-gateway.test.ts',
       'scripts/desktop-harness-smoke.mjs',
     ],
-    notes: 'Checks typeless Project creation contracts and exercises project open/archive surfaces; host_local folder picker remains Electron/manual for arbitrary local folders.',
+    notes: 'Checks typeless Project creation contracts and exercises project open/archive surfaces; process_local folder picker remains Electron/manual for arbitrary local folders.',
   },
   {
     feature: 'Session lifecycle',

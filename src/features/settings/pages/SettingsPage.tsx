@@ -230,11 +230,11 @@ export function SettingsPage() {
           <div className="grid gap-3 md:grid-cols-2">
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
               <div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted"><Database size={13} /> Project creation</div>
-              <div className="text-sm text-wg-text-secondary">Desktop creates typeless Projects with <span className="font-mono text-wg-text-primary">templateId=desktop-default</span> and a <span className="font-mono text-wg-text-primary">filesystem</span> config.</div>
+              <div className="text-sm text-wg-text-secondary">Desktop creates typeless Projects with <span className="font-mono text-wg-text-primary">templateId=desktop-default</span> and a <span className="font-mono text-wg-text-primary">filesystem</span> config for either the selected machine folder or a managed workspace.</div>
             </div>
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
               <div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted"><Plug size={13} /> Capability model</div>
-              <div className="text-sm text-wg-text-secondary">host_local and sandbox_virtual are waggle.filesystem driver configs, not Project source types.</div>
+              <div className="text-sm text-wg-text-secondary">process_local means the current Control Plane or Desktop sidecar process must directly see the selected folder; Docker container paths are never used as a silent substitute.</div>
             </div>
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
               <div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted"><ShieldCheck size={13} /> Direct Mode ask</div>

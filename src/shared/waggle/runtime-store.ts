@@ -73,6 +73,82 @@ let skipDesktopConnectionReadOnce = false;
 const initialApiBaseUrl = readStoredControlPlaneUrl();
 const initialClient = createRuntimeClient(initialApiBaseUrl);
 
+const localFilesystemBoundaryMessage =
+  'The connected Waggle Control Plane cannot access the selected local folder. Waggle Desktop binds local folders as process_local desktop_local workspaces, so the Control Plane or Desktop sidecar must run where it can directly access the selected path. It will not substitute a Docker container path such as /tmp or /app. Run a local Desktop sidecar, or mount this folder into the Control Plane container with an explicit host-to-container path mapping and use the container path, then create/open the Project again.';
+
+type V07FileSystemAdapterKind = 'process_local' | 'managed_workspace';
+type V07WorkspacePlacement = 'desktop_local' | 'docker_managed' | 'server_managed' | 'docker_bind_mount';
+
+interface V07ProjectFileSystemConfig {
+  adapter: V07FileSystemAdapterKind;
+  placement: V07WorkspacePlacement;
+  rootRef?: string;
+  displayPath?: string;
+  containerPath?: string;
+  accessMode?: 'read_only' | 'staged_write';
+  shellMode?: 'deny' | 'ask' | 'allow';
+}
+
+interface V07CreateProjectRequest extends Omit<CreateProjectRequest, 'filesystem'> {
+  filesystem?: V07ProjectFileSystemConfig;
+}
+
+const parseProjectIdFromCreateResponse = (payload: unknown) => {
+  const root = jsonRecord(payload);
+  const project = jsonRecord(root?.project);
+  const projectId = project?.projectId ?? project?.id;
+  return typeof projectId === 'string' && projectId.trim() ? projectId : undefined;
+};
+
+const createProjectV07 = async (apiBaseUrl: string, authToken: string, request: V07CreateProjectRequest) => {
+  const headers = new Headers();
+  headers.set('accept', 'application/json');
+  headers.set('content-type', 'application/json');
+  if (authToken.trim()) headers.set('authorization', `Bearer ${authToken.trim()}`);
+
+  const response = await fetch(`${apiBaseUrl.replace(/\/$/, '')}/waggle/v1/projects`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(request),
+  });
+  const responseText = await response.text();
+  let payload: unknown = undefined;
+  if (responseText.trim()) {
+    try {
+      payload = JSON.parse(responseText);
+    } catch (error) {
+      payload = { raw: responseText, parseError: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  if (!response.ok) {
+    const detail = responseText.trim() ? ` ${responseText}` : '';
+    throw new Error(`Waggle Project create failed: ${response.status}${detail}`);
+  }
+
+  const projectId = parseProjectIdFromCreateResponse(payload);
+  if (!projectId) {
+    throw new Error('Waggle Project create response did not include project.projectId.');
+  }
+  return projectId;
+};
+
+function isLocalFilesystemVisibilityError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const normalized = message.toLowerCase();
+  return (
+    (normalized.includes('enoent') && normalized.includes('stat')) ||
+    normalized.includes('no such file or directory') ||
+    normalized.includes('workspace_shell_requires_local_filesystem')
+  );
+}
+
+function localFilesystemAccessError(error: unknown, rootPath?: string) {
+  const detail = error instanceof Error ? error.message : String(error ?? 'Unknown filesystem error.');
+  const pathMessage = rootPath ? ` Selected folder: ${rootPath}.` : '';
+  return new Error(`${localFilesystemBoundaryMessage}${pathMessage} Backend detail: ${detail}`);
+}
+
 export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   client: initialClient,
   server: resetRuntimeConnectionState(initialApiBaseUrl),
@@ -209,22 +285,27 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       throw new Error('Project creation requires a live Waggle Control Plane connection.');
     }
 
-    const request: CreateProjectRequest = {
+    const request: V07CreateProjectRequest = {
       displayName: options?.displayName?.trim() || (normalizedRootPath ? basenameFromPath(normalizedRootPath) : 'Untitled Waggle Project'),
       templateId: 'desktop-default',
       metadata: {
         createdFromTemplate: 'desktop-default',
-        labels: normalizedRootPath ? ['desktop', 'local-filesystem'] : ['desktop', 'sandbox-filesystem'],
+        labels: normalizedRootPath ? ['desktop', 'local-filesystem', 'process-local'] : ['desktop', 'managed-workspace'],
       },
       filesystem: normalizedRootPath
         ? {
-            driver: 'host_local',
+            adapter: 'process_local',
+            placement: 'desktop_local',
             rootRef: normalizedRootPath,
+            displayPath: normalizedRootPath,
             accessMode: 'staged_write',
+            shellMode: 'ask',
           }
         : {
-            driver: 'sandbox_virtual',
+            adapter: 'managed_workspace',
+            placement: 'server_managed',
             accessMode: 'staged_write',
+            shellMode: 'deny',
           },
       policy: {
         memorySharing: 'within_project',
@@ -240,10 +321,16 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       },
     };
 
-    const response = await get().client.sdk.projects.create(request);
-
-    await get().refreshProjects();
-    return response.project.projectId;
+    try {
+      const projectId = await createProjectV07(get().server.url, activeAuthToken, request);
+      await get().refreshProjects();
+      return projectId;
+    } catch (error) {
+      if (normalizedRootPath && isLocalFilesystemVisibilityError(error)) {
+        throw localFilesystemAccessError(error, normalizedRootPath);
+      }
+      throw error;
+    }
   },
 
   archiveProject: async (projectId) => {
@@ -293,7 +380,14 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       },
     };
 
-    await get().client.sdk.projects.createSession(projectId, request);
+    try {
+      await get().client.sdk.projects.createSession(projectId, request);
+    } catch (error) {
+      if (isLocalFilesystemVisibilityError(error)) {
+        throw localFilesystemAccessError(error);
+      }
+      throw error;
+    }
     await get().refreshProjectSessions(projectId);
     return sessionId;
   },
@@ -345,11 +439,21 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     try {
       const response = await get().client.sdk.projects.listSessions(projectId);
       const openSessions = response.sessions.filter(isOpenProjectSession);
+      const currentRunIds = new Map(get().sessions.map((session) => [session.id, session.runId]));
       const sessions = await Promise.all(openSessions.map(async (session) => {
         const runs = await get().client.sdk.sessions.runs(session.sessionId).catch(() => undefined);
-        return mapSession(session, extractLatestRunId(runs));
+        const sessionId = session.sessionId || session.id;
+        return mapSession(session, extractLatestRunId(runs) ?? currentRunIds.get(sessionId));
       }));
-      set({ sessions });
+      set((state) => {
+        const latestRunIds = new Map(state.sessions.map((session) => [session.id, session.runId]));
+        return {
+          sessions: sessions.map((session) => ({
+            ...session,
+            runId: session.runId ?? latestRunIds.get(session.id),
+          })),
+        };
+      });
     } catch (error) {
       set((state) => ({
         sessions: [],
@@ -611,9 +715,22 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         },
       };
       const run = await runtimeClient.sdk.runs.createForSession(runRequest);
-      void runtimeClient.sdk.runs.execute(run.id).catch(() => undefined);
+      const runRecord = jsonRecord(run);
+      const createdRunId = typeof runRecord?.id === 'string' && runRecord.id.trim()
+        ? runRecord.id.trim()
+        : typeof runRecord?.runId === 'string' && runRecord.runId.trim()
+          ? runRecord.runId.trim()
+          : undefined;
+      if (!createdRunId) throw new Error('Control Plane did not return a run id for the created AgentRun.');
+      void runtimeClient.sdk.runs.execute(createdRunId).catch(() => undefined);
+      set((state) => ({
+        sessions: state.sessions.map((session) => session.id === sessionId ? { ...session, runId: createdRunId } : session),
+      }));
       await get().refreshProjectSessions(projectId);
-      return { runId: run.id, sessionId };
+      set((state) => ({
+        sessions: state.sessions.map((session) => session.id === sessionId ? { ...session, runId: createdRunId } : session),
+      }));
+      return { runId: createdRunId, sessionId };
     }
     throw new Error('A runnable AgentPackage-backed session is required before sending. Refresh AgentPackages or create a session for this Project.');
   },

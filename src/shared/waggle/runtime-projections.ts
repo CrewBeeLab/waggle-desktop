@@ -223,12 +223,17 @@ export const artifactToFilePath = (artifact: ProjectArtifactView): { path: strin
 export const mapConfirmationToChange = (confirmation: JsonObject): RuntimeChange => {
   const paths = Array.from(collectPathCandidates(confirmation));
   const path = paths[0] ?? jsonString(confirmation.target, 'pending-change');
+  const diff = jsonString(
+    confirmation.diff,
+    jsonString(confirmation.patch, path !== 'pending-change' ? `Review required for ${path}.` : undefined),
+  );
   return {
     id: jsonString(confirmation.id, jsonString(confirmation.confirmationId, path)),
     path,
     status: 'pending',
     runId: jsonString(confirmation.runId) || undefined,
     summary: jsonString(confirmation.summary, jsonString(confirmation.requestedAction, 'A run action requires confirmation before it can continue.')),
+    ...(diff ? { diff } : {}),
     source: 'confirmation',
   };
 };
@@ -286,7 +291,7 @@ export function capabilityFromBootstrap(bootstrap: ClientBootstrapResponse, comp
     {
       title: 'Default Filesystem',
       description: 'Project file work is represented by waggle.filesystem bindings, not Project source types.',
-      status: capabilityStatus(governanceSignal, ['filesystem', 'fileSystemBinding', 'waggle.filesystem', 'host_local', 'sandbox_virtual']),
+      status: capabilityStatus(governanceSignal, ['filesystem', 'fileSystemBinding', 'waggle.filesystem', 'process_local', 'managed_workspace', 'desktop_local']),
     },
     {
       title: 'CapabilityBinding',

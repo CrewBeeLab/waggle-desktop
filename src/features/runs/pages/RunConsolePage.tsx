@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
-import { useNavigate, useParams } from 'react-router-dom';
+import type { RunEvent as SdkRunEvent } from '@crewbeelab/waggle-sdk/contracts';
+import type { ParsedRunEvent } from '@crewbeelab/waggle-sdk/events';
+import { reduceRunViewState, type ClientRunEvent, type RunViewState } from '@crewbeelab/waggle-sdk/interactive';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Send, StopCircle } from 'lucide-react';
 import { useUIStore, type ToolInspectorSnapshot } from '@/app/state/ui-store';
 import { useSelectedModelLabel } from '@/features/models/components/ModelProviderControls';
@@ -13,12 +15,32 @@ import { ToolCallCard } from '@/features/runs/components/ToolCallCard';
 import { describeComposerSendError, describeLiveRunError, type RunErrorNotice } from '@/features/runs/run-error-view-model';
 import { deriveRunLoopSummary, taskStatusLabel } from '@/features/runs/run-view-model';
 import { demoRunContext } from '@/shared/fixtures/demo-workspace';
+import { extractLatestRunId } from '@/shared/waggle/runtime-projections';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
+
+const toClientRunEvent = (event: ParsedRunEvent): ClientRunEvent => {
+  if ('raw' in event) return { kind: 'unknown', raw: event.raw };
+  const runEvent = event as SdkRunEvent;
+  return {
+    kind: 'run_event',
+    id: runEvent.id,
+    runId: runEvent.runId,
+    sequence: runEvent.sequence,
+    type: runEvent.type,
+    timestamp: runEvent.timestamp,
+    payload: runEvent.payload,
+    raw: runEvent,
+  };
+};
+
+const firstNonEmpty = (...values: Array<string | undefined>) => values.find((value) => typeof value === 'string' && value.trim())?.trim();
 
 export function RunConsolePage() {
   const { projectId, sessionId } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const setRunId = useUIStore((state) => state.setRunId);
+  const selectedStoreRunId = useUIStore((state) => state.selectedRunId);
   const selectedObject = useUIStore((state) => state.selectedObject);
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
   const setSelectedToolDetail = useUIStore((state) => state.setSelectedToolDetail);
@@ -40,6 +62,7 @@ export function RunConsolePage() {
   const refreshPendingActions = useWaggleRuntimeStore((state) => state.refreshPendingActions);
   const refreshProjectChanges = useWaggleRuntimeStore((state) => state.refreshProjectChanges);
   const projectChanges = useWaggleRuntimeStore((state) => state.projectChanges);
+  const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
   const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
   const [liveRunState, setLiveRunState] = useState<RunViewState | null>(null);
   const [liveRunError, setLiveRunError] = useState<RunErrorNotice | null>(null);
@@ -52,13 +75,19 @@ export function RunConsolePage() {
   const [composerText, setComposerText] = useState('');
   const [creatingRun, setCreatingRun] = useState(false);
   const [runActionError, setRunActionError] = useState<RunErrorNotice | string | null>(null);
+  const [localRunId, setLocalRunId] = useState<string | undefined>();
+  const [recoveredRunId, setRecoveredRunId] = useState<string | undefined>();
+  const [reviewedChangeTargets, setReviewedChangeTargets] = useState<Set<string>>(() => new Set());
   const isFixture = server.mode === 'fixture';
   const isOffline = server.mode === 'fixture' || server.status !== 'connected';
   const needsApproval = (liveRunState?.pendingConfirmations.length ?? 0) > 0 || String(liveRunState?.status ?? '').includes('confirmation');
   const packageLabel = isFixture ? demoRunContext.packageRef : (agentPackages[0]?.displayName ?? agentPackages[0]?.id ?? 'Control Plane default package');
   const activeSession = sessions.find((session) => session.id === sessionId);
   const sessionTitle = activeSession?.title ?? 'Current Session';
-  const runId = activeSession?.runId;
+  const routeRunId = new URLSearchParams(location.search).get('runId') ?? undefined;
+  const selectedObjectRunId = selectedObject.type === 'run' && selectedObject.sessionId === sessionId ? selectedObject.runId : undefined;
+  const pendingActionRunId = pendingActions.find((action) => action.runId && action.runId !== 'run')?.runId;
+  const runId = firstNonEmpty(activeSession?.runId, localRunId, routeRunId, selectedStoreRunId, selectedObjectRunId, recoveredRunId, pendingActionRunId);
   const routeSessionUnavailable = Boolean(sessionId && sessionId !== 'sdk' && sessions.length > 0 && !activeSession);
 
   const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel);
@@ -112,11 +141,30 @@ export function RunConsolePage() {
   };
 
   useEffect(() => {
-    setRunId(runId);
+    setLocalRunId(undefined);
+    setRecoveredRunId(undefined);
+    setReviewedChangeTargets(new Set());
+  }, [projectId, sessionId]);
+
+  useEffect(() => {
+    if (runId || !sessionId || sessionId === 'sdk' || server.mode === 'fixture') return undefined;
+    let cancelled = false;
+    void client.sdk.sessions.runs(sessionId)
+      .then((runs) => {
+        const latestRunId = extractLatestRunId(runs);
+        if (!cancelled && latestRunId) setRecoveredRunId(latestRunId);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [client, runId, server.mode, sessionId]);
+
+  useEffect(() => {
+    if (runId) setRunId(runId);
     if (projectId && sessionId && runId) {
       setSelectedObject({ type: 'run', projectId, sessionId, runId });
     }
-    return () => setRunId(undefined);
   }, [projectId, sessionId, runId, setRunId, setSelectedObject]);
 
   useEffect(() => {
@@ -135,7 +183,25 @@ export function RunConsolePage() {
 
     void (async () => {
       try {
-        for await (const state of client.watchRun(runId, { signal: controller.signal })) {
+        let state: RunViewState = {
+          runId,
+          status: 'unknown',
+          lastSequence: 0,
+          events: [],
+          pendingConfirmations: [],
+          completed: false,
+          failed: false,
+        };
+
+        for await (const event of client.sdk.runs.events(runId, { afterSequence: state.lastSequence, includeDeveloperEvents: true, includeUnknown: true })) {
+          state = reduceRunViewState(state, toClientRunEvent(event));
+        }
+        if (state.events.length > 0) {
+          scheduleLiveRunStateFlush(state);
+        }
+
+        for await (const event of client.streamRun(runId, { afterSequence: state.lastSequence, signal: controller.signal })) {
+          state = reduceRunViewState(state, event);
           scheduleLiveRunStateFlush(state);
           setLiveRunError(null);
 
@@ -193,8 +259,10 @@ export function RunConsolePage() {
   const isSelected = (toolCallId: string) => selectedObject.type === 'toolCall' && selectedObject.toolCallId === toolCallId;
 
   const reviewDiff = (path = 'src/middleware/auth.ts') => {
+    setReviewedChangeTargets((current) => new Set(current).add(path));
     setActiveInspectorTab('changes');
     if (projectId) {
+      if (runId) void refreshProjectChanges(projectId, runId);
       setSelectedObject({ type: 'file', projectId, path });
     }
   };
@@ -205,7 +273,7 @@ export function RunConsolePage() {
     if (requiredReview === 'diff' || requiredReview === 'file') {
       if (!target || target === 'pending-change') return false;
       const relatedChange = projectChanges.changes.find((change) => change.path === target);
-      return Boolean(relatedChange?.diff);
+      return Boolean(relatedChange?.diff || (relatedChange && reviewedChangeTargets.has(target)));
     }
     return false;
   };
@@ -260,6 +328,7 @@ export function RunConsolePage() {
         sessionId: sessionId === 'sdk' ? undefined : sessionId,
         task,
       }));
+      setLocalRunId(nextRunId.runId);
       setComposerText('');
       setOptimisticMessages((current) => [...current, { role: 'user', content: task, runId: nextRunId.runId }, { role: 'assistant', content: '', runId: nextRunId.runId, pending: true }]);
       void loadSessionMessages();

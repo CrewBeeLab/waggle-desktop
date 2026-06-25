@@ -9,7 +9,9 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const baseUrl = process.env.WAGGLE_CONTROL_PLANE_URL ?? process.env.VITE_WAGGLE_CONTROL_PLANE_URL ?? 'http://127.0.0.1:8787';
 const projectId = process.env.WAGGLE_DESKTOP_LIVE_PROJECT_ID ?? 'prj_mqdzih22';
 const debugPort = Number(process.env.WAGGLE_DESKTOP_LIVE_DEBUG_PORT ?? 19333);
-const task = `Desktop UI live send ${Date.now()}: reply with one short sentence.`;
+const task = process.env.WAGGLE_DESKTOP_LIVE_TASK ?? `Desktop UI live send ${Date.now()}: reply with one short sentence.`;
+const expectedShellMarker = process.env.WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_MARKER;
+const autoApprove = process.env.WAGGLE_DESKTOP_LIVE_AUTO_APPROVE === '1';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -217,6 +219,9 @@ async function main() {
 
     await call(`await h.waitAppReady(); if (h.textOf().includes('Connecting')) await h.waitNotConnecting(); if (!h.textOf().includes('Connected')) { await h.setFirstTextInput(${JSON.stringify(baseUrl)}); await h.clickText('Save & Connect'); } await h.waitText('Connected', 30000); await h.openProjectIfNeeded(); await h.waitText('Waggle Agent Workbench', 30000); return true;`);
     await call(`await h.setTextarea(${JSON.stringify(task)}); await h.clickSend(); await h.waitText(${JSON.stringify(task.slice(0, 60))}, 15000); await h.sleep(2500); const text = h.textOf(); if (text.includes('500 Internal Server Error')) throw new Error('UI still shows 500: ' + text.slice(0, 1500)); if (text.includes('Run setup failed')) throw new Error('UI still shows run setup failure: ' + text.slice(0, 1500)); return text.slice(0, 2000);`);
+    if (autoApprove) {
+      await call(`await h.waitText('Action required', 45000).then(() => h.clickText('Approve')).catch(() => true); return true;`, 60000);
+    }
 
     await sleep(5000);
     const projectsResponse = await fetch(`${baseUrl}/waggle/v1/projects`);
@@ -258,6 +263,21 @@ async function main() {
       await sleep(750);
     }
     if (streamEventCount === 0) throw new Error(`No message.delta events recorded for UI-created run ${runId}; UI would only receive final text.`);
+
+    if (expectedShellMarker) {
+      const eventsResponse = await fetch(`${baseUrl}/waggle/v1/runs/${runId}/events?includeDeveloperEvents=true`);
+      if (!eventsResponse.ok) throw new Error(`Unable to list run events for shell assertion: ${eventsResponse.status}`);
+      const events = await eventsResponse.json();
+      const shellEvents = (events.events ?? []).filter((event) => {
+        const serialized = JSON.stringify(event).toLowerCase();
+        return event?.type?.startsWith?.('tool.call') && serialized.includes('shell');
+      });
+      const markerSeen = (events.events ?? []).some((event) => event?.type?.startsWith?.('tool.call') && JSON.stringify(event).includes(expectedShellMarker));
+      const denied = (events.events ?? []).find((event) => event?.type === 'tool.call.denied' || JSON.stringify(event?.payload ?? {}).toLowerCase().includes('denied'));
+      if (denied) throw new Error(`Shell tool was denied: ${JSON.stringify(denied).slice(0, 1000)}`);
+      if (shellEvents.length === 0) throw new Error(`No shell tool events found for UI-created run ${runId}`);
+      if (!markerSeen) throw new Error(`Shell marker ${expectedShellMarker} was not observed in shell tool events for run ${runId}`);
+    }
 
     let assistantMessage;
     const messageDeadline = Date.now() + 45000;

@@ -1,6 +1,17 @@
-import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
+import type { RunEvent as SdkRunEvent, ToolCallPublicView, ToolPreview as SdkToolPreview } from '@crewbeelab/waggle-sdk/contracts';
+import { OrderedRunEventQueue, parseRunEvent } from '@crewbeelab/waggle-sdk/events';
+import type { ClientRunEvent, RunViewState } from '@crewbeelab/waggle-sdk/interactive';
+import {
+  AssistantTextStreamBuffer as SdkAssistantTextStreamBuffer,
+  buildToolSegmentView,
+  createTimelineState,
+  fallbackToolTarget,
+  fallbackToolTitle,
+  reduceTimelineEvent,
+  type TimelineSegment as SdkTimelineSegment,
+} from '@crewbeelab/waggle-sdk/view';
 import type { ChatMessage } from '@/features/runs/components/ChatStream';
-import { confirmationId, confirmationPath, confirmationSummary, confirmationToolName, extractRunEventText } from '@/features/runs/run-view-model';
+import { confirmationId, confirmationPath, confirmationSummary, confirmationToolName } from '@/features/runs/run-view-model';
 
 export type TimelineStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'denied' | 'needs_approval';
 
@@ -71,9 +82,27 @@ export interface ErrorSegment extends TimelineSegmentBase {
   detail: string;
 }
 
-export type TimelineSegment = UserMessageSegment | AssistantTextSegment | ToolCallSegment | ApprovalSegment | ErrorSegment;
+export interface DiffSummarySegment extends TimelineSegmentBase {
+  type: 'diff_summary';
+  diffId: string;
+  summary: string;
+  changedFiles: string[];
+  toolCallId?: string;
+}
 
-type RunEvent = Extract<RunViewState['events'][number], { kind: 'run_event' }>;
+export interface ArtifactSegment extends TimelineSegmentBase {
+  type: 'artifact';
+  artifactId: string;
+  title: string;
+  path?: string;
+}
+
+export type TimelineSegment = UserMessageSegment | AssistantTextSegment | ToolCallSegment | ApprovalSegment | DiffSummarySegment | ArtifactSegment | ErrorSegment;
+
+type LegacyRunEvent = Extract<ClientRunEvent, { kind: 'run_event' }>;
+type NormalizedRunEvent = SdkRunEvent;
+export type TimelineInputEvent = RunViewState['events'][number] | SdkRunEvent | unknown;
+export { SdkAssistantTextStreamBuffer as AssistantTextStreamBuffer };
 
 const record = (value: unknown): Record<string, unknown> | undefined => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined);
 const stringValue = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
@@ -103,8 +132,103 @@ const textFromMessageLike = (value: unknown, developerMode: boolean): string | u
     ?? textFromMessageLike(valueRecord.partial, developerMode);
 };
 
-export const assistantTextFromEvent = (event: RunViewState['events'][number], developerMode: boolean): string => {
-  if (event.kind !== 'run_event') return '';
+const normalizedEventText = (event: NormalizedRunEvent) => {
+  const payload = record(event.payload);
+  const message = record(payload?.message);
+  const delta = record(payload?.delta);
+  const output = record(payload?.output);
+  const result = record(payload?.result);
+  const resultSummary = record(payload?.resultSummary);
+  const runtimeResult = record(payload?.runtimeResult);
+  return stringValue(payload?.finalText)
+    ?? stringValue(payload?.text)
+    ?? stringValue(payload?.content)
+    ?? stringValue(payload?.delta)
+    ?? stringValue(payload?.summary)
+    ?? stringValue(payload?.message)
+    ?? stringValue(payload?.error)
+    ?? stringValue(message?.content)
+    ?? stringValue(message?.text)
+    ?? stringValue(message?.errorMessage)
+    ?? stringValue(delta?.content)
+    ?? stringValue(delta?.text)
+    ?? stringValue(output?.content)
+    ?? stringValue(output?.text)
+    ?? stringValue(output?.finalText)
+    ?? stringValue(result?.finalText)
+    ?? stringValue(result?.summary)
+    ?? stringValue(result?.content)
+    ?? stringValue(resultSummary?.finalText)
+    ?? stringValue(runtimeResult?.finalText)
+    ?? '';
+};
+
+const normalizeEventPayload = (type: string, payloadValue: unknown): SdkRunEvent['payload'] => {
+  const payload = { ...(record(payloadValue) ?? {}) };
+  const message = record(payload.message);
+  const assistantMessageEvent = record(payload.assistantMessageEvent);
+  const assistantDelta = rawStringValue(assistantMessageEvent?.delta);
+  const assistantDeltaType = stringValue(assistantMessageEvent?.type)?.toLowerCase();
+  if ((type === 'message.delta' || type === 'message.part.delta') && assistantDeltaType === 'text_delta' && assistantDelta && !payload.delta) {
+    payload.delta = assistantDelta;
+  }
+  if ((type === 'message.delta' || type === 'message.part.delta') && assistantDeltaType && assistantDeltaType !== 'text_delta') {
+    delete payload.delta;
+    delete payload.content;
+  }
+  if ((type === 'message.completed' || type === 'message.part.completed') && !payload.content && stringValue(message?.role)?.toLowerCase() === 'assistant') {
+    const text = textFromMessageLike(message?.content, true) ?? stringValue(message?.errorMessage);
+    if (text) payload.content = text;
+  }
+  return payload as SdkRunEvent['payload'];
+};
+
+const normalizeRunEvent = (value: TimelineInputEvent): NormalizedRunEvent | undefined => {
+  const legacy = record(value) as LegacyRunEvent | undefined;
+  if (legacy?.kind === 'run_event') {
+    return {
+      id: legacy.id,
+      runId: legacy.runId,
+      sessionId: stringValue(record(legacy.raw)?.sessionId) ?? `session:${legacy.runId}`,
+      sequence: legacy.sequence,
+      type: legacy.type,
+      timestamp: legacy.timestamp ?? new Date().toISOString(),
+      payload: normalizeEventPayload(legacy.type, legacy.payload),
+      visibility: stringValue(record(legacy.raw)?.visibility) as SdkRunEvent['visibility'] | undefined ?? 'product',
+      correlation: record(record(legacy.raw)?.correlation) as SdkRunEvent['correlation'] | undefined,
+    };
+  }
+
+  const candidate = record(value);
+  if (
+    candidate
+    && typeof candidate.id === 'string'
+    && typeof candidate.runId === 'string'
+    && typeof candidate.type === 'string'
+    && typeof candidate.sequence === 'number'
+    && record(candidate.payload)
+  ) {
+    return {
+      id: candidate.id,
+      runId: candidate.runId,
+      sessionId: stringValue(candidate.sessionId) ?? `session:${candidate.runId}`,
+      sequence: candidate.sequence,
+      type: candidate.type,
+      timestamp: stringValue(candidate.timestamp) ?? new Date().toISOString(),
+      payload: normalizeEventPayload(candidate.type, candidate.payload),
+      visibility: stringValue(candidate.visibility) as SdkRunEvent['visibility'] | undefined ?? 'product',
+      correlation: record(candidate.correlation) as SdkRunEvent['correlation'] | undefined,
+    };
+  }
+
+  const parsed = parseRunEvent(value);
+  if ('raw' in parsed) return undefined;
+  return { ...parsed, payload: normalizeEventPayload(parsed.type, parsed.payload) };
+};
+
+export const assistantTextFromEvent = (input: TimelineInputEvent, developerMode: boolean): string => {
+  const event = normalizeRunEvent(input);
+  if (!event) return '';
   const type = event.type.toLowerCase();
   const payload = record(event.payload);
   const message = record(payload?.message);
@@ -146,46 +270,14 @@ export const assistantTextFromEvent = (event: RunViewState['events'][number], de
     const text = textFromMessageLike(candidate, developerMode);
     if (text) return text;
   }
-  return extractRunEventText(event);
+  return normalizedEventText(event);
 };
 
-export class AssistantTextStreamBuffer {
-  private committed = '';
-  private pending = '';
-  private lastFlushAt = 0;
+const eventCorrelation = (event: NormalizedRunEvent) => record(record(event)?.correlation);
 
-  append(delta: string, now?: number) {
-    if (!this.committed && !this.pending && now !== undefined && this.lastFlushAt === 0) {
-      this.lastFlushAt = now;
-    }
-    this.pending += delta;
-  }
+const eventTimestamp = (event: NormalizedRunEvent) => stringValue(event.timestamp) ?? new Date().toISOString();
 
-  shouldFlush(now: number) {
-    if (!this.pending) return false;
-    if (this.pending.length >= 16) return true;
-    if (now - this.lastFlushAt >= 50) return true;
-    if (/[。！？.!?\n]$/.test(this.pending)) return true;
-    return false;
-  }
-
-  flush(now: number) {
-    this.committed += this.pending;
-    this.pending = '';
-    this.lastFlushAt = now;
-    return this.committed;
-  }
-
-  reset(text = '') {
-    this.committed = text;
-    this.pending = '';
-    this.lastFlushAt = 0;
-  }
-}
-
-const eventTimestamp = (event: RunEvent) => stringValue(event.timestamp) ?? new Date().toISOString();
-
-const taskFromEvent = (event: RunEvent) => {
+const taskFromEvent = (event: NormalizedRunEvent) => {
   if (event.type !== 'run.started') return undefined;
   const payload = record(event.payload);
   const input = record(payload?.input);
@@ -218,7 +310,8 @@ const firstTarget = (payload: Record<string, unknown> | undefined) => {
 
 const toolNameFromPayload = (payload: Record<string, unknown> | undefined, fallback: string) => stringValue(payload?.toolName) ?? stringValue(payload?.name) ?? fallback;
 
-const toolCallIdFromPayload = (payload: Record<string, unknown> | undefined, event: RunEvent) => stringValue(payload?.toolCallId)
+const toolCallIdFromPayload = (payload: Record<string, unknown> | undefined, event: NormalizedRunEvent) => stringValue(payload?.toolCallId)
+  ?? stringValue(eventCorrelation(event)?.toolCallId)
   ?? stringValue(payload?.callId)
   ?? stringValue(payload?.id)
   ?? `${event.runId}:tool:${event.sequence}`;
@@ -347,12 +440,12 @@ const toolPreviewKind = (toolName: string, side: 'input' | 'output'): ToolPrevie
   return undefined;
 };
 
-const isToolEvent = (event: RunEvent) => {
+const isToolEvent = (event: NormalizedRunEvent) => {
   const type = event.type.toLowerCase();
-  return type.includes('tool') || type.includes('workspace.') || type.includes('shell.');
+  return type.includes('tool') || type.includes('workspace.') || type.includes('shell.') || Boolean(record(event.payload)?.publicView);
 };
 
-const isConfirmationEvent = (event: RunEvent) => {
+const isConfirmationEvent = (event: NormalizedRunEvent) => {
   const type = event.type.toLowerCase();
   return type.includes('confirmation') || type.includes('permission');
 };
@@ -383,13 +476,14 @@ const appendMessages = (segments: TimelineSegment[], messages: ChatMessage[]) =>
   });
 };
 
-const upsertToolSegment = (segments: TimelineSegment[], event: RunEvent) => {
+const upsertToolSegment = (segments: TimelineSegment[], event: NormalizedRunEvent) => {
   const payload = record(event.payload);
-  const toolName = toolNameFromPayload(payload, event.type);
+  const publicView = record(payload?.publicView);
+  const toolName = toolNameFromPayload(publicView ?? payload, event.type);
   const toolCallId = toolCallIdFromPayload(payload, event);
   const existing = segments.find((segment): segment is ToolCallSegment => segment.type === 'tool_call' && segment.toolCallId === toolCallId);
-  const status = toolStatusFromType(event.type);
-  const target = firstTarget(payload) ?? existing?.target;
+  const status = stringValue(publicView?.status) as ToolCallSegment['status'] | undefined ?? toolStatusFromType(event.type);
+  const target = stringValue(publicView?.target) ?? firstTarget(payload) ?? existing?.target;
   const next: ToolCallSegment = {
     id: `tool:${toolCallId}`,
     runId: event.runId,
@@ -400,14 +494,15 @@ const upsertToolSegment = (segments: TimelineSegment[], event: RunEvent) => {
     type: 'tool_call',
     toolCallId,
     toolName,
-    title: humanToolTitle(toolName),
-    summary: toolSummary(toolName, target, status, payload),
+    title: stringValue(publicView?.title) ?? stringValue(publicView?.displayName) ?? humanToolTitle(toolName),
+    subtitle: stringValue(publicView?.subtitle) ?? existing?.subtitle,
+    summary: stringValue(publicView?.summary) ?? toolSummary(toolName, target, status, payload),
     target,
-    inputPreview: previewFromRecord('Input', payloadInput(payload), target, toolPreviewKind(toolName, 'input')) ?? existing?.inputPreview,
-    outputPreview: previewFromRecord('Output', payloadOutput(payload), target, toolPreviewKind(toolName, 'output')) ?? existing?.outputPreview,
-    durationMs: durationFromPayload(payload) ?? existing?.durationMs,
+    inputPreview: previewFromRecord('Input', record(publicView?.inputPreview) ?? payloadInput(payload), target, toolPreviewKind(toolName, 'input')) ?? existing?.inputPreview,
+    outputPreview: previewFromRecord('Output', record(publicView?.outputPreview) ?? payloadOutput(payload), target, toolPreviewKind(toolName, 'output')) ?? existing?.outputPreview,
+    durationMs: numberValue(publicView?.durationMs) ?? durationFromPayload(payload) ?? existing?.durationMs,
     status: status === 'running' ? existing?.status === 'needs_approval' ? 'needs_approval' : 'running' : status,
-    risk: existing?.risk,
+    risk: stringValue(publicView?.riskLevel) as ToolCallSegment['risk'] | undefined ?? existing?.risk,
   };
 
   if (existing) {
@@ -417,14 +512,14 @@ const upsertToolSegment = (segments: TimelineSegment[], event: RunEvent) => {
   segments.push(next);
 };
 
-const appendApprovalSegment = (segments: TimelineSegment[], event: RunEvent) => {
+const appendApprovalSegment = (segments: TimelineSegment[], event: NormalizedRunEvent) => {
   const payload = record(event.payload);
   const confirmation = record(payload?.confirmation) ?? payload;
   const index = segments.filter((segment) => segment.type === 'approval').length;
-  const id = confirmationId(confirmation, index);
+  const id = stringValue(eventCorrelation(event)?.confirmationId) ?? confirmationId(confirmation, index);
   const target = confirmationPath(confirmation);
   const toolName = confirmationToolName(confirmation);
-  const toolCallId = stringValue(confirmation?.toolCallId) ?? stringValue(payload?.toolCallId);
+  const toolCallId = stringValue(confirmation?.toolCallId) ?? stringValue(payload?.toolCallId) ?? stringValue(eventCorrelation(event)?.toolCallId);
   const existing = segments.find((segment): segment is ApprovalSegment => segment.type === 'approval' && segment.confirmationId === id);
   const next: ApprovalSegment = {
     id: `approval:${id}`,
@@ -448,95 +543,305 @@ const appendApprovalSegment = (segments: TimelineSegment[], event: RunEvent) => 
   else segments.push(next);
 };
 
-export const buildTimelineSegments = (events: RunViewState['events'], messages: ChatMessage[], developerMode: boolean, streaming: boolean): TimelineSegment[] => {
+const previewKind = (kind: SdkToolPreview['kind'] | undefined): ToolPreview['kind'] | undefined => {
+  if (!kind || kind === 'none') return undefined;
+  return kind;
+};
+
+const previewFromSdk = (preview: SdkToolPreview | undefined): ToolPreview | undefined => {
+  const kind = previewKind(preview?.kind);
+  if (!preview || !kind) return undefined;
+  const content = truncatePreview([
+    preview.content,
+    preview.stdoutPreview ? `stdout:\n${preview.stdoutPreview}` : undefined,
+    preview.stderrPreview ? `stderr:\n${preview.stderrPreview}` : undefined,
+    preview.summaryItems?.map((item) => `${item.label}: ${item.value}`).join('\n'),
+  ].filter(Boolean).join('\n'), preview.path);
+  return {
+    kind,
+    label: preview.label,
+    content,
+    path: preview.path,
+    lineCount: preview.lineCount,
+    truncated: preview.truncated,
+  };
+};
+
+const changedFileLabel = (value: unknown) => {
+  const item = record(value);
+  if (!item) return stringValue(value) ?? 'changed file';
+  const path = stringValue(item.path) ?? stringValue(item.filePath) ?? stringValue(item.name) ?? 'changed file';
+  const additions = numberValue(item.additions);
+  const deletions = numberValue(item.deletions);
+  return additions !== undefined || deletions !== undefined ? `${path} +${additions ?? 0} -${deletions ?? 0}` : path;
+};
+
+const buildSdkSegments = (events: NormalizedRunEvent[]) => {
+  const first = events[0];
+  let state = createTimelineState(first?.runId ?? 'run', first?.sessionId);
+  const queue = new OrderedRunEventQueue({ fromSequence: 0 });
+  for (const event of events) {
+    for (const ready of queue.push(event)) {
+      state = reduceTimelineEvent(state, ready);
+    }
+  }
+  return state.orderedSegmentIds.map((id) => state.segmentsById[id]).filter(Boolean);
+};
+
+const hasMessagePartId = (event: NormalizedRunEvent) => Boolean(event.correlation?.messagePartId ?? stringValue(record(event.payload)?.messagePartId));
+const eventMessagePartId = (event: NormalizedRunEvent) => stringValue(event.correlation?.messagePartId) ?? stringValue(record(event.payload)?.messagePartId) ?? `${event.runId}:message`;
+
+const withLegacyMessagePartIds = (events: NormalizedRunEvent[]) => {
+  const partIndexByRunId = new Map<string, number>();
+  return events.map((event) => {
+    const type = event.type.toLowerCase();
+    if (type.includes('tool') || type.includes('confirmation') || type === 'diff.created' || type === 'artifact.created') {
+      partIndexByRunId.set(event.runId, (partIndexByRunId.get(event.runId) ?? 0) + 1);
+      return event;
+    }
+    if (!type.includes('message') || hasMessagePartId(event)) return event;
+    const messagePartId = `message_part:${event.runId}:${partIndexByRunId.get(event.runId) ?? 0}`;
+    return {
+      ...event,
+      payload: { ...event.payload, messagePartId },
+      correlation: { ...event.correlation, messagePartId },
+    };
+  });
+};
+
+const fullTextFromLegacyDelta = (event: NormalizedRunEvent, developerMode: boolean) => {
+  const type = event.type.toLowerCase();
+  if (type !== 'message.delta' && type !== 'message.part.delta') return undefined;
+  const payload = record(event.payload);
+  const message = record(payload?.message);
+  const messageRole = stringValue(message?.role)?.toLowerCase();
+  if (messageRole && messageRole !== 'assistant') return undefined;
+
+  const assistantMessageEvent = record(payload?.assistantMessageEvent);
+  const assistantDeltaType = stringValue(assistantMessageEvent?.type)?.toLowerCase();
+  if (assistantDeltaType && assistantDeltaType !== 'text_delta') return undefined;
+
+  return textFromMessageLike(assistantMessageEvent?.partial, developerMode)
+    ?? textFromMessageLike(message?.content, developerMode)
+    ?? textFromMessageLike(message?.text, developerMode);
+};
+
+const withLegacyMessageDeltas = (events: NormalizedRunEvent[], developerMode: boolean) => {
+  const fullTextByPartId = new Map<string, string>();
+  return events.map((event) => {
+    const type = event.type.toLowerCase();
+    if (type !== 'message.delta' && type !== 'message.part.delta') return event;
+
+    const payload = record(event.payload) ?? {};
+    const partId = eventMessagePartId(event);
+    const explicitDelta = rawStringValue(payload.delta);
+    const fullText = fullTextFromLegacyDelta(event, developerMode);
+
+    if (explicitDelta) {
+      fullTextByPartId.set(partId, fullText ?? `${fullTextByPartId.get(partId) ?? ''}${explicitDelta}`);
+      return event;
+    }
+
+    if (!fullText) return event;
+    const previous = fullTextByPartId.get(partId) ?? '';
+    const delta = fullText.startsWith(previous) ? fullText.slice(previous.length) : fullText;
+    fullTextByPartId.set(partId, fullText);
+
+    return {
+      ...event,
+      payload: {
+        ...payload,
+        delta,
+      } as SdkRunEvent['payload'],
+    };
+  });
+};
+
+const indexEventsByToolCall = (events: NormalizedRunEvent[]) => {
+  const byToolCallId = new Map<string, NormalizedRunEvent>();
+  const upsert = (toolCallId: string, event: NormalizedRunEvent, payload: Record<string, unknown>) => {
+    const existing = byToolCallId.get(toolCallId);
+    if (!existing) {
+      byToolCallId.set(toolCallId, event);
+      return;
+    }
+    const existingPayload = record(existing.payload) ?? {};
+    byToolCallId.set(toolCallId, {
+      ...event,
+      payload: {
+        ...existingPayload,
+        ...payload,
+        input: payload.input ?? existingPayload.input,
+        arguments: payload.arguments ?? existingPayload.arguments,
+        params: payload.params ?? existingPayload.params,
+        output: payload.output ?? existingPayload.output,
+        result: payload.result ?? existingPayload.result,
+        runtimeResult: payload.runtimeResult ?? existingPayload.runtimeResult,
+      } as SdkRunEvent['payload'],
+    });
+  };
+  for (const event of events) {
+    const payload = record(event.payload);
+    if (!payload || !isToolEvent(event)) continue;
+    upsert(toolCallIdFromPayload(payload, event), event, payload);
+    upsert(`tool_${event.sequence}`, event, payload);
+  }
+  return byToolCallId;
+};
+
+const mapSdkToolSegment = (segment: Extract<SdkTimelineSegment, { kind: 'tool_call' }>, sourceEvent: NormalizedRunEvent | undefined, developerMode: boolean): ToolCallSegment => {
+  const payload = record(sourceEvent?.payload);
+  const publicView = buildToolSegmentView(segment.publicView, { developerMode });
+  const toolName = publicView.toolName ?? segment.toolName ?? toolNameFromPayload(payload, sourceEvent?.type ?? 'tool.call');
+  const status = publicView.status === 'pending' ? 'running' : publicView.status;
+  const target = publicView.target ?? fallbackToolTarget(publicView.inputPreview) ?? firstTarget(payload);
+  const failure = status === 'failed' ? toolFailureDetail(payload) : undefined;
+  return {
+    id: segment.id,
+    runId: segment.runId,
+    sequenceStart: segment.sequence,
+    sequenceEnd: sourceEvent?.sequence,
+    createdAt: segment.timestamp ?? eventTimestamp(sourceEvent ?? {
+      id: segment.id,
+      runId: segment.runId,
+      sessionId: 'session',
+      sequence: segment.sequence,
+      type: 'tool.call',
+      timestamp: new Date().toISOString(),
+      visibility: 'product',
+      payload: {},
+    }),
+    updatedAt: sourceEvent ? eventTimestamp(sourceEvent) : segment.timestamp,
+    type: 'tool_call',
+    toolCallId: segment.toolCallId,
+    toolName,
+    title: publicView.title || publicView.displayName || fallbackToolTitle(toolName),
+    subtitle: publicView.subtitle,
+    summary: failure ?? publicView.summary ?? toolSummary(toolName, target, status, payload),
+    target,
+    inputPreview: previewFromSdk(publicView.inputPreview) ?? previewFromRecord('Input', payloadInput(payload), target, toolPreviewKind(toolName, 'input')),
+    outputPreview: previewFromSdk(publicView.outputPreview) ?? previewFromRecord('Output', payloadOutput(payload), target, toolPreviewKind(toolName, 'output')),
+    durationMs: publicView.durationMs ?? durationFromPayload(payload),
+    status,
+    risk: stringValue(publicView.riskLevel) as ToolCallSegment['risk'] | undefined,
+  };
+};
+
+const mapSdkSegment = (
+  segment: SdkTimelineSegment,
+  sourceEventsByToolCallId: Map<string, NormalizedRunEvent>,
+  developerMode: boolean,
+): TimelineSegment => {
+  if (segment.kind === 'assistant_text') {
+    return {
+      id: segment.id,
+      runId: segment.runId,
+      sequenceStart: segment.sequence,
+      createdAt: segment.timestamp ?? '',
+      type: 'assistant_text',
+      messageId: segment.messageId ?? `message:${segment.runId}`,
+      partId: segment.messagePartId,
+      text: segment.text,
+      streaming: !segment.completed,
+      renderMode: segment.completed ? 'markdown_stable' : 'plain_streaming',
+      status: segment.completed ? 'succeeded' : 'running',
+    };
+  }
+  if (segment.kind === 'tool_call') {
+    return mapSdkToolSegment(segment, sourceEventsByToolCallId.get(segment.toolCallId), developerMode);
+  }
+  if (segment.kind === 'approval') {
+    return {
+      id: segment.id,
+      runId: segment.runId,
+      sequenceStart: segment.sequence,
+      createdAt: segment.timestamp ?? '',
+      type: 'approval',
+      confirmationId: segment.confirmationId,
+      title: segment.title,
+      reason: segment.reason ?? 'The agent needs your approval before continuing.',
+      target: stringValue(record(segment.diffRef)?.path),
+      risk: segment.diffRef ? 'medium' : 'high',
+      requiredReview: segment.diffRef ? 'diff' : 'none',
+      actions: segment.diffRef ? ['review_diff', 'deny', 'approve_once'] : ['deny', 'approve_once'],
+      toolCallId: segment.toolCallId,
+      status: segment.resolved ? 'succeeded' : 'needs_approval',
+    };
+  }
+  if (segment.kind === 'diff_summary') {
+    return {
+      id: segment.id,
+      runId: segment.runId,
+      sequenceStart: segment.sequence,
+      createdAt: segment.timestamp ?? '',
+      type: 'diff_summary',
+      diffId: segment.diffId,
+      summary: segment.summary,
+      changedFiles: segment.changedFiles.map(changedFileLabel),
+      toolCallId: segment.toolCallId,
+      status: 'succeeded',
+    };
+  }
+  if (segment.kind === 'artifact') {
+    return {
+      id: segment.id,
+      runId: segment.runId,
+      sequenceStart: segment.sequence,
+      createdAt: segment.timestamp ?? '',
+      type: 'artifact',
+      artifactId: segment.artifactId,
+      title: segment.title ?? 'Artifact created',
+      path: segment.path,
+      status: 'succeeded',
+    };
+  }
+  if (segment.kind === 'error') {
+    return {
+      id: segment.id,
+      runId: segment.runId,
+      sequenceStart: segment.sequence,
+      createdAt: segment.timestamp ?? '',
+      type: 'error',
+      title: 'Task failed',
+      detail: segment.message,
+      status: 'failed',
+    };
+  }
+  return {
+    id: segment.id,
+    runId: segment.runId,
+    sequenceStart: segment.sequence,
+    createdAt: segment.timestamp ?? '',
+    type: 'error',
+    title: segment.label,
+    detail: segment.label,
+  };
+};
+
+export const buildTimelineSegments = (events: readonly TimelineInputEvent[], messages: ChatMessage[], developerMode: boolean, streaming: boolean): TimelineSegment[] => {
   const segments: TimelineSegment[] = [];
   appendMessages(segments, messages);
 
   const sortedEvents = events
-    .filter((event): event is RunEvent => event.kind === 'run_event')
+    .flatMap((event) => normalizeRunEvent(event) ?? [])
     .slice()
     .sort((left, right) => left.sequence - right.sequence);
+  const reducerEvents = withLegacyMessageDeltas(withLegacyMessagePartIds(sortedEvents), developerMode);
 
+  const sourceEventsByToolCallId = indexEventsByToolCall(reducerEvents);
   const hasAuthoritativeAssistantMessageForRun = (runId: string) => messages.some((message) => message.role === 'assistant' && !message.pending && (!message.runId || message.runId === runId));
-  let activeTextSegment: AssistantTextSegment | undefined;
-
-  for (const event of sortedEvents) {
+  for (const event of reducerEvents) {
     const task = taskFromEvent(event);
     if (task && !segments.some((segment) => segment.type === 'user_message' && segment.text === task)) {
       segments.push({ id: `user:${event.runId}:${event.sequence}`, runId: event.runId, sequenceStart: event.sequence, createdAt: eventTimestamp(event), type: 'user_message', text: task, status: 'succeeded' });
-      activeTextSegment = undefined;
-      continue;
-    }
-
-    if (isToolEvent(event)) {
-      activeTextSegment = undefined;
-      upsertToolSegment(segments, event);
-      continue;
-    }
-
-    if (isConfirmationEvent(event)) {
-      activeTextSegment = undefined;
-      appendApprovalSegment(segments, event);
-      continue;
-    }
-
-    const text = hasAuthoritativeAssistantMessageForRun(event.runId) ? '' : assistantTextFromEvent(event, developerMode);
-    if (text) {
-      const type = event.type.toLowerCase();
-      if (type.includes('message_update') || type === 'message.completed' || type === 'run.succeeded' || type === 'run.completed') {
-        if (activeTextSegment && activeTextSegment.runId === event.runId) {
-          activeTextSegment.text = text || activeTextSegment.text;
-          activeTextSegment.sequenceEnd = event.sequence;
-          activeTextSegment.updatedAt = eventTimestamp(event);
-          activeTextSegment.streaming = false;
-          activeTextSegment.renderMode = 'markdown_stable';
-          activeTextSegment.status = 'succeeded';
-        } else {
-          activeTextSegment = {
-            id: `assistant:${event.runId}:${event.sequence}`,
-            runId: event.runId,
-            sequenceStart: event.sequence,
-            sequenceEnd: event.sequence,
-            createdAt: eventTimestamp(event),
-            type: 'assistant_text',
-            messageId: stringValue(record(event.payload)?.messageId) ?? `message:${event.runId}`,
-            partId: stringValue(record(event.payload)?.partId) ?? `part:${event.sequence}`,
-            text,
-            streaming: false,
-            renderMode: 'markdown_stable',
-            status: 'succeeded',
-          };
-          segments.push(activeTextSegment);
-        }
-      } else {
-        if (!activeTextSegment) {
-          activeTextSegment = {
-            id: `assistant:${event.runId}:${event.sequence}`,
-            runId: event.runId,
-            sequenceStart: event.sequence,
-            createdAt: eventTimestamp(event),
-            type: 'assistant_text',
-            messageId: stringValue(record(event.payload)?.messageId) ?? `message:${event.runId}`,
-            partId: stringValue(record(event.payload)?.partId) ?? `part:${event.sequence}`,
-            text: '',
-            streaming: true,
-            renderMode: 'plain_streaming',
-            status: 'running',
-          };
-          segments.push(activeTextSegment);
-        }
-        activeTextSegment.text += type.includes('delta') ? text : `${activeTextSegment.text ? '\n' : ''}${text}`;
-        activeTextSegment.sequenceEnd = event.sequence;
-        activeTextSegment.updatedAt = eventTimestamp(event);
-      }
-      continue;
-    }
-
-    if (event.type.toLowerCase().includes('failed')) {
-      const detail = extractRunEventText(event) || stringValue(record(event.payload)?.error) || 'Run failed.';
-      segments.push({ id: `error:${event.runId}:${event.sequence}`, runId: event.runId, sequenceStart: event.sequence, createdAt: eventTimestamp(event), type: 'error', title: 'Task failed', detail, status: 'failed' });
     }
   }
+
+  const sdkSegments = buildSdkSegments(reducerEvents)
+    .map((segment) => mapSdkSegment(segment, sourceEventsByToolCallId, developerMode))
+    .filter((segment) => segment.type !== 'assistant_text' || !hasAuthoritativeAssistantMessageForRun(segment.runId));
+
+  segments.push(...sdkSegments);
 
   if (streaming && !segments.some((segment) => segment.type === 'assistant_text' && segment.streaming)) {
     const runId = sortedEvents[0]?.runId ?? messages.find((message) => message.runId)?.runId ?? 'pending';

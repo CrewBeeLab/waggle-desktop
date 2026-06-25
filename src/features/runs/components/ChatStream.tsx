@@ -91,8 +91,11 @@ const useBufferedTimeline = (segments: TimelineSegment[]) => {
         if (!existing) buffersRef.current.set(segment.id, entry);
         const delta = segment.text.startsWith(entry.sourceText) ? segment.text.slice(entry.sourceText.length) : segment.text;
         entry.sourceText = segment.text;
-        if (delta) entry.buffer.append(delta, now);
-        if (entry.buffer.shouldFlush(now)) updates[segment.id] = entry.buffer.flush(now);
+        if (delta) entry.buffer.append(delta);
+        if (entry.buffer.shouldFlush(now)) {
+          entry.buffer.flush(now);
+          updates[segment.id] = entry.buffer.getCommitted();
+        }
       }
 
       if (Object.keys(updates).length > 0) {
@@ -189,6 +192,8 @@ const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visible
     return <ChatBubble role="assistant" text={displayText} muted={!displayText ? 'Thinking…' : undefined} streaming={segment.streaming} stableMarkdown={segment.renderMode === 'markdown_stable'} />;
   }
   if (segment.type === 'tool_call') return <ToolCallSegmentView segment={segment} developerMode={developerMode} onSelectTool={onSelectTool} onReviewDiff={onReviewDiff} />;
+  if (segment.type === 'diff_summary') return <InlineSummarySegment icon="diff" title={segment.summary} detail={segment.changedFiles.join('\n')} onAction={() => onReviewDiff?.(segment.changedFiles[0])} actionLabel="Review diff" />;
+  if (segment.type === 'artifact') return <InlineSummarySegment icon="file" title={segment.title} detail={segment.path ?? segment.artifactId} />;
   if (segment.type === 'approval') {
     return (
       <ApprovalSegmentView
@@ -228,6 +233,25 @@ function ChatBubble({ role, text, muted, streaming, stableMarkdown = true }: { r
           <div className="text-[12px] text-wg-text-muted">{muted}{streaming && role === 'assistant' && <span className="ml-1 animate-pulse text-wg-honey">●</span>}</div>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+function InlineSummarySegment({ icon, title, detail, actionLabel, onAction }: { icon: 'diff' | 'file'; title: string; detail?: string; actionLabel?: string; onAction?: () => void }) {
+  const Icon = icon === 'diff' ? GitPullRequest : FileText;
+  return (
+    <div className="ml-10 rounded-md border border-wg-border-subtle bg-wg-bg-panel px-3 py-2 text-[12px]">
+      <div className="flex items-center gap-2">
+        <Check size={13} className="text-wg-success" />
+        <Icon size={14} className="text-wg-text-muted" />
+        <span className="font-medium text-wg-text-secondary">{title}</span>
+        {actionLabel && (
+          <button type="button" onClick={onAction} className="ml-auto rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-1 text-[11px] font-medium text-wg-text-secondary transition-colors hover:border-wg-border-default hover:text-wg-text-primary">
+            {actionLabel}
+          </button>
+        )}
+      </div>
+      {detail && <pre className="mt-2 max-h-28 overflow-auto whitespace-pre-wrap rounded bg-wg-bg-surface p-2 font-mono text-[11px] leading-relaxed text-wg-text-muted">{detail}</pre>}
     </div>
   );
 }
@@ -351,6 +375,7 @@ function ToolPreviewBlock({ title, content, path, lineCount }: { title: string; 
 function ApprovalSegmentView({ title, reason, target, reviewLabel, canApprove = true, approveDisabledReason = 'Required review is not ready yet.', onReview, onApprove, onDeny }: { title: string; reason: string; target?: string; reviewLabel: string; canApprove?: boolean; approveDisabledReason?: string; onReview?: () => void; onApprove?: () => void; onDeny?: () => void }) {
   return (
     <div className="ml-10 rounded-md border border-wg-honey/30 bg-wg-bg-panel p-3">
+        <div className="mb-1 text-[10px] font-semibold text-wg-honey">Action required</div>
       <div className="mb-1 flex items-center gap-2 text-[13px] font-medium text-wg-text-primary">
         <ShieldQuestion size={14} className="text-wg-honey" />
         {title}

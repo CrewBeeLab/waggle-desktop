@@ -45,7 +45,7 @@
     "test:desktop:harness": "node scripts/desktop-harness-smoke.mjs"
   },
   "dependencies": {
-    "@crewbeelab/waggle-sdk": "^0.8.4",
+    "@crewbeelab/waggle-sdk": "^0.8.5",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
     "clsx": "^2.1.1",
