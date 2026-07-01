@@ -78,7 +78,7 @@ export function EmptyWorkbenchPage() {
       const nextSessionId = runId.sessionId ?? sessionId ?? 'sdk';
       setRunId(runId.runId);
       setSelectedObject({ type: 'run', projectId, sessionId: nextSessionId, runId: runId.runId });
-      navigate(`/workbench/${projectId}/session/${nextSessionId}?runId=${encodeURIComponent(runId.runId)}`);
+      navigate(`/workbench/${projectId}/session/${nextSessionId}?runId=${encodeURIComponent(runId.runId)}`, { state: { optimisticUserMessage: text, runId: runId.runId } });
     } catch (nextError) {
       setError(describeComposerSendError(nextError, 'new-task'));
     } finally {

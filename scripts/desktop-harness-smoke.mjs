@@ -489,6 +489,7 @@ async function driveHarness(cdp) {
   await runUserFlowStep(['FE-CHAT-01', 'FE-CHAT-05', 'FE-APP-01'], 'Watch stream and approval request', async () => {
     await call(`await h.waitText('Conversation', 20000); await h.waitText('I will inspect the project and use the governed workspace tools', 20000); await h.waitText('Action required', 20000); await h.waitText('${changedPath}', 20000); return true;`);
     await call(`const text = h.textOf(); const phrase = 'I will inspect the project and use the governed workspace tools'; const count = text.split(phrase).length - 1; if (count !== 1) throw new Error('Assistant streaming text repeated full partial content: ' + count + ' -- ' + text.slice(0, 2000)); return true;`);
+    await call(`for (let i = 0; i < 12; i += 1) { const text = h.textOf(); if (text.includes('Composing')) throw new Error('Synthetic Composing bubble appeared in conversation: ' + text.slice(0, 2000)); const thinkingIndex = text.indexOf('Thinking'); const answerIndex = text.indexOf('I will inspect the project'); if (thinkingIndex >= 0 && answerIndex >= 0 && thinkingIndex > answerIndex) throw new Error('Thinking appeared after assistant answer: ' + text.slice(0, 2000)); await new Promise((resolve) => setTimeout(resolve, 100)); } return true;`);
   });
   await runUserFlowStep(['FE-APP-02', 'FE-FILE-04', 'FE-CHG-02'], 'Review requested change', async () => {
     await call(`await h.clickText('Review diff'); await h.waitText('Changes', 12000); await h.waitText('${changedPath}', 12000); return true;`);

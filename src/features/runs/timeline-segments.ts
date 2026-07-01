@@ -1,5 +1,5 @@
 import type { RunEvent as SdkRunEvent, ToolCallPublicView, ToolPreview as SdkToolPreview } from '@crewbeelab/waggle-sdk/contracts';
-import { OrderedRunEventQueue, parseRunEvent } from '@crewbeelab/waggle-sdk/events';
+import { parseRunEvent } from '@crewbeelab/waggle-sdk/events';
 import type { ClientRunEvent, RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import {
   AssistantTextStreamBuffer as SdkAssistantTextStreamBuffer,
@@ -35,6 +35,7 @@ export interface AssistantTextSegment extends TimelineSegmentBase {
   type: 'assistant_text';
   messageId: string;
   partId: string;
+  streamKind: 'thinking' | 'answer';
   text: string;
   streaming: boolean;
   renderMode: 'plain_streaming' | 'markdown_stable';
@@ -109,27 +110,27 @@ const stringValue = (value: unknown) => (typeof value === 'string' && value.trim
 const rawStringValue = (value: unknown) => (typeof value === 'string' && value.length > 0 ? value : undefined);
 const numberValue = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 
-const textFromContentPart = (part: unknown, developerMode: boolean): string | undefined => {
+const textFromContentPart = (part: unknown, developerMode: boolean, includeThinking = developerMode): string | undefined => {
   const partRecord = record(part);
   if (!partRecord) return stringValue(part);
   const type = stringValue(partRecord.type)?.toLowerCase();
-  if (type === 'thinking' && !developerMode) return undefined;
-  return stringValue(partRecord.text) ?? (developerMode ? stringValue(partRecord.thinking) : undefined);
+  if (type === 'thinking' && !includeThinking) return undefined;
+  return stringValue(partRecord.text) ?? (includeThinking ? stringValue(partRecord.thinking) : undefined);
 };
 
-const textFromMessageLike = (value: unknown, developerMode: boolean): string | undefined => {
+const textFromMessageLike = (value: unknown, developerMode: boolean, includeThinking = developerMode): string | undefined => {
   const direct = stringValue(value);
   if (direct) return direct;
   if (Array.isArray(value)) {
-    const text = value.flatMap((part) => textFromContentPart(part, developerMode) ?? []).join('');
+    const text = value.flatMap((part) => textFromContentPart(part, developerMode, includeThinking) ?? []).join('');
     return text.trim() || undefined;
   }
   const valueRecord = record(value);
   if (!valueRecord) return undefined;
-  return textFromMessageLike(valueRecord.content, developerMode)
-    ?? textFromMessageLike(valueRecord.text, developerMode)
-    ?? textFromMessageLike(valueRecord.delta, developerMode)
-    ?? textFromMessageLike(valueRecord.partial, developerMode);
+  return textFromMessageLike(valueRecord.content, developerMode, includeThinking)
+    ?? textFromMessageLike(valueRecord.text, developerMode, includeThinking)
+    ?? textFromMessageLike(valueRecord.delta, developerMode, includeThinking)
+    ?? textFromMessageLike(valueRecord.partial, developerMode, includeThinking);
 };
 
 const normalizedEventText = (event: NormalizedRunEvent) => {
@@ -177,7 +178,7 @@ const normalizeEventPayload = (type: string, payloadValue: unknown): SdkRunEvent
     delete payload.content;
   }
   if ((type === 'message.completed' || type === 'message.part.completed') && !payload.content && stringValue(message?.role)?.toLowerCase() === 'assistant') {
-    const text = textFromMessageLike(message?.content, true) ?? stringValue(message?.errorMessage);
+    const text = textFromMessageLike(message?.content, false, false) ?? stringValue(message?.errorMessage);
     if (text) payload.content = text;
   }
   return payload as SdkRunEvent['payload'];
@@ -450,13 +451,31 @@ const isConfirmationEvent = (event: NormalizedRunEvent) => {
   return type.includes('confirmation') || type.includes('permission');
 };
 
-const appendMessages = (segments: TimelineSegment[], messages: ChatMessage[]) => {
+interface MessageSequenceHint {
+  firstSequence: number;
+  lastSequence: number;
+}
+
+const appendMessages = (
+  segments: TimelineSegment[],
+  messages: ChatMessage[],
+  sequenceHints = new Map<string, MessageSequenceHint>(),
+) => {
   messages.forEach((message, index) => {
     if (!message.content.trim() && !message.pending) return;
+    if (message.role === 'assistant' && message.pending) return;
+    const sequenceHint = message.runId ? sequenceHints.get(message.runId) : undefined;
+    const sequenceStart = sequenceHint
+      ? message.role === 'user'
+        ? sequenceHint.firstSequence - 0.5
+        : message.pending
+          ? sequenceHint.lastSequence + 0.25
+          : sequenceHint.lastSequence + 0.5
+      : -1000 + index;
     const base = {
       id: `message:${message.runId ?? 'session'}:${index}`,
       runId: message.runId ?? 'session',
-      sequenceStart: -1000 + index,
+      sequenceStart,
       createdAt: '',
       status: message.pending ? 'running' as const : 'succeeded' as const,
     };
@@ -469,6 +488,7 @@ const appendMessages = (segments: TimelineSegment[], messages: ChatMessage[]) =>
       type: 'assistant_text',
       messageId: base.id,
       partId: `${base.id}:part`,
+      streamKind: 'answer',
       text: message.content,
       streaming: Boolean(message.pending),
       renderMode: message.pending ? 'plain_streaming' : 'markdown_stable',
@@ -579,17 +599,22 @@ const changedFileLabel = (value: unknown) => {
 const buildSdkSegments = (events: NormalizedRunEvent[]) => {
   const first = events[0];
   let state = createTimelineState(first?.runId ?? 'run', first?.sessionId);
-  const queue = new OrderedRunEventQueue({ fromSequence: 0 });
   for (const event of events) {
-    for (const ready of queue.push(event)) {
-      state = reduceTimelineEvent(state, ready);
-    }
+    state = reduceTimelineEvent(state, event);
   }
   return state.orderedSegmentIds.map((id) => state.segmentsById[id]).filter(Boolean);
 };
 
+const messageStreamKind = (event: NormalizedRunEvent): AssistantTextSegment['streamKind'] => {
+  const payload = record(event.payload);
+  const assistantMessageEvent = record(payload?.assistantMessageEvent);
+  const assistantDeltaType = stringValue(assistantMessageEvent?.type)?.toLowerCase();
+  if (assistantDeltaType?.startsWith('thinking')) return 'thinking';
+  return 'answer';
+};
+
 const hasMessagePartId = (event: NormalizedRunEvent) => Boolean(event.correlation?.messagePartId ?? stringValue(record(event.payload)?.messagePartId));
-const eventMessagePartId = (event: NormalizedRunEvent) => stringValue(event.correlation?.messagePartId) ?? stringValue(record(event.payload)?.messagePartId) ?? `${event.runId}:message`;
+const eventMessagePartId = (event: NormalizedRunEvent) => stringValue(event.correlation?.messagePartId) ?? stringValue(record(event.payload)?.messagePartId) ?? `${event.runId}:message:${messageStreamKind(event)}`;
 
 const withLegacyMessagePartIds = (events: NormalizedRunEvent[]) => {
   const partIndexByRunId = new Map<string, number>();
@@ -600,7 +625,7 @@ const withLegacyMessagePartIds = (events: NormalizedRunEvent[]) => {
       return event;
     }
     if (!type.includes('message') || hasMessagePartId(event)) return event;
-    const messagePartId = `message_part:${event.runId}:${partIndexByRunId.get(event.runId) ?? 0}`;
+    const messagePartId = `message_part:${event.runId}:${partIndexByRunId.get(event.runId) ?? 0}:${messageStreamKind(event)}`;
     return {
       ...event,
       payload: { ...event.payload, messagePartId },
@@ -619,6 +644,13 @@ const fullTextFromLegacyDelta = (event: NormalizedRunEvent, developerMode: boole
 
   const assistantMessageEvent = record(payload?.assistantMessageEvent);
   const assistantDeltaType = stringValue(assistantMessageEvent?.type)?.toLowerCase();
+  if (assistantDeltaType === 'thinking_start' || assistantDeltaType === 'text_start' || assistantDeltaType === 'thinking_end' || assistantDeltaType === 'text_end') return undefined;
+  if (assistantDeltaType?.startsWith('thinking')) {
+    return rawStringValue(assistantMessageEvent?.delta)
+      ?? textFromMessageLike(assistantMessageEvent?.partial, developerMode, true)
+      ?? textFromMessageLike(message?.content, developerMode, true)
+      ?? textFromMessageLike(message?.text, developerMode, true);
+  }
   if (assistantDeltaType && assistantDeltaType !== 'text_delta') return undefined;
 
   return textFromMessageLike(assistantMessageEvent?.partial, developerMode)
@@ -655,6 +687,29 @@ const withLegacyMessageDeltas = (events: NormalizedRunEvent[], developerMode: bo
       } as SdkRunEvent['payload'],
     };
   });
+};
+
+const isZeroTextMessageDelta = (event: NormalizedRunEvent) => {
+  const type = event.type.toLowerCase();
+  if (type !== 'message.delta' && type !== 'message.part.delta') return false;
+  const payload = record(event.payload);
+  const assistantMessageEvent = record(payload?.assistantMessageEvent);
+  const assistantDeltaType = stringValue(assistantMessageEvent?.type)?.toLowerCase();
+  if (!assistantDeltaType) return !rawStringValue(payload?.delta) && !rawStringValue(payload?.content);
+  if (assistantDeltaType === 'thinking_delta' || assistantDeltaType === 'text_delta') return !rawStringValue(payload?.delta);
+  return assistantDeltaType === 'thinking_start'
+    || assistantDeltaType === 'text_start'
+    || assistantDeltaType === 'thinking_end'
+    || assistantDeltaType === 'text_end';
+};
+
+const isNonAssistantMessageEvent = (event: NormalizedRunEvent) => {
+  const type = event.type.toLowerCase();
+  if (!type.includes('message')) return false;
+  const payload = record(event.payload);
+  const message = record(payload?.message);
+  const messageRole = stringValue(message?.role)?.toLowerCase();
+  return Boolean(messageRole && messageRole !== 'assistant');
 };
 
 const indexEventsByToolCall = (events: NormalizedRunEvent[]) => {
@@ -741,9 +796,10 @@ const mapSdkSegment = (
       type: 'assistant_text',
       messageId: segment.messageId ?? `message:${segment.runId}`,
       partId: segment.messagePartId,
+      streamKind: segment.messagePartId.includes(':thinking') ? 'thinking' : 'answer',
       text: segment.text,
       streaming: !segment.completed,
-      renderMode: segment.completed ? 'markdown_stable' : 'plain_streaming',
+      renderMode: segment.completed || !segment.messagePartId.includes(':thinking') ? (segment.completed ? 'markdown_stable' : 'plain_streaming') : 'plain_streaming',
       status: segment.completed ? 'succeeded' : 'running',
     };
   }
@@ -820,15 +876,23 @@ const mapSdkSegment = (
 
 export const buildTimelineSegments = (events: readonly TimelineInputEvent[], messages: ChatMessage[], developerMode: boolean, streaming: boolean): TimelineSegment[] => {
   const segments: TimelineSegment[] = [];
-  appendMessages(segments, messages);
-
   const sortedEvents = events
     .flatMap((event) => normalizeRunEvent(event) ?? [])
     .slice()
     .sort((left, right) => left.sequence - right.sequence);
+  const sequenceHints = new Map<string, MessageSequenceHint>();
+  for (const event of sortedEvents) {
+    const existing = sequenceHints.get(event.runId);
+    sequenceHints.set(event.runId, {
+      firstSequence: existing ? Math.min(existing.firstSequence, event.sequence) : event.sequence,
+      lastSequence: existing ? Math.max(existing.lastSequence, event.sequence) : event.sequence,
+    });
+  }
+  appendMessages(segments, messages, sequenceHints);
   const reducerEvents = withLegacyMessageDeltas(withLegacyMessagePartIds(sortedEvents), developerMode);
 
-  const sourceEventsByToolCallId = indexEventsByToolCall(reducerEvents);
+  const timelineEvents = reducerEvents.filter((event) => !isZeroTextMessageDelta(event) && !isNonAssistantMessageEvent(event));
+  const sourceEventsByToolCallId = indexEventsByToolCall(timelineEvents);
   const hasAuthoritativeAssistantMessageForRun = (runId: string) => messages.some((message) => message.role === 'assistant' && !message.pending && (!message.runId || message.runId === runId));
   for (const event of reducerEvents) {
     const task = taskFromEvent(event);
@@ -837,28 +901,24 @@ export const buildTimelineSegments = (events: readonly TimelineInputEvent[], mes
     }
   }
 
-  const sdkSegments = buildSdkSegments(reducerEvents)
+  const sdkSegments = buildSdkSegments(timelineEvents)
     .map((segment) => mapSdkSegment(segment, sourceEventsByToolCallId, developerMode))
-    .filter((segment) => segment.type !== 'assistant_text' || !hasAuthoritativeAssistantMessageForRun(segment.runId));
+    .filter((segment) => segment.type !== 'assistant_text' || segment.streamKind === 'thinking' || !hasAuthoritativeAssistantMessageForRun(segment.runId));
+
+  const hasAnswerSegment = sdkSegments.some((segment) => segment.type === 'assistant_text' && segment.streamKind === 'answer' && segment.text.trim());
+  const terminal = reducerEvents.some((event) => ['run.succeeded', 'run.completed', 'run.failed', 'run.cancelled', 'run.expired'].includes(event.type));
+  if (hasAnswerSegment || terminal) {
+    for (const segment of sdkSegments) {
+      if (segment.type === 'assistant_text' && segment.streamKind === 'thinking') {
+        segment.streaming = false;
+        segment.status = 'succeeded';
+      }
+    }
+  }
 
   segments.push(...sdkSegments);
 
-  if (streaming && !segments.some((segment) => segment.type === 'assistant_text' && segment.streaming)) {
-    const runId = sortedEvents[0]?.runId ?? messages.find((message) => message.runId)?.runId ?? 'pending';
-    segments.push({
-      id: `assistant:${runId}:pending`,
-      runId,
-      sequenceStart: Number.MAX_SAFE_INTEGER - 1,
-      createdAt: '',
-      type: 'assistant_text',
-      messageId: `message:${runId}:pending`,
-      partId: `part:${runId}:pending`,
-      text: '',
-      streaming: true,
-      renderMode: 'plain_streaming',
-      status: 'running',
-    });
-  }
+  void streaming;
 
   return segments.sort((left, right) => left.sequenceStart - right.sequenceStart);
 };

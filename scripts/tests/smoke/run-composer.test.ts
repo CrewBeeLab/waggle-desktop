@@ -50,7 +50,64 @@ const verifyMessageDeltaStreamingSmoke = () => {
   const assistantMessage = liveMessages.find((message) => message.role === 'assistant');
   assert.equal(assistantMessage?.content, 'Hello, world');
   assert.doesNotMatch(assistantMessage?.content ?? '', /HelloHello/);
-  assert.doesNotMatch(assistantMessage?.content ?? '', /private reasoning/);
+  const timeline = buildTimelineSegments(events, [], false, true);
+  const assistantSegments = timeline.filter((segment) => segment.type === 'assistant_text');
+  const thinkingSegment = assistantSegments.find((segment) => segment.streamKind === 'thinking');
+  const answerSegment = assistantSegments.find((segment) => segment.streamKind === 'answer');
+  assert.equal(thinkingSegment?.text, 'private reasoning');
+  assert.equal(thinkingSegment?.streaming, false);
+  assert.equal(answerSegment?.text, 'Hello, world');
+  assert.doesNotMatch(answerSegment?.text ?? '', /private reasoning/);
+};
+
+const verifyThinkingStartDoesNotPreloadFullReasoningSmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_thinking_start',
+      runId: 'run_thinking_start_smoke',
+      sequence: 1,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: {
+        message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'full hidden reasoning' }, { type: 'text', text: 'final text should not preload' }] },
+        assistantMessageEvent: { type: 'thinking_start', partial: { content: [{ type: 'thinking', thinking: 'full hidden reasoning' }] } },
+      },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_thinking_delta_a',
+      runId: 'run_thinking_start_smoke',
+      sequence: 2,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.001Z',
+      payload: {
+        message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'full hidden reasoning' }] },
+        assistantMessageEvent: { type: 'thinking_delta', delta: 'full' },
+      },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_thinking_delta_b',
+      runId: 'run_thinking_start_smoke',
+      sequence: 3,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.002Z',
+      payload: {
+        message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'full hidden reasoning' }] },
+        assistantMessageEvent: { type: 'thinking_delta', delta: ' hidden' },
+      },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const firstTimeline = buildTimelineSegments(events.slice(0, 1), [], false, true);
+  const firstThinking = firstTimeline.filter((segment) => segment.type === 'assistant_text').find((segment) => segment.streamKind === 'thinking');
+  assert.equal(firstThinking, undefined);
+
+  const streamingTimeline = buildTimelineSegments(events, [], false, true);
+  const thinking = streamingTimeline.filter((segment) => segment.type === 'assistant_text').find((segment) => segment.streamKind === 'thinking');
+  assert.equal(thinking?.text, 'full hidden');
+  assert.doesNotMatch(thinking?.text ?? '', /reasoning/);
 };
 
 const verifyLegacyPartialDeltaStreamingSmoke = () => {
@@ -226,6 +283,221 @@ const verifyHistoricalMessagesDoNotHideNewRunSmoke = () => {
   assert.ok(timeline.some((segment) => segment.type === 'assistant_text' && segment.runId === 'run_new' && segment.text === 'New live output'));
 };
 
+const verifyFinalSessionMessageKeepsThinkingWithoutPendingSmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_thinking_delta_final_message',
+      runId: 'run_final_message',
+      sequence: 1,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: {
+        message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'checking intent' }] },
+        assistantMessageEvent: { type: 'thinking_delta', delta: 'checking intent', partial: { content: [{ type: 'thinking', thinking: 'checking intent' }] } },
+      },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_run_succeeded_final_message',
+      runId: 'run_final_message',
+      sequence: 2,
+      type: 'run.succeeded',
+      timestamp: '2026-01-01T00:00:00.001Z',
+      payload: {},
+    },
+  ] as unknown as RunViewState['events'];
+
+  const timeline = buildTimelineSegments(events, [{ role: 'assistant', content: 'Final answer', runId: 'run_final_message' }], false, true);
+  const assistantSegments = timeline.filter((segment) => segment.type === 'assistant_text');
+  assert.ok(assistantSegments.some((segment) => segment.streamKind === 'thinking' && segment.text === 'checking intent'));
+  assert.deepEqual(assistantSegments.map((segment) => segment.streamKind), ['thinking', 'answer']);
+  assert.equal(assistantSegments.at(-1)?.text, 'Final answer');
+  assert.equal(assistantSegments.some((segment) => segment.streaming && segment.text === ''), false);
+};
+
+const verifyCompletedMessageDoesNotMixThinkingIntoAnswerSmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_completed_mixed_content',
+      runId: 'run_completed_mixed_content',
+      sequence: 1,
+      type: 'message.completed',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: {
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'private reasoning should not be in the answer' },
+            { type: 'text', text: 'Public answer only.' },
+          ],
+        },
+      },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const timeline = buildTimelineSegments(events, [], false, false);
+  const answer = timeline.filter((segment) => segment.type === 'assistant_text').find((segment) => segment.streamKind === 'answer');
+  assert.equal(answer?.text, 'Public answer only.');
+  assert.doesNotMatch(answer?.text ?? '', /private reasoning/);
+};
+
+const verifyUserCompletedEventDoesNotPrecedeAssistantAnswerSmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_user_completed_before_assistant',
+      runId: 'run_user_completed_before_assistant',
+      sequence: 1,
+      type: 'message.completed',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: { message: { role: 'user', content: '234' } },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_assistant_thinking_delta',
+      runId: 'run_user_completed_before_assistant',
+      sequence: 2,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.001Z',
+      payload: {
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'private reasoning' },
+            { type: 'text', text: 'Public answer.' },
+          ],
+        },
+        assistantMessageEvent: { type: 'thinking_delta', delta: 'private reasoning' },
+      },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_assistant_text_delta',
+      runId: 'run_user_completed_before_assistant',
+      sequence: 3,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.002Z',
+      payload: {
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'private reasoning' },
+            { type: 'text', text: 'Public answer.' },
+          ],
+        },
+        assistantMessageEvent: { type: 'text_delta', delta: 'Public answer.' },
+      },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_assistant_completed',
+      runId: 'run_user_completed_before_assistant',
+      sequence: 4,
+      type: 'message.completed',
+      timestamp: '2026-01-01T00:00:00.003Z',
+      payload: {
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'private reasoning' },
+            { type: 'text', text: 'Public answer.' },
+          ],
+        },
+      },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const timeline = buildTimelineSegments(events, [], false, false);
+  const assistantSegments = timeline.filter((segment) => segment.type === 'assistant_text');
+  const thinking = assistantSegments.find((segment) => segment.streamKind === 'thinking');
+  const answer = assistantSegments.find((segment) => segment.streamKind === 'answer');
+  assert.deepEqual(assistantSegments.map((segment) => segment.streamKind), ['thinking', 'answer']);
+  assert.equal(thinking?.text, 'private reasoning');
+  assert.equal(answer?.text, 'Public answer.');
+  assert.ok((thinking?.sequenceStart ?? 0) < (answer?.sequenceStart ?? 0));
+  assert.equal(assistantSegments.some((segment) => segment.text === '234'), false);
+  assert.doesNotMatch(answer?.text ?? '', /private reasoning/);
+};
+
+const verifyNoSyntheticComposerPlaceholderSmoke = () => {
+  const timeline = buildTimelineSegments([], [{ role: 'assistant', content: '', runId: 'run_pending_once', pending: true }], false, true);
+  const pendingSegments = timeline.filter((segment) => segment.type === 'assistant_text' && segment.streaming && segment.text === '');
+  assert.equal(pendingSegments.length, 0);
+};
+
+const verifyOptimisticPendingDisappearsWhenLiveEventsArriveSmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_live_delta_after_optimistic',
+      runId: 'run_optimistic_live',
+      sequence: 1,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: { assistantMessageEvent: { type: 'text_delta', delta: 'Live' } },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const timeline = buildTimelineSegments(events, [{ role: 'assistant', content: '', runId: 'run_optimistic_live', pending: true }], false, true);
+  const assistantSegments = timeline.filter((segment) => segment.type === 'assistant_text');
+  assert.equal(assistantSegments.filter((segment) => segment.text === '' && segment.streaming).length, 0);
+  assert.ok(assistantSegments.some((segment) => segment.text === 'Live'));
+};
+
+const verifySparseSequenceEventsRenderImmediatelySmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_sparse_context',
+      runId: 'run_sparse_sequence',
+      sequence: 1,
+      type: 'run.context_packed',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: {},
+    },
+    {
+      kind: 'run_event',
+      id: 'event_sparse_delta',
+      runId: 'run_sparse_sequence',
+      sequence: 5,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.001Z',
+      payload: { assistantMessageEvent: { type: 'text_delta', delta: 'Visible despite sequence gap' } },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const timeline = buildTimelineSegments(events, [], false, true);
+  assert.ok(timeline.some((segment) => segment.type === 'assistant_text' && segment.text === 'Visible despite sequence gap'));
+};
+
+const verifyZeroTextMessageLifecycleEventsDoNotRenderBubblesSmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_text_start_only',
+      runId: 'run_zero_text_lifecycle',
+      sequence: 1,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: { assistantMessageEvent: { type: 'text_start', partial: { content: [{ type: 'text', text: 'already available but not a delta' }] } } },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_thinking_end_only',
+      runId: 'run_zero_text_lifecycle',
+      sequence: 2,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.001Z',
+      payload: { assistantMessageEvent: { type: 'thinking_end' } },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const timeline = buildTimelineSegments(events, [], false, true);
+  assert.equal(timeline.some((segment) => segment.type === 'assistant_text'), false);
+};
+
 const verifyStreamBufferSmoke = () => {
   const buffer = new AssistantTextStreamBuffer();
   buffer.append('一二三');
@@ -281,10 +553,18 @@ const verifyUserMessageCompletedIsNotAssistantSmoke = () => {
 
 export const verifyRunComposerSmoke = async () => {
   verifyMessageDeltaStreamingSmoke();
+  verifyThinkingStartDoesNotPreloadFullReasoningSmoke();
   verifyLegacyPartialDeltaStreamingSmoke();
   verifyToolFailureSmoke();
   verifyTimelineInterleavingSmoke();
   verifyHistoricalMessagesDoNotHideNewRunSmoke();
+  verifyFinalSessionMessageKeepsThinkingWithoutPendingSmoke();
+  verifyCompletedMessageDoesNotMixThinkingIntoAnswerSmoke();
+  verifyUserCompletedEventDoesNotPrecedeAssistantAnswerSmoke();
+  verifyNoSyntheticComposerPlaceholderSmoke();
+  verifyOptimisticPendingDisappearsWhenLiveEventsArriveSmoke();
+  verifySparseSequenceEventsRenderImmediatelySmoke();
+  verifyZeroTextMessageLifecycleEventsDoNotRenderBubblesSmoke();
   verifyStreamBufferSmoke();
   verifyUserMessageCompletedIsNotAssistantSmoke();
 
@@ -293,6 +573,7 @@ export const verifyRunComposerSmoke = async () => {
   const composerRunRequest = await readProjectFile('src/features/runs/composer-run-request.ts');
   const chatStream = await readProjectFile('src/features/runs/components/ChatStream.tsx');
   const timelineSegments = await readProjectFile('src/features/runs/timeline-segments.ts');
+  const runtimeStore = await readProjectFile('src/shared/waggle/runtime-store.ts');
   assert.match(runConsole, /pendingConfirmations/);
   assert.match(runConsole, /streamRun/);
   assert.match(runConsole, /reduceRunViewState/);
@@ -312,11 +593,14 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(chatStream, /ToolCallSegmentView/);
   assert.match(chatStream, /requestAnimationFrame/);
   assert.match(chatStream, /visibleText \?\? ''/);
+  assert.match(chatStream, /flushBufferedChunk/);
+  assert.doesNotMatch(chatStream, /Composing/);
   assert.match(chatStream, /canApproveConfirmation/);
   assert.match(chatStream, /approveDisabledReason/);
   assert.match(timelineSegments, /AssistantTextStreamBuffer/);
   assert.match(timelineSegments, /buildTimelineSegments/);
-  assert.match(timelineSegments, /OrderedRunEventQueue/);
+  assert.match(timelineSegments, /isNonAssistantMessageEvent/);
+  assert.doesNotMatch(timelineSegments, /OrderedRunEventQueue/);
   assert.match(timelineSegments, /reduceTimelineEvent/);
   assert.match(timelineSegments, /buildToolSegmentView/);
   assert.match(timelineSegments, /ToolCallPublicView/);
@@ -333,8 +617,23 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /handleComposerAction/);
   assert.match(runConsole, /runIsActive/);
   assert.match(runConsole, /optimisticMessages/);
+  assert.match(runConsole, /stableSessionMessages/);
+  assert.match(runConsole, /liveRunHasEvents/);
+  assert.match(runConsole, /liveRunHasEvents && \(!message\.runId \|\| message\.runId === runId\)/);
+  assert.match(runConsole, /!hasTerminalRunEvent && message\.runId === runId/);
+  assert.match(runConsole, /optimisticUserMessage/);
+  assert.doesNotMatch(runConsole, /void loadSessionMessages\(\);\n\s*\/\/ No URL change needed/);
+  assert.doesNotMatch(runConsole, /role: 'assistant', content: '', runId: nextRunId\.runId, pending: true/);
   assert.match(runConsole, /scheduleLiveRunStateFlush/);
   assert.match(runConsole, /requestAnimationFrame/);
+  assert.match(runConsole, /streamRun\(runId, \{ afterSequence: 0/);
+  assert.match(runConsole, /hasTerminalRunEvent/);
+  assert.match(runConsole, /firstNonEmpty\(localRunId, routeRunId/);
+  assert.match(runConsole, /pollMissingEvents/);
+  assert.match(runConsole, /recoverLatestRun/);
+  assert.match(runConsole, /client\.sdk\.runs\.events\(runId, \{ afterSequence: state\.lastSequence/);
+  assert.match(runtimeStore, /void get\(\)\.refreshProjectSessions\(projectId\)\.then/);
+  assert.doesNotMatch(runtimeStore, /runtimeClient\.sdk\.runs\.execute\(createdRunId\)[\s\S]{0,300}await get\(\)\.refreshProjectSessions\(projectId\);/);
   assert.doesNotMatch(runConsole, /watchRun/);
   assert.match(runConsole, /canApproveConfirmation/);
   assert.match(runConsole, /relatedChange\?\.diff/);
@@ -380,6 +679,7 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(emptyWorkbench, /RunErrorNoticePanel/);
   assert.match(emptyWorkbench, /resolveComposerModel/);
   assert.match(emptyWorkbench, /routeSessionId/);
+  assert.match(emptyWorkbench, /optimisticUserMessage: text/);
   assert.match(emptyWorkbench, /type: 'session'/);
   assert.match(emptyWorkbench, /Connect Control Plane/);
   assert.match(emptyWorkbench, /Draft a task\. Connect to send it/);

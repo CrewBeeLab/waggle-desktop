@@ -726,10 +726,11 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       set((state) => ({
         sessions: state.sessions.map((session) => session.id === sessionId ? { ...session, runId: createdRunId } : session),
       }));
-      await get().refreshProjectSessions(projectId);
-      set((state) => ({
-        sessions: state.sessions.map((session) => session.id === sessionId ? { ...session, runId: createdRunId } : session),
-      }));
+      void get().refreshProjectSessions(projectId).then(() => {
+        set((state) => ({
+          sessions: state.sessions.map((session) => session.id === sessionId ? { ...session, runId: createdRunId } : session),
+        }));
+      }).catch(() => undefined);
       return { runId: createdRunId, sessionId };
     }
     throw new Error('A runnable AgentPackage-backed session is required before sending. Refresh AgentPackages or create a session for this Project.');

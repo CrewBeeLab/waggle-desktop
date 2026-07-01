@@ -4,7 +4,6 @@ import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, FileText, GitPu
 import type { ToolInspectorSnapshot } from '@/app/state/ui-store';
 import { cn } from '@/shared/lib/cn';
 import {
-  AssistantTextStreamBuffer,
   assistantTextFromEvent,
   buildTimelineSegments,
   toolFailureDetail,
@@ -66,49 +65,79 @@ export const buildActivities = (events: RunViewState['events'], developerMode: b
   });
 };
 
+type TextBufferEntry = {
+  committed: string;
+  pending: string;
+  sourceText: string;
+  lastFlushAt: number;
+};
+
+const nextFlushSize = (pending: string) => {
+  if (/^[\s\S]{0,4}[。！？.!?\n]/.test(pending)) return Math.max(1, pending.search(/[。！？.!?\n]/) + 1);
+  return /[\u3400-\u9fff]/.test(pending) ? 3 : 10;
+};
+
+const flushBufferedChunk = (entry: TextBufferEntry, now: number) => {
+  if (!entry.pending) return false;
+  const elapsed = now - entry.lastFlushAt;
+  const minChars = /[\u3400-\u9fff]/.test(entry.pending) ? 3 : 10;
+  if (entry.pending.length < minChars && elapsed < 35 && !/[。！？.!?\n]/.test(entry.pending)) return false;
+  const size = Math.min(entry.pending.length, nextFlushSize(entry.pending));
+  entry.committed += entry.pending.slice(0, size);
+  entry.pending = entry.pending.slice(size);
+  entry.lastFlushAt = now;
+  return true;
+};
+
 const useBufferedTimeline = (segments: TimelineSegment[]) => {
-  const buffersRef = useRef(new Map<string, { buffer: AssistantTextStreamBuffer; sourceText: string }>());
+  const buffersRef = useRef(new Map<string, TextBufferEntry>());
   const [visibleText, setVisibleText] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let cancelled = false;
     let frame: number | undefined;
+    let fallbackTimer: number | undefined;
 
     const flush = (now: number) => {
       if (cancelled) return;
       const updates: Record<string, string> = {};
+      let hasPending = false;
 
       for (const segment of segments) {
         if (segment.type !== 'assistant_text') continue;
         const existing = buffersRef.current.get(segment.id);
         if (!segment.streaming) {
-          buffersRef.current.set(segment.id, { buffer: new AssistantTextStreamBuffer(), sourceText: segment.text });
+          buffersRef.current.set(segment.id, { committed: segment.text, pending: '', sourceText: segment.text, lastFlushAt: now });
           updates[segment.id] = segment.text;
           continue;
         }
 
-        const entry = existing ?? { buffer: new AssistantTextStreamBuffer(), sourceText: '' };
+        const entry = existing ?? { committed: '', pending: '', sourceText: '', lastFlushAt: now };
         if (!existing) buffersRef.current.set(segment.id, entry);
         const delta = segment.text.startsWith(entry.sourceText) ? segment.text.slice(entry.sourceText.length) : segment.text;
         entry.sourceText = segment.text;
-        if (delta) entry.buffer.append(delta);
-        if (entry.buffer.shouldFlush(now)) {
-          entry.buffer.flush(now);
-          updates[segment.id] = entry.buffer.getCommitted();
+        if (delta) entry.pending += delta;
+        if (flushBufferedChunk(entry, now)) {
+          updates[segment.id] = entry.committed;
         }
+        hasPending = hasPending || Boolean(entry.pending);
       }
 
       if (Object.keys(updates).length > 0) {
         setVisibleText((current) => ({ ...current, ...updates }));
       }
+
+      if (hasPending && !cancelled) {
+        frame = window.requestAnimationFrame(flush);
+      }
     };
 
-    const fallbackTimer = window.setTimeout(() => flush(performance.now()), 80);
+    fallbackTimer = window.setTimeout(() => flush(performance.now()), 80);
     frame = window.requestAnimationFrame(flush);
 
     return () => {
       cancelled = true;
-      window.clearTimeout(fallbackTimer);
+      if (fallbackTimer !== undefined) window.clearTimeout(fallbackTimer);
       if (frame !== undefined) window.cancelAnimationFrame(frame);
     };
   }, [segments]);
@@ -189,7 +218,8 @@ const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visible
   if (segment.type === 'user_message') return <ChatBubble role="user" text={segment.text} />;
   if (segment.type === 'assistant_text') {
     const displayText = segment.streaming ? visibleText ?? '' : segment.text;
-    return <ChatBubble role="assistant" text={displayText} muted={!displayText ? 'Thinking…' : undefined} streaming={segment.streaming} stableMarkdown={segment.renderMode === 'markdown_stable'} />;
+    if (!displayText) return null;
+    return <ChatBubble role="assistant" text={displayText} label={segment.streamKind === 'thinking' ? 'Thinking' : undefined} streaming={segment.streaming} stableMarkdown={segment.renderMode === 'markdown_stable'} subtle={segment.streamKind === 'thinking'} />;
   }
   if (segment.type === 'tool_call') return <ToolCallSegmentView segment={segment} developerMode={developerMode} onSelectTool={onSelectTool} onReviewDiff={onReviewDiff} />;
   if (segment.type === 'diff_summary') return <InlineSummarySegment icon="diff" title={segment.summary} detail={segment.changedFiles.join('\n')} onAction={() => onReviewDiff?.(segment.changedFiles[0])} actionLabel="Review diff" />;
@@ -217,15 +247,16 @@ const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visible
   );
 });
 
-function ChatBubble({ role, text, muted, streaming, stableMarkdown = true }: { role: 'user' | 'assistant'; text: string; muted?: string; streaming?: boolean; stableMarkdown?: boolean }) {
+function ChatBubble({ role, text, label, muted, streaming, stableMarkdown = true, subtle = false }: { role: 'user' | 'assistant'; text: string; label?: string; muted?: string; streaming?: boolean; stableMarkdown?: boolean; subtle?: boolean }) {
   return (
     <div className="flex gap-4">
       <div className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-bold shadow-sm ${role === 'user' ? 'bg-wg-bg-surface border border-wg-border-subtle text-wg-text-primary' : 'bg-gradient-to-b from-wg-honey/20 to-transparent border border-wg-honey/30 text-wg-honey'}`}>
         {role === 'user' ? 'U' : 'W'}
       </div>
       <div className="min-w-0 flex-1 pt-0.5">
+        {label && <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-faint">{label}</div>}
         {text ? (
-          <div className={role === 'user' ? 'text-[13px] leading-relaxed text-wg-text-primary font-medium break-words' : 'text-[13px] leading-relaxed text-wg-text-secondary break-words'}>
+          <div className={role === 'user' ? 'text-[13px] leading-relaxed text-wg-text-primary font-medium break-words' : subtle ? 'text-[12px] leading-relaxed text-wg-text-muted break-words' : 'text-[13px] leading-relaxed text-wg-text-secondary break-words'}>
             {stableMarkdown ? <MarkdownText text={text} /> : <StreamingText text={text} />}
             {streaming && role === 'assistant' && <span className="ml-1 inline-block h-3 w-1 animate-pulse rounded bg-wg-honey align-[-1px]" />}
           </div>

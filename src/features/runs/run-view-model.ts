@@ -36,14 +36,15 @@ export const deriveRunLoopSummary = (state: RunViewState | null, options: { disc
   }
 
   const eventTypes = state.events.filter((event) => event.kind === 'run_event').map((event) => event.type.toLowerCase());
+  const hasTerminalEvent = eventTypes.some((type) => ['run.succeeded', 'run.completed', 'run.failed', 'run.cancelled', 'run.expired'].includes(type));
   const toolCount = eventTypes.filter((type) => type.includes('tool')).length;
   const failedToolCount = eventTypes.filter((type) => type.includes('tool') && type.includes('failed')).length;
   const actionCount = state.pendingConfirmations.length;
   const latestTypes = eventTypes.slice(-8);
 
-  if (state.failed) return { label: 'Failed', detail: `${state.lastSequence} updates recorded.`, chips: ['Open activity'] };
+  if (state.failed || eventTypes.includes('run.failed')) return { label: 'Failed', detail: `${state.lastSequence} updates recorded.`, chips: ['Open activity'] };
   if (failedToolCount > 0) return { label: 'Tool failed', detail: `${failedToolCount} tool failure${failedToolCount === 1 ? '' : 's'} recorded.`, chips: ['Open activity', 'Check tool result'] };
-  if (state.completed) return { label: 'Done', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Evidence ready', 'Review changes'].slice(0, 3) };
+  if (state.completed || hasTerminalEvent) return { label: 'Done', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Evidence ready', 'Review changes'].slice(0, 3) };
   if (actionCount > 0 || String(state.status).toLowerCase().includes('confirmation')) {
     return { label: 'Waiting for your approval', detail: 'Review the requested action before the agent continues.', chips: ['Review diff', `${actionCount || 1} action required`] };
   }

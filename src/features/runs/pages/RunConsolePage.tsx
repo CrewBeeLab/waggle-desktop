@@ -34,6 +34,7 @@ const toClientRunEvent = (event: ParsedRunEvent): ClientRunEvent => {
 };
 
 const firstNonEmpty = (...values: Array<string | undefined>) => values.find((value) => typeof value === 'string' && value.trim())?.trim();
+const record = (value: unknown): Record<string, unknown> | undefined => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined);
 
 export function RunConsolePage() {
   const { projectId, sessionId } = useParams();
@@ -85,16 +86,28 @@ export function RunConsolePage() {
   const activeSession = sessions.find((session) => session.id === sessionId);
   const sessionTitle = activeSession?.title ?? 'Current Session';
   const routeRunId = new URLSearchParams(location.search).get('runId') ?? undefined;
+  const routeState = record(location.state);
+  const routeOptimisticRunId = typeof routeState?.runId === 'string' ? routeState.runId : undefined;
+  const routeOptimisticUserMessage = typeof routeState?.optimisticUserMessage === 'string' ? routeState.optimisticUserMessage.trim() : undefined;
   const selectedObjectRunId = selectedObject.type === 'run' && selectedObject.sessionId === sessionId ? selectedObject.runId : undefined;
   const pendingActionRunId = pendingActions.find((action) => action.runId && action.runId !== 'run')?.runId;
-  const runId = firstNonEmpty(activeSession?.runId, localRunId, routeRunId, selectedStoreRunId, selectedObjectRunId, recoveredRunId, pendingActionRunId);
+  const runId = firstNonEmpty(localRunId, routeRunId, selectedObjectRunId, selectedStoreRunId, activeSession?.runId, recoveredRunId, pendingActionRunId);
   const routeSessionUnavailable = Boolean(sessionId && sessionId !== 'sdk' && sessions.length > 0 && !activeSession);
 
   const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel);
-  const runIsActive = Boolean(liveRunState && !liveRunState.completed && !liveRunState.failed && server.mode === 'live');
+  const hasTerminalRunEvent = Boolean(liveRunState?.events.some((event) => event.kind === 'run_event' && ['run.succeeded', 'run.completed', 'run.failed', 'run.cancelled', 'run.expired'].includes(event.type)));
+  const runIsActive = Boolean(liveRunState && !liveRunState.completed && !liveRunState.failed && !hasTerminalRunEvent && server.mode === 'live');
   const canSubmitFollowUp = (isOffline || Boolean(composerText.trim())) && !creatingRun;
   const runLoopSummary = deriveRunLoopSummary(liveRunState, { disconnected: isOffline, fixture: isFixture, streamError: Boolean(liveRunError) });
-  const visibleMessages = [...sessionMessages, ...optimisticMessages];
+  const liveRunHasEvents = Boolean(runId && liveRunState?.events.some((event) => event.kind === 'run_event' && event.runId === runId));
+  const stableSessionMessages = sessionMessages.filter((message) => {
+    if (message.role !== 'assistant') return true;
+    if (!runId) return true;
+    if (liveRunHasEvents && (!message.runId || message.runId === runId)) return false;
+    if (!hasTerminalRunEvent && message.runId === runId) return false;
+    return true;
+  });
+  const visibleMessages = [...stableSessionMessages, ...optimisticMessages];
   const hasConversation = Boolean(liveRunState && liveRunState.events.length > 0) || visibleMessages.length > 0;
 
   const scheduleLiveRunStateFlush = (state: RunViewState) => {
@@ -149,14 +162,22 @@ export function RunConsolePage() {
   useEffect(() => {
     if (runId || !sessionId || sessionId === 'sdk' || server.mode === 'fixture') return undefined;
     let cancelled = false;
-    void client.sdk.sessions.runs(sessionId)
-      .then((runs) => {
-        const latestRunId = extractLatestRunId(runs);
-        if (!cancelled && latestRunId) setRecoveredRunId(latestRunId);
-      })
-      .catch(() => undefined);
+    let timer: number | undefined;
+
+    const recoverLatestRun = async () => {
+      const runs = await client.sdk.sessions.runs(sessionId).catch(() => undefined);
+      const latestRunId = extractLatestRunId(runs);
+      if (!cancelled && latestRunId) {
+        setRecoveredRunId(latestRunId);
+        return;
+      }
+      if (!cancelled) timer = window.setTimeout(() => void recoverLatestRun(), 500);
+    };
+
+    void recoverLatestRun();
     return () => {
       cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [client, runId, server.mode, sessionId]);
 
@@ -166,6 +187,13 @@ export function RunConsolePage() {
       setSelectedObject({ type: 'run', projectId, sessionId, runId });
     }
   }, [projectId, sessionId, runId, setRunId, setSelectedObject]);
+
+  useEffect(() => {
+    if (!routeOptimisticUserMessage || !routeOptimisticRunId || routeOptimisticRunId !== runId) return;
+    setOptimisticMessages((current) => current.some((message) => message.role === 'user' && message.runId === routeOptimisticRunId && message.content === routeOptimisticUserMessage)
+      ? current
+      : [...current, { role: 'user', content: routeOptimisticUserMessage, runId: routeOptimisticRunId }]);
+  }, [routeOptimisticRunId, routeOptimisticUserMessage, runId]);
 
   useEffect(() => {
     if (!runId || server.mode === 'fixture') {
@@ -180,6 +208,9 @@ export function RunConsolePage() {
     }
 
     const controller = new AbortController();
+    setLiveRunState(null);
+    pendingLiveRunStateRef.current = null;
+    lastLiveRunStateFlushAtRef.current = 0;
 
     void (async () => {
       try {
@@ -193,14 +224,7 @@ export function RunConsolePage() {
           failed: false,
         };
 
-        for await (const event of client.sdk.runs.events(runId, { afterSequence: state.lastSequence, includeDeveloperEvents: true, includeUnknown: true })) {
-          state = reduceRunViewState(state, toClientRunEvent(event));
-        }
-        if (state.events.length > 0) {
-          scheduleLiveRunStateFlush(state);
-        }
-
-        for await (const event of client.streamRun(runId, { afterSequence: state.lastSequence, signal: controller.signal })) {
+        const applyEvent = (event: ClientRunEvent) => {
           state = reduceRunViewState(state, event);
           scheduleLiveRunStateFlush(state);
           setLiveRunError(null);
@@ -208,6 +232,26 @@ export function RunConsolePage() {
           if (state.pendingConfirmations.length > 0) {
             void refreshPendingActions(runId);
           }
+        };
+
+        const pollMissingEvents = async () => {
+          while (!controller.signal.aborted && !state.completed && !state.failed) {
+            try {
+              for await (const event of client.sdk.runs.events(runId, { afterSequence: state.lastSequence, includeDeveloperEvents: true, includeUnknown: true })) {
+                applyEvent(toClientRunEvent(event));
+              }
+            } catch {
+              // SSE remains the primary live path; polling is only a best-effort gap filler.
+            }
+            if (state.completed || state.failed) break;
+            await new Promise((resolve) => window.setTimeout(resolve, 500));
+          }
+        };
+
+        void pollMissingEvents();
+
+        for await (const event of client.streamRun(runId, { afterSequence: 0, signal: controller.signal })) {
+          applyEvent(event);
 
           if (state.completed) break;
         }
@@ -330,8 +374,7 @@ export function RunConsolePage() {
       }));
       setLocalRunId(nextRunId.runId);
       setComposerText('');
-      setOptimisticMessages((current) => [...current, { role: 'user', content: task, runId: nextRunId.runId }, { role: 'assistant', content: '', runId: nextRunId.runId, pending: true }]);
-      void loadSessionMessages();
+      setOptimisticMessages((current) => [...current, { role: 'user', content: task, runId: nextRunId.runId }]);
       // No URL change needed since we are staying in the same session
     } catch (error) {
       setRunActionError(describeComposerSendError(error, 'follow-up'));
