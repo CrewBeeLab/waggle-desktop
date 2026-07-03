@@ -6,6 +6,7 @@ import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors'
 import { RunErrorNoticePanel } from '@/features/runs/components/RunErrorNoticePanel';
 import { createComposerRunOptions, resolveComposerModel } from '@/features/runs/composer-run-request';
 import { describeComposerSendError, type RunErrorNotice } from '@/features/runs/run-error-view-model';
+import { latestSessionForProject } from '@/shared/waggle/runtime-projections';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 const quickPrompts = [
@@ -31,16 +32,33 @@ export function EmptyWorkbenchPage() {
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const server = useWaggleRuntimeStore((state) => state.server);
   const projects = useWaggleRuntimeStore((state) => state.projects);
+  const sessions = useWaggleRuntimeStore((state) => state.sessions);
   const createWorkbenchRun = useWaggleRuntimeStore((state) => state.createWorkbenchRun);
+  const refreshProjectSessions = useWaggleRuntimeStore((state) => state.refreshProjectSessions);
   const [text, setText] = useState('');
   const [creatingRun, setCreatingRun] = useState(false);
   const [error, setError] = useState<RunErrorNotice | string | null>(null);
   const project = projects.find((item) => item.id === projectId);
   const routeRunId = new URLSearchParams(location.search).get('runId') ?? undefined;
-  const sessionId = routeSessionId ?? (selectedObject.type === 'session' && selectedObject.projectId === projectId ? selectedObject.sessionId : undefined);
+  const draftMode = new URLSearchParams(location.search).get('draft') === '1';
+  const sessionId = draftMode ? undefined : routeSessionId ?? (selectedObject.type === 'session' && selectedObject.projectId === projectId ? selectedObject.sessionId : undefined);
   const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel);
   const isOffline = server.mode === 'fixture' || server.status !== 'connected';
   const canSubmit = (isOffline || Boolean(text.trim())) && !creatingRun;
+
+  useEffect(() => {
+    if (projectId && !draftMode && server.mode === 'live') {
+      void refreshProjectSessions(projectId);
+    }
+  }, [draftMode, projectId, refreshProjectSessions, server.mode]);
+
+  useEffect(() => {
+    if (!projectId || routeSessionId || draftMode || server.mode !== 'live') return;
+    const latestSession = latestSessionForProject(sessions, projectId);
+    if (latestSession) {
+      navigate(`/workbench/${projectId}/session/${latestSession.id}${latestSession.runId ? `?runId=${encodeURIComponent(latestSession.runId)}` : ''}`, { replace: true });
+    }
+  }, [draftMode, navigate, projectId, routeSessionId, server.mode, sessions]);
 
   useEffect(() => {
     if (projectId && routeSessionId) {

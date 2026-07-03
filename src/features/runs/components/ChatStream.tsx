@@ -69,6 +69,22 @@ export const buildActivities = (events: RunViewState['events'], developerMode: b
 type TextBufferEntry = {
   buffer: AssistantTextStreamBuffer;
   sourceText: string;
+  visibleText: string;
+};
+
+const revealSizeForText = (pending: string) => {
+  if (!pending) return 0;
+  const codeFenceOpen = (pending.match(/```/g)?.length ?? 0) % 2 === 1;
+  if (codeFenceOpen) {
+    const newline = pending.indexOf('\n');
+    return newline >= 0 ? newline + 1 : Math.min(24, pending.length);
+  }
+  const hasCjk = /[\u3400-\u9fff]/.test(pending.slice(0, 12));
+  const base = hasCjk ? 2 : 6;
+  const boosted = pending.length > 1000 ? base * 10 : pending.length > 320 ? base * 4 : pending.length > 120 ? base * 2 : base;
+  const punctuation = pending.slice(0, boosted + 4).search(/[。！？.!?\n]/);
+  if (punctuation >= 0 && punctuation < boosted + 4) return punctuation + 1;
+  return Math.min(boosted, pending.length);
 };
 
 const useBufferedTimeline = (segments: TimelineSegment[]) => {
@@ -89,23 +105,32 @@ const useBufferedTimeline = (segments: TimelineSegment[]) => {
         if (segment.type !== 'assistant_text') continue;
         const existing = buffersRef.current.get(segment.id);
         if (!segment.streaming) {
-          const entry = existing ?? { buffer: new AssistantTextStreamBuffer(), sourceText: '' };
+          const entry = existing ?? { buffer: new AssistantTextStreamBuffer(), sourceText: '', visibleText: '' };
           entry.sourceText = segment.text;
-          updates[segment.id] = entry.buffer.complete(segment.text);
+          entry.visibleText = entry.buffer.complete(segment.text);
+          updates[segment.id] = entry.visibleText;
           buffersRef.current.set(segment.id, entry);
           continue;
         }
 
-        const entry = existing ?? { buffer: new AssistantTextStreamBuffer(), sourceText: '' };
+        const entry = existing ?? { buffer: new AssistantTextStreamBuffer(), sourceText: '', visibleText: '' };
         if (!existing) buffersRef.current.set(segment.id, entry);
         const delta = segment.text.startsWith(entry.sourceText) ? segment.text.slice(entry.sourceText.length) : segment.text;
         entry.sourceText = segment.text;
         if (delta) entry.buffer.append(delta);
-        if (entry.buffer.shouldFlush(now)) {
-          entry.buffer.flush(now);
-          updates[segment.id] = entry.buffer.getCommitted();
+        const shouldFlushBuffer = entry.buffer.shouldFlush(now);
+        if (shouldFlushBuffer) entry.buffer.flush(now);
+        if (shouldFlushBuffer || entry.visibleText.length < segment.text.length) {
+          const pending = segment.text.startsWith(entry.visibleText) ? segment.text.slice(entry.visibleText.length) : segment.text;
+          const revealSize = revealSizeForText(pending);
+          if (revealSize > 0) {
+            entry.visibleText = segment.text.startsWith(entry.visibleText)
+              ? `${entry.visibleText}${pending.slice(0, revealSize)}`
+              : pending.slice(0, revealSize);
+            updates[segment.id] = entry.visibleText;
+          }
         }
-        hasPending = hasPending || Boolean(entry.buffer.getPending());
+        hasPending = hasPending || entry.visibleText.length < segment.text.length || Boolean(entry.buffer.getPending());
       }
 
       if (Object.keys(updates).length > 0) {
@@ -202,6 +227,7 @@ function ConversationTimeline({ segments, visibleText, developerMode, pendingCon
 const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visibleText, developerMode, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation }: { segment: TimelineSegment; visibleText?: string; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string) => void; onApproveConfirmation?: (confirmationId: string) => void; onDenyConfirmation?: (confirmationId: string) => void; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean }) {
   if (segment.type === 'user_message') return <ChatBubble role="user" text={segment.text} />;
   if (segment.type === 'assistant_text') {
+    if (segment.streamKind === 'thinking' && !developerMode) return null;
     const displayText = segment.streaming ? visibleText ?? '' : segment.text;
     if (!displayText) return null;
     return <ChatBubble role="assistant" text={displayText} label={segment.streamKind === 'thinking' ? 'Thinking' : undefined} streaming={segment.streaming} stableMarkdown={segment.renderMode === 'markdown_stable'} subtle={segment.streamKind === 'thinking'} />;
@@ -225,7 +251,7 @@ const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visible
     );
   }
   return (
-    <div className="ml-10 rounded-md border border-wg-danger/30 bg-wg-danger/5 p-3 text-[12px] text-wg-danger">
+    <div className="rounded-md border border-wg-danger/30 bg-wg-danger/5 p-3 text-[12px] text-wg-danger">
       <div className="font-medium">{segment.title}</div>
       <div className="mt-1 text-wg-danger/80">{segment.detail}</div>
     </div>
@@ -234,12 +260,9 @@ const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visible
 
 function ChatBubble({ role, text, label, muted, streaming, stableMarkdown = true, subtle = false }: { role: 'user' | 'assistant'; text: string; label?: string; muted?: string; streaming?: boolean; stableMarkdown?: boolean; subtle?: boolean }) {
   return (
-    <div className="flex gap-4">
-      <div className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-bold shadow-sm ${role === 'user' ? 'bg-wg-bg-surface border border-wg-border-subtle text-wg-text-primary' : 'bg-gradient-to-b from-wg-honey/20 to-transparent border border-wg-honey/30 text-wg-honey'}`}>
-        {role === 'user' ? 'U' : 'W'}
-      </div>
-      <div className="min-w-0 flex-1 pt-0.5">
-        {label && <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-faint">{label}</div>}
+    <div className={role === 'user' ? 'rounded-md bg-wg-bg-surface/55 px-3 py-2' : 'px-1 py-0.5'}>
+      <div className="min-w-0">
+        <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-faint">{label ?? (role === 'user' ? 'You' : 'Waggle')}</div>
         {text ? (
           <div className={role === 'user' ? 'text-[13px] leading-relaxed text-wg-text-primary font-medium break-words' : subtle ? 'text-[12px] leading-relaxed text-wg-text-muted break-words' : 'text-[13px] leading-relaxed text-wg-text-secondary break-words'}>
             {stableMarkdown ? <MarkdownText text={text} /> : <StreamingText text={text} />}
@@ -256,7 +279,7 @@ function ChatBubble({ role, text, label, muted, streaming, stableMarkdown = true
 function InlineSummarySegment({ icon, title, detail, actionLabel, onAction }: { icon: 'diff' | 'file'; title: string; detail?: string; actionLabel?: string; onAction?: () => void }) {
   const Icon = icon === 'diff' ? GitPullRequest : FileText;
   return (
-    <div className="ml-10 rounded-md border border-wg-border-subtle bg-wg-bg-panel px-3 py-2 text-[12px]">
+    <div className="rounded-md border border-wg-border-subtle bg-wg-bg-panel px-3 py-2 text-[12px]">
       <div className="flex items-center gap-2">
         <Check size={13} className="text-wg-success" />
         <Icon size={14} className="text-wg-text-muted" />
@@ -307,11 +330,13 @@ function renderInlineMarkdown(text: string) {
 function ToolCallSegmentView({ segment, developerMode, onSelectTool, onReviewDiff }: { segment: ToolCallSegment; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string) => void }) {
   const [expanded, setExpanded] = useState(segment.status === 'failed' || segment.status === 'needs_approval');
   const isPatch = segment.toolName.toLowerCase().includes('patch') || segment.toolName.toLowerCase().includes('write');
+  const isShell = segment.toolName.toLowerCase().includes('shell') || segment.toolName.toLowerCase().includes('sh');
   const Icon = segment.toolName.toLowerCase().includes('shell') ? Terminal : isPatch ? GitPullRequest : FileText;
   const failure = segment.status === 'failed' ? toolFailureDetail(record({ output: { error: segment.summary } })) ?? segment.summary : undefined;
+  const outputPreviewContent = segment.outputPreview?.content ?? (isShell && segment.outputPreview ? 'No stdout reported.' : undefined);
 
   return (
-    <div className="ml-10">
+    <div>
       <div
         className={cn(
           'rounded-md border bg-wg-bg-panel transition-colors',
@@ -351,7 +376,7 @@ function ToolCallSegmentView({ segment, developerMode, onSelectTool, onReviewDif
           <div className="space-y-2 border-t border-wg-border-subtle px-3 py-3 text-[12px]">
             <p className={segment.status === 'failed' ? 'text-wg-danger' : 'text-wg-text-secondary'}>{failure ?? segment.summary}</p>
             {segment.inputPreview && <ToolPreviewBlock title={segment.inputPreview.label ?? 'Input'} content={segment.inputPreview.content} path={segment.inputPreview.path} lineCount={segment.inputPreview.lineCount} />}
-            {segment.outputPreview && <ToolPreviewBlock title={segment.outputPreview.label ?? 'Output'} content={segment.outputPreview.content} path={segment.outputPreview.path} lineCount={segment.outputPreview.lineCount} />}
+            {segment.outputPreview && <ToolPreviewBlock title={segment.outputPreview.label ?? 'Output'} content={outputPreviewContent} path={segment.outputPreview.path} lineCount={segment.outputPreview.lineCount} />}
             <div className="flex flex-wrap gap-2">
               {isPatch && (
                 <button type="button" onClick={() => onReviewDiff?.(segment.target)} className="rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-1 text-[11px] font-medium text-wg-text-secondary transition-colors hover:border-wg-border-default hover:text-wg-text-primary">
@@ -390,7 +415,7 @@ function ToolPreviewBlock({ title, content, path, lineCount }: { title: string; 
 
 function ApprovalSegmentView({ title, reason, target, reviewLabel, canApprove = true, approveDisabledReason = 'Required review is not ready yet.', onReview, onApprove, onDeny }: { title: string; reason: string; target?: string; reviewLabel: string; canApprove?: boolean; approveDisabledReason?: string; onReview?: () => void; onApprove?: () => void; onDeny?: () => void }) {
   return (
-    <div className="ml-10 rounded-md border border-wg-honey/30 bg-wg-bg-panel p-3">
+    <div className="rounded-md border border-wg-honey/30 bg-wg-bg-panel p-3">
         <div className="mb-1 text-[10px] font-semibold text-wg-honey">Action required</div>
       <div className="mb-1 flex items-center gap-2 text-[13px] font-medium text-wg-text-primary">
         <ShieldQuestion size={14} className="text-wg-honey" />

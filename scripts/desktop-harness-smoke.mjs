@@ -26,6 +26,7 @@ const state = {
   sessionRunRequests: [],
   projectRunRequests: [],
   currentSessionId: sessionId,
+  eventRequests: [],
 };
 
 function json(response, status, body) {
@@ -293,15 +294,23 @@ function createMockControlPlane() {
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}`) return json(response, 200, runView());
       if (request.method === 'POST' && pathname === `/waggle/v1/runs/${runId}/execute`) return json(response, 200, { runId, accepted: true });
       if (request.method === 'POST' && pathname === `/waggle/v1/runs/${runId}/cancel`) return json(response, 200, { runId, status: 'cancelled' });
-      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/events`) return json(response, 200, { events: runEvents() });
-      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/events:stream`) {
+      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/events`) {
+        state.eventRequests.push({ method: request.method, pathname, search: url.search, at: now() });
+        return json(response, 200, { events: runEvents() });
+      }
+      if (request.method === 'GET' && (pathname === `/waggle/v1/runs/${runId}/events:stream` || pathname === `/waggle/v1/runs/${runId}/events/stream`)) {
+        state.eventRequests.push({ method: request.method, pathname, search: url.search, at: now() });
         response.writeHead(200, {
           'access-control-allow-origin': '*',
           'cache-control': 'no-cache',
           connection: 'keep-alive',
           'content-type': 'text/event-stream; charset=utf-8',
         });
-        for (const event of runEvents()) response.write(`data: ${JSON.stringify(event)}\n\n`);
+        for (const event of runEvents()) {
+          response.write(`id: ${event.sequence}\n`);
+          response.write(`event: ${event.type}\n`);
+          response.write(`data: ${JSON.stringify(event)}\n\n`);
+        }
         response.end();
         return;
       }
@@ -485,9 +494,10 @@ async function driveHarness(cdp) {
   });
   await runUserFlowStep(['FE-RUN-01', 'FE-RUN-05', 'FE-RUN-06'], 'Start task from Workbench composer', async () => {
     await call(`await h.setTextarea('Explain this project and identify the key entry points. Then propose a minimal safe patch.'); await h.clickSelector('button[title="Start task"]'); return true;`);
+    await call(`await h.waitText('Explain this project and identify the key entry points', 12000); if (!location.href.includes('runId=')) throw new Error('Run route did not include runId: ' + location.href); return true;`);
   });
   await runUserFlowStep(['FE-CHAT-01', 'FE-CHAT-05', 'FE-APP-01'], 'Watch stream and approval request', async () => {
-    await call(`await h.waitText('Conversation', 20000); await h.waitText('I will inspect the project and use the governed workspace tools', 20000); await h.waitText('Action required', 20000); await h.waitText('${changedPath}', 20000); return true;`);
+    await call(`await h.waitText('I will inspect the project and use the governed workspace tools', 20000); await h.waitText('Action required', 20000); await h.waitText('${changedPath}', 20000); return true;`);
     await call(`const text = h.textOf(); const phrase = 'I will inspect the project and use the governed workspace tools'; const count = text.split(phrase).length - 1; if (count !== 1) throw new Error('Assistant streaming text repeated full partial content: ' + count + ' -- ' + text.slice(0, 2000)); return true;`);
     await call(`for (let i = 0; i < 12; i += 1) { const text = h.textOf(); if (text.includes('Composing')) throw new Error('Synthetic Composing bubble appeared in conversation: ' + text.slice(0, 2000)); const thinkingIndex = text.indexOf('Thinking'); const answerIndex = text.indexOf('I will inspect the project'); if (thinkingIndex >= 0 && answerIndex >= 0 && thinkingIndex > answerIndex) throw new Error('Thinking appeared after assistant answer: ' + text.slice(0, 2000)); await new Promise((resolve) => setTimeout(resolve, 100)); } return true;`);
   });
@@ -501,7 +511,7 @@ async function driveHarness(cdp) {
     await call(`await h.clickText('Changes'); await h.waitText('${changedPath}', 12000); await h.clickText('${changedPath}'); await h.waitText('Copy path', 12000); return true;`);
   });
   await runUserFlowStep(['FE-DEV-02', 'FE-DEV-03', 'FE-DEV-04', 'FE-DEV-05'], 'Enable Developer Mode and inspect governance records', async () => {
-    await call(`await h.clickText('DEV'); await h.waitText('Permissions & Scope', 12000); await h.clickText('Permissions & Scope'); await h.waitText('RunPermissionBoundary', 12000); return true;`);
+    await call(`await h.clickSelector('button[title="Developer Mode"]'); await h.waitText('Permissions & Scope', 12000); await h.clickText('Permissions & Scope'); await h.waitText('RunPermissionBoundary', 12000); return true;`);
   });
   await runUserFlowStep(['FE-SET-02'], 'Open Connection and Runtime diagnostics', async () => {
     await call(`await h.clickSelector('button[title="Diagnostics"]'); await h.waitText('Connection & Runtime', 12000); await h.waitText('Harness provider surface', 12000).catch(() => true); return true;`);
@@ -552,6 +562,9 @@ async function main() {
     }
     if (state.sessionRunRequests.length !== 1 || state.projectRunRequests.length !== 0) {
       throw new Error(`Expected one session-scoped run and no project-scoped runs. sessionRuns=${state.sessionRunRequests.length} projectRuns=${state.projectRunRequests.length}`);
+    }
+    if (!state.eventRequests.some((entry) => String(entry.pathname).includes('events:stream') || String(entry.pathname).includes('events/stream'))) {
+      throw new Error(`Expected Desktop to consume the public RunEvent stream. eventRequests=${JSON.stringify(state.eventRequests)}`);
     }
     const modelRequest = state.sessionRunRequests[0]?.modelRequest;
     if (modelRequest?.providerId !== 'zai' || modelRequest?.modelId !== 'glm-5.1') {

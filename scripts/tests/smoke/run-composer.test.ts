@@ -740,11 +740,12 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /requestAnimationFrame/);
   assert.match(runConsole, /streamRun\(runId, \{ afterSequence: 0/);
   assert.match(runConsole, /hasTerminalRunEvent/);
-  assert.match(runtimeConnection, /createRunEventClient/);
-  assert.match(runtimeConnection, /streamRunEvents\(runId, \{ fromSequence: options\?\.afterSequence/);
-  assert.match(runtimeConnection, /pollingFallback: true/);
-  assert.match(runtimeConnection, /toClientRunEventFromRunEvent/);
-  assert.doesNotMatch(runtimeConnection, /parseSseFrame/);
+  assert.match(runtimeConnection, /events:stream/);
+  assert.match(runtimeConnection, /events\/stream/);
+  assert.match(runtimeConnection, /fromSequence/);
+  assert.match(runtimeConnection, /streamRunEventsFromSse/);
+  assert.match(runtimeConnection, /replayRunEvents/);
+  assert.match(runtimeConnection, /text\/event-stream/);
   assert.doesNotMatch(runtimeConnection, /streamRunRobust/);
   assert.match(runConsole, /firstNonEmpty\(localRunId, routeRunId/);
   assert.match(runConsole, /pollMissingEvents/);

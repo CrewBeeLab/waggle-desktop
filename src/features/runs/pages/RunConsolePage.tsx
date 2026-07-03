@@ -13,7 +13,7 @@ import { ChatStream } from '@/features/runs/components/ChatStream';
 import type { ChatMessage } from '@/features/runs/components/ChatStream';
 import { ToolCallCard } from '@/features/runs/components/ToolCallCard';
 import { describeComposerSendError, describeLiveRunError, type RunErrorNotice } from '@/features/runs/run-error-view-model';
-import { deriveRunLoopSummary, taskStatusLabel } from '@/features/runs/run-view-model';
+import { deriveRunLoopSummary } from '@/features/runs/run-view-model';
 import { demoRunContext } from '@/shared/fixtures/demo-workspace';
 import { extractLatestRunId } from '@/shared/waggle/runtime-projections';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
@@ -431,7 +431,7 @@ export function RunConsolePage() {
           </div>
           <div className="mt-0.5 text-xs text-wg-text-muted">
             {modelLabel}
-            <span className="ml-2 text-wg-text-faint">{liveRunState ? `${liveRunState.lastSequence} updates` : isFixture ? packageLabel : 'Waiting for events'}</span>
+            <span className="ml-2 text-wg-text-faint">{liveRunState ? runLoopSummary.detail : isFixture ? packageLabel : 'Ready'}</span>
             {developerMode && <span className="ml-2 font-mono text-wg-text-faint">run {runId}</span>}
           </div>
         </div>
@@ -463,27 +463,21 @@ export function RunConsolePage() {
         </div>
       )}
 
-      <div className="flex-1 space-y-6 overflow-y-auto scroll-smooth p-6">
+      <div className="flex-1 space-y-6 overflow-y-auto scroll-smooth px-6 py-5">
         {hasConversation ? (
-          <div className="mx-auto w-full max-w-4xl space-y-3">
-            <div className="rounded-md border border-wg-border-subtle bg-wg-bg-surface p-4">
-              <div className="mb-4 flex items-center justify-between">
-                <div className="text-[12px] font-medium text-wg-text-primary">Conversation</div>
-                <span className="text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">{liveRunState ? runLoopSummary.label : taskStatusLabel(liveRunState?.status)}</span>
-              </div>
-              <ChatStream
-                events={liveRunState?.events ?? []}
-                messages={visibleMessages}
-                developerMode={developerMode}
-                streaming={runIsActive || creatingRun}
-                pendingConfirmations={liveRunState?.pendingConfirmations ?? []}
-                onSelectTool={selectToolCall}
-                onReviewDiff={reviewDiff}
-                onApproveConfirmation={(id) => void decideLiveApproval(id, 'approve')}
-                onDenyConfirmation={(id) => void decideLiveApproval(id, 'deny')}
-                canApproveConfirmation={canApproveConfirmation}
-              />
-            </div>
+          <div className="mx-auto w-full max-w-4xl">
+            <ChatStream
+              events={liveRunState?.events ?? []}
+              messages={visibleMessages}
+              developerMode={developerMode}
+              streaming={runIsActive || creatingRun}
+              pendingConfirmations={liveRunState?.pendingConfirmations ?? []}
+              onSelectTool={selectToolCall}
+              onReviewDiff={reviewDiff}
+              onApproveConfirmation={(id) => void decideLiveApproval(id, 'approve')}
+              onDenyConfirmation={(id) => void decideLiveApproval(id, 'deny')}
+              canApproveConfirmation={canApproveConfirmation}
+            />
           </div>
         ) : isFixture ? (
           <>

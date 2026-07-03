@@ -264,7 +264,7 @@ async function main() {
     const runId = run.id ?? run.runId;
     await call(`
       window.location.hash = ${JSON.stringify(`#/workbench/${createdProjectId}/session/${sessionId}?runId=${runId}`)};
-      await h.waitText('Conversation', 30000);
+      await h.waitText(${JSON.stringify(task.slice(0, 72))}, 30000);
       return true;
     `, 45000);
 

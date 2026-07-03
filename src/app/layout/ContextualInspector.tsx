@@ -367,8 +367,8 @@ export function ContextualInspector() {
                   </div>
                 )}
                 <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-sm text-wg-text-muted">
-                  {selectedObject.type === 'none' && 'Select a session, file, change, approval, or activity item to inspect.'}
-                  {selectedObject.type === 'project' && 'Select an item in Sessions, Project Files, Changes, or the conversation to inspect it.'}
+                  {selectedObject.type === 'none' && 'Select a file, diff, approval, or tool call to inspect.'}
+                  {selectedObject.type === 'project' && 'Select a file, diff, approval, or tool call to inspect.'}
                   {selectedObject.type === 'session' && 'This session is ready for messages. Use the composer in the center panel to continue.'}
                   {selectedObject.type === 'run' && 'Current task activity appears here when Waggle reports events or asks for approval.'}
                   {selectedObject.type === 'toolCall' && !selectedToolDetail && 'Operation details are summarized in the conversation. Developer Mode can show raw activity records.'}
@@ -376,9 +376,9 @@ export function ContextualInspector() {
                   {selectedObject.type === 'boundary' && 'Permission details are available in Developer Mode.'}
                   {selectedObject.type === 'traceEvent' && 'Activity log details are available in Developer Mode.'}
                 </div>
-                <div className="rounded border border-wg-border-subtle bg-wg-bg-app p-3 text-xs leading-relaxed text-wg-text-muted">
+                {developerMode && <div className="rounded border border-wg-border-subtle bg-wg-bg-app p-3 text-xs leading-relaxed text-wg-text-muted">
                   Default Inspector tabs stay task-focused. Provider surfaces, permission boundaries, raw events, and audit records are available only when Developer Mode is enabled.
-                </div>
+                </div>}
               </div>
             )}
           </div>

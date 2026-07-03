@@ -45,6 +45,7 @@ import {
   mapProject,
   mapSession,
   resolveAgentPackageIdForSession,
+  titleFromFirstUserMessage,
   toRunModelReasoningEffort,
 } from '@/shared/waggle/runtime-projections';
 
@@ -426,7 +427,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       const sessions = await Promise.all(openSessions.map(async (session) => {
         const runs = await get().client.sdk.sessions.runs(session.sessionId).catch(() => undefined);
         const sessionId = session.sessionId || session.id;
-        return mapSession(session, extractLatestRunId(runs) ?? currentRunIds.get(sessionId));
+        return mapSession(session, extractLatestRunId(runs) ?? currentRunIds.get(sessionId), projectId);
       }));
       set((state) => {
         const latestRunIds = new Map(state.sessions.map((session) => [session.id, session.runId]));
@@ -666,7 +667,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     const sessionAgentPackageId = resolveAgentPackageIdForSession(get().agentPackages, options?.agentPackageId);
 
     if (!sessionId && sessionAgentPackageId) {
-      const sessionTitle = /^[\d\W_]{1,3}$/.test(taskInput) ? 'New Session' : taskInput.slice(0, 80);
+      const sessionTitle = titleFromFirstUserMessage(taskInput);
       sessionId = await get().createProjectSession(projectId, { agentPackageId: sessionAgentPackageId, agentId: options?.agentId, title: sessionTitle });
     }
 

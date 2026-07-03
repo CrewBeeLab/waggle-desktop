@@ -13,7 +13,8 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(projectFilesPane, /Doctor/);
   assert.match(projectFilesPane, /Developer/);
   assert.match(projectFilesPane, /New Session/);
-  assert.match(projectFilesPane, /createProjectSession/);
+  assert.match(projectFilesPane, /draft=1/);
+  assert.doesNotMatch(projectFilesPane, /createProjectSession/);
   assert.match(projectFilesPane, /updateProjectSessionTitle/);
   assert.match(projectFilesPane, /archiveProjectSession/);
   assert.match(projectFilesPane, /Search files/);
@@ -24,8 +25,8 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(projectFilesPane, /setActiveInspectorTab\(hasChange \? 'changes' : 'details'\)/);
   assert.match(projectFilesPane, /setDiagnosticsOpen/);
   assert.match(projectFilesPane, /toggleDeveloperMode/);
-  assert.doesNotMatch(projectFilesPane, /sessionStatusLabel/);
-  assert.doesNotMatch(projectFilesPane, /sessionStatusDotClass/);
+  assert.match(projectFilesPane, /sessionStatusLabel/);
+  assert.match(projectFilesPane, /sessionStatusDotClass/);
   assert.doesNotMatch(projectFilesPane, /Teams \/ Agents/);
   assert.doesNotMatch(projectFilesPane, /Explorer/);
   assert.doesNotMatch(projectFilesPane, /demoSessions|demoFiles/);
@@ -55,9 +56,10 @@ export const verifyWorkbenchShellSmoke = async () => {
 
   const topCommandBar = await readProjectFile('src/app/layout/TopCommandBar.tsx');
   assert.match(topCommandBar, /sessions\.find/);
-  assert.doesNotMatch(topCommandBar, /sessionStatusLabel/);
+  assert.match(topCommandBar, /sessionStatusLabel/);
   assert.match(topCommandBar, /New Session/);
-  assert.match(topCommandBar, /createProjectSession/);
+  assert.match(topCommandBar, /draft=1/);
+  assert.doesNotMatch(topCommandBar, /createProjectSession/);
   assert.match(topCommandBar, /updateProjectSessionTitle/);
   assert.match(topCommandBar, /Rename/);
   assert.match(topCommandBar, /Archive/);
@@ -65,9 +67,9 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(topCommandBar, /setConnectControlPlaneOpen/);
   assert.match(topCommandBar, /Disconnected/);
   assert.match(topCommandBar, /Command palette is coming soon/);
-  assert.doesNotMatch(topCommandBar, /Code2/);
+  assert.match(topCommandBar, /Code2/);
   assert.doesNotMatch(topCommandBar, /ModelSelectorPopover/);
-  assert.match(topCommandBar, />\s*DEV\s*</);
+  assert.doesNotMatch(topCommandBar, />\s*DEV\s*</);
   assert.doesNotMatch(topCommandBar, /Attention/);
   assert.doesNotMatch(topCommandBar, /pending/);
   assert.doesNotMatch(topCommandBar, /session\.status\} ·/);

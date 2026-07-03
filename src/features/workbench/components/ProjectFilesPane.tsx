@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { Activity, Braces, ChevronDown, ChevronRight, Code2, Download, FileText, Files, GitPullRequest, MessageSquare, Plus, RefreshCcw, Search, Settings, ShieldQuestion, Wrench } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useUIStore, type SidebarTab } from '@/app/state/ui-store';
+import { sessionStatusDotClass, sessionStatusLabel } from '@/features/workbench/session-view-model';
 import { cn } from '@/shared/lib/cn';
+import { compareSessionsByRecentActivity } from '@/shared/waggle/runtime-projections';
 import { useWaggleRuntimeStore, type RuntimeSession } from '@/shared/waggle/runtime-store';
 
 const sidebarTabs: Array<{ id: SidebarTab; label: string; icon: typeof MessageSquare; developerOnly?: boolean }> = [
@@ -43,7 +45,6 @@ export function ProjectFilesPane() {
   const bootstrap = useWaggleRuntimeStore((state) => state.bootstrap);
   const capabilities = useWaggleRuntimeStore((state) => state.capabilities);
   const doctor = useWaggleRuntimeStore((state) => state.doctor);
-  const createProjectSession = useWaggleRuntimeStore((state) => state.createProjectSession);
   const updateProjectSessionTitle = useWaggleRuntimeStore((state) => state.updateProjectSessionTitle);
   const archiveProjectSession = useWaggleRuntimeStore((state) => state.archiveProjectSession);
   const refreshProjectSessions = useWaggleRuntimeStore((state) => state.refreshProjectSessions);
@@ -71,7 +72,10 @@ export function ProjectFilesPane() {
   const activeActivity = sidebarTabs.find((tab) => tab.id === activeSidebarTab);
   const searchEnabled = activeSidebarTab === 'sessions' || activeSidebarTab === 'files' || activeSidebarTab === 'changes';
   const changedPaths = useMemo(() => new Set(projectChanges.changes.map((change) => change.path)), [projectChanges.changes]);
-  const visibleSessions = sessions.filter((session) => !normalizedQuery || session.title.toLowerCase().includes(normalizedQuery));
+  const visibleSessions = sessions
+    .filter((session) => !normalizedQuery || session.title.toLowerCase().includes(normalizedQuery) || session.lastMessagePreview?.toLowerCase().includes(normalizedQuery))
+    .slice()
+    .sort(compareSessionsByRecentActivity);
   const visibleFiles = projectFiles.nodes.filter((file) => !normalizedQuery || file.path.toLowerCase().includes(normalizedQuery) || file.label.toLowerCase().includes(normalizedQuery));
   const visibleChanges = projectChanges.changes.filter((change) => !normalizedQuery || change.path.toLowerCase().includes(normalizedQuery) || change.summary.toLowerCase().includes(normalizedQuery));
 
@@ -105,14 +109,9 @@ export function ProjectFilesPane() {
   const newSession = async () => {
     if (!projectId) return;
     setSessionError(null);
-    try {
-      const sessionId = await createProjectSession(projectId, { title: 'Untitled Session' });
-      setSelectedObject({ type: 'session', projectId, sessionId });
-      setActiveSidebarTab('sessions');
-      navigate(`/workbench/${projectId}/session/${sessionId}`);
-    } catch (error) {
-      setSessionError(error instanceof Error ? error.message : 'Unable to create session.');
-    }
+    setSelectedObject({ type: 'project', projectId });
+    setActiveSidebarTab('sessions');
+    navigate(`/workbench/${projectId}?draft=1`);
   };
 
   const renameSession = async (session: RuntimeSession) => {
@@ -241,9 +240,15 @@ export function ProjectFilesPane() {
             ) : (
               <div className="space-y-0.5 p-2">
                 {visibleSessions.map((session) => (
-                  <div key={session.id} className={cn('group flex w-full items-center justify-between rounded-md px-3 py-2 text-left transition-colors cursor-pointer hover:bg-wg-bg-surface', selectedSessionId === session.id && 'bg-wg-bg-surface')} onClick={() => openSession(session)}>
-                    <div className="flex items-center min-w-0 flex-1">
-                      <span className={cn('truncate text-[13px]', selectedSessionId === session.id ? 'font-medium text-wg-text-primary' : 'text-wg-text-secondary group-hover:text-wg-text-primary')}>{session.title}</span>
+                  <div key={session.id} className={cn('group flex w-full items-start justify-between gap-2 rounded-md px-3 py-2 text-left transition-colors cursor-pointer hover:bg-wg-bg-surface', selectedSessionId === session.id && 'bg-wg-bg-surface')} onClick={() => openSession(session)}>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', sessionStatusDotClass(session))} />
+                        <span className={cn('truncate text-[13px]', selectedSessionId === session.id ? 'font-medium text-wg-text-primary' : 'text-wg-text-secondary group-hover:text-wg-text-primary')}>{session.title}</span>
+                      </div>
+                      <div className="mt-1 truncate pl-3.5 text-[11px] text-wg-text-muted">
+                        {sessionStatusLabel(session)} · {session.lastMessagePreview || relativeSessionTime(session.updatedAt)}
+                      </div>
                     </div>
                     <div className="flex shrink-0 items-center opacity-0 group-hover:opacity-100 transition-opacity gap-1">
                       <button type="button" onClick={(event) => { event.stopPropagation(); void renameSession(session); }} className="rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint hover:text-wg-text-primary transition-colors" title="Rename Session">
@@ -359,4 +364,17 @@ export function ProjectFilesPane() {
     </aside>
     </div>
   );
+}
+
+function relativeSessionTime(value: string) {
+  const time = new Date(value).getTime();
+  if (!Number.isFinite(time)) return 'recently';
+  const seconds = Math.max(1, Math.floor((Date.now() - time) / 1000));
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
 }

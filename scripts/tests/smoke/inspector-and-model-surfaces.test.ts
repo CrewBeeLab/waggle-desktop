@@ -74,13 +74,15 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(modelProviderCatalog, /control-plane-default/);
 
   const composerSelectors = await readProjectFile('src/features/runs/components/ComposerSelectors.tsx');
-  assert.match(composerSelectors, /Default built-in agent/);
+  assert.match(composerSelectors, /Default assistant/);
   assert.match(composerSelectors, /serverDefaultAgentValue/);
-  assert.match(composerSelectors, /Project AgentPackages/);
+  assert.match(composerSelectors, /ComposerPicker/);
+  assert.match(composerSelectors, /group: agentPackage\.origin === 'sdk' \? 'Project'/);
   assert.match(composerSelectors, /agentPackageId:/);
   assert.match(composerSelectors, /canStartRuns/);
-  assert.match(composerSelectors, /not runnable/);
+  assert.match(composerSelectors, /Not runnable/);
   assert.match(composerSelectors, /ReasoningEffort/);
   assert.match(composerSelectors, /ModelSelectorPopover/);
+  assert.doesNotMatch(composerSelectors, /<select/);
   assert.doesNotMatch(composerSelectors, /Codebase Explorer/);
 };

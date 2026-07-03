@@ -136,23 +136,48 @@ export const extractLatestRunId = (value: unknown): string | undefined => {
   return latest ? jsonString(latest.runId, jsonString(latest.id)) || undefined : undefined;
 };
 
-const formatSessionTimestamp = (value?: string) => {
-  if (!value) return 'Session';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'Session';
-  return `Session ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
-};
-
-const cleanSessionTitle = (title: string | undefined, updatedAt?: string) => {
+const cleanSessionTitle = (title: string | undefined) => {
   const normalized = title?.replace(/\s+/g, ' ').trim();
-  if (!normalized || /^[\d\W_]{1,3}$/.test(normalized)) return formatSessionTimestamp(updatedAt);
+  if (!normalized || /^[\d\W_]{1,3}$/.test(normalized)) return 'Untitled Session';
   return normalized.length > 80 ? `${normalized.slice(0, 77)}…` : normalized;
 };
 
-export const mapSession = (session: PublicProjectSessionView, runId?: string): RuntimeSession => ({
+export const compareSessionsByRecentActivity = (left: Pick<RuntimeSession, 'updatedAt'>, right: Pick<RuntimeSession, 'updatedAt'>) => {
+  const leftTime = new Date(left.updatedAt).getTime();
+  const rightTime = new Date(right.updatedAt).getTime();
+  return (Number.isFinite(rightTime) ? rightTime : 0) - (Number.isFinite(leftTime) ? leftTime : 0);
+};
+
+export const latestSessionForProject = (sessions: RuntimeSession[], projectId?: string) => sessions
+  .filter((session) => !projectId || session.projectId === projectId)
+  .slice()
+  .sort(compareSessionsByRecentActivity)[0];
+
+export const titleFromFirstUserMessage = (input: string) => {
+  const normalized = input
+    .replace(/\s+/g, ' ')
+    .replace(/^@\S+\s+/, '')
+    .replace(/^(please|pls|can you|could you|请|帮我|麻烦|帮忙)\s*/i, '')
+    .trim();
+  if (!normalized) return 'Untitled Session';
+  if (/(^|\s)(sh|shell|bash)(\s|$)/i.test(normalized) && /(test|测试|verify|验证)/i.test(normalized)) {
+    return /[\u4e00-\u9fff]/.test(normalized) ? '测试 sh 命令' : 'Test shell command';
+  }
+  const firstClause = normalized.split(/[。！？.!?\n]/)[0]?.trim() || normalized;
+  const withoutCommandNoise = firstClause
+    .replace(/^use the\s+/i, '')
+    .replace(/\b(after|then)\b.+$/i, '')
+    .replace(/\brun:\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const title = withoutCommandNoise || firstClause;
+  return title.length > 42 ? `${title.slice(0, 39)}...` : title;
+};
+
+export const mapSession = (session: PublicProjectSessionView, runId?: string, fallbackProjectId?: string): RuntimeSession => ({
   id: session.sessionId || session.id,
-  projectId: session.projectId ?? 'project',
-  title: cleanSessionTitle(jsonString(session.metadata?.title) || undefined, session.updatedAt),
+  projectId: session.projectId ?? fallbackProjectId ?? 'project',
+  title: cleanSessionTitle(jsonString(session.metadata?.title) || undefined),
   status: normalizeSessionStatus(session.status),
   agentPackageId: session.packageRef.id,
   pendingActions: 0,

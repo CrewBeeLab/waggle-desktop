@@ -47,19 +47,19 @@ export const deriveRunLoopSummary = (state: RunViewState | null, options: { disc
   const actionCount = state.pendingConfirmations.length;
   const latestTypes = eventTypes.slice(-8);
 
-  if (state.failed || eventTypes.includes('run.failed')) return { label: 'Failed', detail: `${state.lastSequence} updates recorded.`, chips: ['Open activity'] };
+  if (state.failed || eventTypes.includes('run.failed')) return { label: 'Failed', detail: 'The run stopped with an error.', chips: ['Open activity'] };
   if (failedToolCount > 0) return { label: 'Tool failed', detail: `${failedToolCount} tool failure${failedToolCount === 1 ? '' : 's'} recorded.`, chips: ['Open activity', 'Check tool result'] };
-  if (state.completed || hasTerminalEvent) return { label: sdkStrip.phase === 'done' ? sdkStrip.label : 'Done', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Evidence ready', 'Review changes'].slice(0, 3) };
+  if (state.completed || hasTerminalEvent) return { label: sdkStrip.phase === 'done' ? sdkStrip.label : 'Done', detail: toolCount > 0 ? `${Math.ceil(toolCount / 2)} tools used.` : 'Response complete.', chips: ['Evidence ready', 'Review changes'].slice(0, 3) };
   if (actionCount > 0 || String(state.status).toLowerCase().includes('confirmation')) {
     return { label: sdkStrip.phase === 'waiting_for_approval' ? 'Waiting for your approval' : 'Waiting for your approval', detail: sdkStrip.detail ?? 'Review the requested action before the agent continues.', chips: ['Review diff', `${actionCount || 1} action required`] };
   }
-  if (latestTypes.some((type) => type.includes('artifact'))) return { label: 'Writing artifacts', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Artifact updated'] };
-  if (latestTypes.some((type) => type.includes('patch') || type.includes('write'))) return { label: 'Applying changes', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Preparing patch'] };
-  if (latestTypes.some((type) => type.includes('tool'))) return { label: 'Using tools', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Tool allowed', 'Observing result'] };
-  if (latestTypes.some((type) => type.includes('message') || type.includes('delta'))) return { label: 'Thinking', detail: `${state.lastSequence} updates recorded.`, chips: ['Generating response'] };
+  if (latestTypes.some((type) => type.includes('artifact'))) return { label: 'Writing artifacts', detail: 'Saving generated output.', chips: ['Artifact updated'] };
+  if (latestTypes.some((type) => type.includes('patch') || type.includes('write'))) return { label: 'Applying changes', detail: 'Preparing file changes.', chips: ['Preparing patch'] };
+  if (latestTypes.some((type) => type.includes('tool'))) return { label: 'Using tools', detail: 'Waiting for tool results.', chips: ['Tool allowed', 'Observing result'] };
+  if (latestTypes.some((type) => type.includes('message') || type.includes('delta'))) return { label: 'Thinking', detail: 'Generating response.', chips: ['Generating response'] };
   if (latestTypes.some((type) => type.includes('boundary') || type.includes('provider') || type.includes('context'))) return { label: 'Preparing context', detail: 'Resolving scope and runtime context.', chips: ['Context ready', 'Policy checked'] };
 
-  return { label: sdkStrip.phase === 'idle' ? 'Running' : sdkStrip.label, detail: sdkStrip.detail ?? `${state.lastSequence} updates recorded.`, chips: toolCount > 0 ? [`${toolCount} tools used`] : ['Worker active'] };
+  return { label: sdkStrip.phase === 'idle' ? 'Running' : sdkStrip.label, detail: sdkStrip.detail ?? 'Agent is working.', chips: toolCount > 0 ? [`${Math.ceil(toolCount / 2)} tools used`] : ['Worker active'] };
 };
 
 const toRunEvent = (event: Extract<RunViewState['events'][number], { kind: 'run_event' }>): RunEvent => {
