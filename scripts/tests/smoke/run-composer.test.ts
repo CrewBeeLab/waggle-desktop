@@ -266,6 +266,110 @@ const verifyTimelineInterleavingSmoke = () => {
   assert.equal(assistantSegments.at(-1)?.streaming, false);
 };
 
+const verifyLargeDeltaTimelineSmoke = () => {
+  const events = Array.from({ length: 1000 }, (_, index) => ({
+    kind: 'run_event',
+    id: `event_large_delta_${index + 1}`,
+    runId: 'run_large_delta_smoke',
+    sequence: index + 1,
+    type: 'message.delta',
+    timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, 0, index)).toISOString(),
+    payload: { assistantMessageEvent: { type: 'text_delta', delta: index % 2 === 0 ? '中' : 'a' } },
+  })) as unknown as RunViewState['events'];
+
+  const timeline = buildTimelineSegments(events, [], false, true);
+  const assistantSegments = timeline.filter((segment) => segment.type === 'assistant_text');
+  assert.equal(assistantSegments.length, 1);
+  assert.equal(assistantSegments[0]?.text.length, 1000);
+  assert.doesNotMatch(assistantSegments[0]?.text ?? '', /undefined/);
+};
+
+const verifyOutOfOrderDuplicateTimelineSmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_reorder_delta_2',
+      runId: 'run_reorder_smoke',
+      sequence: 2,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.002Z',
+      payload: { assistantMessageEvent: { type: 'text_delta', delta: 'second' } },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_reorder_delta_1',
+      runId: 'run_reorder_smoke',
+      sequence: 1,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.001Z',
+      payload: { assistantMessageEvent: { type: 'text_delta', delta: 'first ' } },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_reorder_duplicate',
+      runId: 'run_reorder_smoke',
+      sequence: 1,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.001Z',
+      payload: { assistantMessageEvent: { type: 'text_delta', delta: 'duplicate ' } },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const timeline = buildTimelineSegments(events, [], false, true);
+  const assistant = timeline.find((segment) => segment.type === 'assistant_text');
+  assert.equal(assistant?.text, 'first second');
+  assert.doesNotMatch(assistant?.text ?? '', /duplicate/);
+};
+
+const verifyApprovalDiffArtifactTimelineSmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_patch_started',
+      runId: 'run_approval_diff_smoke',
+      sequence: 1,
+      type: 'tool.call.started',
+      timestamp: '2026-01-01T00:00:00.001Z',
+      payload: { toolCallId: 'call_patch', toolName: 'workspace.patch', input: { path: 'src/app.ts' } },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_diff_created',
+      runId: 'run_approval_diff_smoke',
+      sequence: 2,
+      type: 'diff.created',
+      timestamp: '2026-01-01T00:00:00.002Z',
+      payload: { diffId: 'diff_1', toolCallId: 'call_patch', summary: 'Prepared file change', changedFiles: [{ path: 'src/app.ts', additions: 3, deletions: 1 }] },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_confirmation_required',
+      runId: 'run_approval_diff_smoke',
+      sequence: 3,
+      type: 'confirmation.required',
+      timestamp: '2026-01-01T00:00:00.003Z',
+      payload: { confirmationId: 'conf_1', toolCallId: 'call_patch', title: 'Approve file modification?', reason: 'Review the diff before approving.', diffRef: { diffId: 'diff_1', path: 'src/app.ts' } },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_artifact_created',
+      runId: 'run_approval_diff_smoke',
+      sequence: 4,
+      type: 'artifact.created',
+      timestamp: '2026-01-01T00:00:00.004Z',
+      payload: { artifactId: 'art_1', title: 'Created file', path: 'artifacts/test_write.txt' },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const timeline = buildTimelineSegments(events, [], false, true);
+  assert.deepEqual(timeline.map((segment) => segment.type), ['tool_call', 'diff_summary', 'approval', 'artifact']);
+  const approval = timeline.find((segment) => segment.type === 'approval');
+  assert.equal(approval?.requiredReview, 'diff');
+  assert.ok(approval?.actions.includes('approve_once'));
+  const diff = timeline.find((segment) => segment.type === 'diff_summary');
+  assert.equal(diff?.changedFiles[0], 'src/app.ts +3 -1');
+};
+
 const verifyHistoricalMessagesDoNotHideNewRunSmoke = () => {
   const events = [
     {
@@ -557,6 +661,9 @@ export const verifyRunComposerSmoke = async () => {
   verifyLegacyPartialDeltaStreamingSmoke();
   verifyToolFailureSmoke();
   verifyTimelineInterleavingSmoke();
+  verifyLargeDeltaTimelineSmoke();
+  verifyOutOfOrderDuplicateTimelineSmoke();
+  verifyApprovalDiffArtifactTimelineSmoke();
   verifyHistoricalMessagesDoNotHideNewRunSmoke();
   verifyFinalSessionMessageKeepsThinkingWithoutPendingSmoke();
   verifyCompletedMessageDoesNotMixThinkingIntoAnswerSmoke();
@@ -573,6 +680,7 @@ export const verifyRunComposerSmoke = async () => {
   const composerRunRequest = await readProjectFile('src/features/runs/composer-run-request.ts');
   const chatStream = await readProjectFile('src/features/runs/components/ChatStream.tsx');
   const timelineSegments = await readProjectFile('src/features/runs/timeline-segments.ts');
+  const runtimeConnection = await readProjectFile('src/shared/waggle/runtime-connection.ts');
   const runtimeStore = await readProjectFile('src/shared/waggle/runtime-store.ts');
   assert.match(runConsole, /pendingConfirmations/);
   assert.match(runConsole, /streamRun/);
@@ -580,6 +688,8 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /decidePendingAction/);
   assert.match(runConsole, /deriveRunLoopSummary/);
   assert.match(runViewModel, /deriveRunLoopSummary/);
+  assert.match(runViewModel, /reduceRunLoopStripEvent/);
+  assert.match(runViewModel, /createRunLoopStripState/);
   assert.match(runViewModel, /Waiting for your approval/);
   assert.match(runViewModel, /confirmationToolName/);
   assert.match(chatStream, /assistantTextFromEvent/);
@@ -593,14 +703,16 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(chatStream, /ToolCallSegmentView/);
   assert.match(chatStream, /requestAnimationFrame/);
   assert.match(chatStream, /visibleText \?\? ''/);
-  assert.match(chatStream, /flushBufferedChunk/);
+  assert.match(chatStream, /new AssistantTextStreamBuffer/);
+  assert.match(chatStream, /\.shouldFlush\(now\)/);
+  assert.match(chatStream, /\.getPending\(\)/);
   assert.doesNotMatch(chatStream, /Composing/);
   assert.match(chatStream, /canApproveConfirmation/);
   assert.match(chatStream, /approveDisabledReason/);
   assert.match(timelineSegments, /AssistantTextStreamBuffer/);
   assert.match(timelineSegments, /buildTimelineSegments/);
   assert.match(timelineSegments, /isNonAssistantMessageEvent/);
-  assert.doesNotMatch(timelineSegments, /OrderedRunEventQueue/);
+  assert.match(timelineSegments, /OrderedRunEventQueue/);
   assert.match(timelineSegments, /reduceTimelineEvent/);
   assert.match(timelineSegments, /buildToolSegmentView/);
   assert.match(timelineSegments, /ToolCallPublicView/);
@@ -628,6 +740,12 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /requestAnimationFrame/);
   assert.match(runConsole, /streamRun\(runId, \{ afterSequence: 0/);
   assert.match(runConsole, /hasTerminalRunEvent/);
+  assert.match(runtimeConnection, /createRunEventClient/);
+  assert.match(runtimeConnection, /streamRunEvents\(runId, \{ fromSequence: options\?\.afterSequence/);
+  assert.match(runtimeConnection, /pollingFallback: true/);
+  assert.match(runtimeConnection, /toClientRunEventFromRunEvent/);
+  assert.doesNotMatch(runtimeConnection, /parseSseFrame/);
+  assert.doesNotMatch(runtimeConnection, /streamRunRobust/);
   assert.match(runConsole, /firstNonEmpty\(localRunId, routeRunId/);
   assert.match(runConsole, /pollMissingEvents/);
   assert.match(runConsole, /recoverLatestRun/);

@@ -135,8 +135,8 @@ function DiagnosticsDrawer() {
     },
     {
       title: 'Default filesystem',
-      description: 'waggle.filesystem resolves process_local or managed_workspace bindings; local folder Projects require the Control Plane or sidecar to directly see the selected machine path.',
-      keywords: ['filesystem', 'process_local', 'managed_workspace', 'desktop_local', 'fileSystemBinding'.toLowerCase()],
+      description: 'waggle.filesystem resolves host_local or sandbox_virtual bindings; local folder Projects require the Control Plane or sidecar to directly see the selected machine path.',
+      keywords: ['filesystem', 'host_local', 'sandbox_virtual', 'desktop_local', 'fileSystemBinding'.toLowerCase()],
     },
     {
       title: 'Capability bindings',

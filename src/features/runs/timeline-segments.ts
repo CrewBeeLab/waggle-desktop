@@ -1,5 +1,5 @@
 import type { RunEvent as SdkRunEvent, ToolCallPublicView, ToolPreview as SdkToolPreview } from '@crewbeelab/waggle-sdk/contracts';
-import { parseRunEvent } from '@crewbeelab/waggle-sdk/events';
+import { OrderedRunEventQueue, parseRunEvent } from '@crewbeelab/waggle-sdk/events';
 import type { ClientRunEvent, RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import {
   AssistantTextStreamBuffer as SdkAssistantTextStreamBuffer,
@@ -599,7 +599,23 @@ const changedFileLabel = (value: unknown) => {
 const buildSdkSegments = (events: NormalizedRunEvent[]) => {
   const first = events[0];
   let state = createTimelineState(first?.runId ?? 'run', first?.sessionId);
+  const queue = new OrderedRunEventQueue({
+    fromSequence: Math.max(0, (first?.sequence ?? 1) - 1),
+    maxBufferSize: Math.max(1000, events.length + 1),
+  });
+  const queuedEvents: NormalizedRunEvent[] = [];
   for (const event of events) {
+    queuedEvents.push(...queue.push(event));
+  }
+  const queuedIds = new Set(queuedEvents.map((event) => event.id));
+  const orderedEvents = [
+    ...queuedEvents,
+    // Static rendering can receive persisted history with sparse sequence numbers.
+    // After the SDK queue has applied every contiguous event, render the remaining
+    // already-sorted public events as the documented sequence/timestamp fallback.
+    ...events.filter((event) => !queuedIds.has(event.id)),
+  ];
+  for (const event of orderedEvents) {
     state = reduceTimelineEvent(state, event);
   }
   return state.orderedSegmentIds.map((id) => state.segmentsById[id]).filter(Boolean);

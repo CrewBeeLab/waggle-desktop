@@ -4,7 +4,7 @@ import { readPackageJson, readProjectFile } from '../helpers/project.ts';
 export const verifyBuildAndPackagingSmoke = async () => {
   const packageJson = await readPackageJson();
 
-  assert.equal(packageJson.dependencies?.['@crewbeelab/waggle-sdk'], '^0.8.5');
+  assert.equal(packageJson.dependencies?.['@crewbeelab/waggle-sdk'], '^0.8.6');
   assert.equal(packageJson.scripts?.test, 'tsx scripts/tests/desktop-smoke.ts');
   assert.equal(packageJson.scripts?.ci, 'npm run typecheck && npm test && npm run build && npm run build:web');
   assert.equal(packageJson.scripts?.clean, 'node scripts/clean.mjs');

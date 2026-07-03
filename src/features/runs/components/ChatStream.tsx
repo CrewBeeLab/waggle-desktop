@@ -4,6 +4,7 @@ import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, FileText, GitPu
 import type { ToolInspectorSnapshot } from '@/app/state/ui-store';
 import { cn } from '@/shared/lib/cn';
 import {
+  AssistantTextStreamBuffer,
   assistantTextFromEvent,
   buildTimelineSegments,
   toolFailureDetail,
@@ -66,27 +67,8 @@ export const buildActivities = (events: RunViewState['events'], developerMode: b
 };
 
 type TextBufferEntry = {
-  committed: string;
-  pending: string;
+  buffer: AssistantTextStreamBuffer;
   sourceText: string;
-  lastFlushAt: number;
-};
-
-const nextFlushSize = (pending: string) => {
-  if (/^[\s\S]{0,4}[。！？.!?\n]/.test(pending)) return Math.max(1, pending.search(/[。！？.!?\n]/) + 1);
-  return /[\u3400-\u9fff]/.test(pending) ? 3 : 10;
-};
-
-const flushBufferedChunk = (entry: TextBufferEntry, now: number) => {
-  if (!entry.pending) return false;
-  const elapsed = now - entry.lastFlushAt;
-  const minChars = /[\u3400-\u9fff]/.test(entry.pending) ? 3 : 10;
-  if (entry.pending.length < minChars && elapsed < 35 && !/[。！？.!?\n]/.test(entry.pending)) return false;
-  const size = Math.min(entry.pending.length, nextFlushSize(entry.pending));
-  entry.committed += entry.pending.slice(0, size);
-  entry.pending = entry.pending.slice(size);
-  entry.lastFlushAt = now;
-  return true;
 };
 
 const useBufferedTimeline = (segments: TimelineSegment[]) => {
@@ -107,20 +89,23 @@ const useBufferedTimeline = (segments: TimelineSegment[]) => {
         if (segment.type !== 'assistant_text') continue;
         const existing = buffersRef.current.get(segment.id);
         if (!segment.streaming) {
-          buffersRef.current.set(segment.id, { committed: segment.text, pending: '', sourceText: segment.text, lastFlushAt: now });
-          updates[segment.id] = segment.text;
+          const entry = existing ?? { buffer: new AssistantTextStreamBuffer(), sourceText: '' };
+          entry.sourceText = segment.text;
+          updates[segment.id] = entry.buffer.complete(segment.text);
+          buffersRef.current.set(segment.id, entry);
           continue;
         }
 
-        const entry = existing ?? { committed: '', pending: '', sourceText: '', lastFlushAt: now };
+        const entry = existing ?? { buffer: new AssistantTextStreamBuffer(), sourceText: '' };
         if (!existing) buffersRef.current.set(segment.id, entry);
         const delta = segment.text.startsWith(entry.sourceText) ? segment.text.slice(entry.sourceText.length) : segment.text;
         entry.sourceText = segment.text;
-        if (delta) entry.pending += delta;
-        if (flushBufferedChunk(entry, now)) {
-          updates[segment.id] = entry.committed;
+        if (delta) entry.buffer.append(delta);
+        if (entry.buffer.shouldFlush(now)) {
+          entry.buffer.flush(now);
+          updates[segment.id] = entry.buffer.getCommitted();
         }
-        hasPending = hasPending || Boolean(entry.pending);
+        hasPending = hasPending || Boolean(entry.buffer.getPending());
       }
 
       if (Object.keys(updates).length > 0) {

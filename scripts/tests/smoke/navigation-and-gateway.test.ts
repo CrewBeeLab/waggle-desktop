@@ -25,7 +25,7 @@ export const verifyNavigationAndGatewaySmoke = async () => {
   assert.match(gateway, /liveProjects/);
   assert.match(gateway, /Default Agent/);
   assert.match(gateway, /Desktop sends selected agentPackageId and agentId/);
-  assert.match(gateway, /selected machine folder as a process_local desktop workspace/);
+  assert.match(gateway, /selected machine folder as a host_local desktop workspace/);
   assert.doesNotMatch(gateway, /session\/sess_2\/run\/run_8A9B1/);
   assert.doesNotMatch(gateway, /Fixture Project/);
   assert.doesNotMatch(gateway, /createWorkbenchRun/);
@@ -42,5 +42,5 @@ export const verifyNavigationAndGatewaySmoke = async () => {
   const settingsPage = await readProjectFile('src/features/settings/pages/SettingsPage.tsx');
   assert.match(settingsPage, /Open Compatibility Page/);
   assert.match(settingsPage, /to="\/compatibility"/);
-  assert.match(settingsPage, /process_local means the current Control Plane or Desktop sidecar process/);
+  assert.match(settingsPage, /host_local means the current Control Plane or Desktop sidecar process/);
 };

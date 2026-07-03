@@ -74,24 +74,7 @@ const initialApiBaseUrl = readStoredControlPlaneUrl();
 const initialClient = createRuntimeClient(initialApiBaseUrl);
 
 const localFilesystemBoundaryMessage =
-  'The connected Waggle Control Plane cannot access the selected local folder. Waggle Desktop binds local folders as process_local desktop_local workspaces, so the Control Plane or Desktop sidecar must run where it can directly access the selected path. It will not substitute a Docker container path such as /tmp or /app. Run a local Desktop sidecar, or mount this folder into the Control Plane container with an explicit host-to-container path mapping and use the container path, then create/open the Project again.';
-
-type V07FileSystemAdapterKind = 'process_local' | 'managed_workspace';
-type V07WorkspacePlacement = 'desktop_local' | 'docker_managed' | 'server_managed' | 'docker_bind_mount';
-
-interface V07ProjectFileSystemConfig {
-  adapter: V07FileSystemAdapterKind;
-  placement: V07WorkspacePlacement;
-  rootRef?: string;
-  displayPath?: string;
-  containerPath?: string;
-  accessMode?: 'read_only' | 'staged_write';
-  shellMode?: 'deny' | 'ask' | 'allow';
-}
-
-interface V07CreateProjectRequest extends Omit<CreateProjectRequest, 'filesystem'> {
-  filesystem?: V07ProjectFileSystemConfig;
-}
+  'The connected Waggle Control Plane cannot access the selected local folder. Waggle Desktop binds local folders as host_local desktop workspaces, so the Control Plane or Desktop sidecar must run where it can directly access the selected path. It will not substitute a Docker container path such as /tmp or /app. Run a local Desktop sidecar, or mount this folder into the Control Plane container with an explicit host-to-container path mapping and use the container path, then create/open the Project again.';
 
 const parseProjectIdFromCreateResponse = (payload: unknown) => {
   const root = jsonRecord(payload);
@@ -100,7 +83,7 @@ const parseProjectIdFromCreateResponse = (payload: unknown) => {
   return typeof projectId === 'string' && projectId.trim() ? projectId : undefined;
 };
 
-const createProjectV07 = async (apiBaseUrl: string, authToken: string, request: V07CreateProjectRequest) => {
+const createProjectViaHttp = async (apiBaseUrl: string, authToken: string, request: CreateProjectRequest) => {
   const headers = new Headers();
   headers.set('accept', 'application/json');
   headers.set('content-type', 'application/json');
@@ -285,16 +268,16 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       throw new Error('Project creation requires a live Waggle Control Plane connection.');
     }
 
-    const request: V07CreateProjectRequest = {
+    const request: CreateProjectRequest = {
       displayName: options?.displayName?.trim() || (normalizedRootPath ? basenameFromPath(normalizedRootPath) : 'Untitled Waggle Project'),
       templateId: 'desktop-default',
       metadata: {
         createdFromTemplate: 'desktop-default',
-        labels: normalizedRootPath ? ['desktop', 'local-filesystem', 'process-local'] : ['desktop', 'managed-workspace'],
+        labels: normalizedRootPath ? ['desktop', 'local-filesystem', 'host-local'] : ['desktop', 'managed-workspace'],
       },
       filesystem: normalizedRootPath
         ? {
-            adapter: 'process_local',
+            driver: 'host_local',
             placement: 'desktop_local',
             rootRef: normalizedRootPath,
             displayPath: normalizedRootPath,
@@ -302,7 +285,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
             shellMode: 'ask',
           }
         : {
-            adapter: 'managed_workspace',
+            driver: 'sandbox_virtual',
             placement: 'server_managed',
             accessMode: 'staged_write',
             shellMode: 'deny',
@@ -322,7 +305,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     };
 
     try {
-      const projectId = await createProjectV07(get().server.url, activeAuthToken, request);
+      const projectId = await createProjectViaHttp(get().server.url, activeAuthToken, request);
       await get().refreshProjects();
       return projectId;
     } catch (error) {

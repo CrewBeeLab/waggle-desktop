@@ -28,12 +28,12 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
 
   assert.match(runtimeArchitectureSource, /templateId:\s*'desktop-default'/);
   assert.match(runtimeArchitectureSource, /filesystem:\s*normalizedRootPath/);
-  assert.match(runtimeStore, /adapter:\s*'process_local'/);
+  assert.match(runtimeStore, /driver:\s*'host_local'/);
   assert.match(runtimeStore, /placement:\s*'desktop_local'/);
-  assert.match(runtimeStore, /adapter:\s*'managed_workspace'/);
+  assert.match(runtimeStore, /driver:\s*'sandbox_virtual'/);
   assert.match(runtimeStore, /placement:\s*'server_managed'/);
-  assert.doesNotMatch(runtimeStore, /driver:\s*'host_local'/);
-  assert.doesNotMatch(runtimeStore, /driver:\s*'sandbox_virtual'/);
+  assert.doesNotMatch(runtimeStore, /adapter:\s*'process_local'/);
+  assert.doesNotMatch(runtimeStore, /adapter:\s*'managed_workspace'/);
   assert.match(runtimeStore, /localFilesystemBoundaryMessage/);
   assert.match(runtimeStore, /will not substitute a Docker container path/);
   assert.match(runtimeStore, /mount this folder into the Control Plane container/);

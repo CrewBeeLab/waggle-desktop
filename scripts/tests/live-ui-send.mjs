@@ -7,7 +7,8 @@ import electronPath from 'electron';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const baseUrl = process.env.WAGGLE_CONTROL_PLANE_URL ?? process.env.VITE_WAGGLE_CONTROL_PLANE_URL ?? 'http://127.0.0.1:8787';
-const projectId = process.env.WAGGLE_DESKTOP_LIVE_PROJECT_ID ?? 'prj_mqdzih22';
+const requestedProjectId = process.env.WAGGLE_DESKTOP_LIVE_PROJECT_ID;
+const projectId = requestedProjectId ?? 'prj_mqdzih22';
 const debugPort = Number(process.env.WAGGLE_DESKTOP_LIVE_DEBUG_PORT ?? 19333);
 const task = process.env.WAGGLE_DESKTOP_LIVE_TASK ?? `Desktop UI live send ${Date.now()}: reply with one short sentence.`;
 const expectedShellMarker = process.env.WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_MARKER;
@@ -217,29 +218,40 @@ async function main() {
     await cdp.send('Page.enable');
     const call = (body) => cdp.eval(`(async () => { const h = ${pageHelpers}; ${body} })()`);
 
-    await call(`await h.waitAppReady(); if (h.textOf().includes('Connecting')) await h.waitNotConnecting(); if (!h.textOf().includes('Connected')) { await h.setFirstTextInput(${JSON.stringify(baseUrl)}); await h.clickText('Save & Connect'); } await h.waitText('Connected', 30000); await h.openProjectIfNeeded(); await h.waitText('Waggle Agent Workbench', 30000); return true;`);
+    await call(`await h.waitAppReady(); if (h.textOf().includes('Connecting')) await h.waitNotConnecting(); if (!h.textOf().includes('Connected')) { await h.setFirstTextInput(${JSON.stringify(baseUrl)}); await h.clickText('Save & Connect'); } await h.waitText('Connected', 30000); ${requestedProjectId ? `window.location.hash = ${JSON.stringify(`#/workbench/${requestedProjectId}`)};` : 'await h.openProjectIfNeeded();'} await h.waitText('Waggle Agent Workbench', 30000); return true;`);
     await call(`await h.setTextarea(${JSON.stringify(task)}); await h.clickSend(); await h.waitText(${JSON.stringify(task.slice(0, 60))}, 15000); await h.sleep(2500); const text = h.textOf(); if (text.includes('500 Internal Server Error')) throw new Error('UI still shows 500: ' + text.slice(0, 1500)); if (text.includes('Run setup failed')) throw new Error('UI still shows run setup failure: ' + text.slice(0, 1500)); return text.slice(0, 2000);`);
     if (autoApprove) {
       await call(`await h.waitText('Action required', 45000).then(() => h.clickText('Approve')).catch(() => true); return true;`, 60000);
     }
 
     await sleep(5000);
-    const projectsResponse = await fetch(`${baseUrl}/waggle/v1/projects`);
-    if (!projectsResponse.ok) throw new Error(`Unable to list projects: ${projectsResponse.status}`);
-    const projects = await projectsResponse.json();
     let created;
     let createdProjectId = projectId;
-    for (const project of projects.projects ?? []) {
-      const candidateProjectId = project.projectId ?? project.id;
-      if (!candidateProjectId) continue;
-      const sessionsResponse = await fetch(`${baseUrl}/waggle/v1/projects/${candidateProjectId}/sessions`);
-      if (!sessionsResponse.ok) continue;
-      const sessions = await sessionsResponse.json();
-      created = (sessions.sessions ?? []).find((session) => session?.metadata?.title === task);
-      if (created) {
-        createdProjectId = candidateProjectId;
-        break;
+    const createdDeadline = Date.now() + 45000;
+    while (!created && Date.now() < createdDeadline) {
+      const projectsResponse = await fetch(`${baseUrl}/waggle/v1/projects`);
+      if (!projectsResponse.ok) throw new Error(`Unable to list projects: ${projectsResponse.status}`);
+      const projects = await projectsResponse.json();
+      for (const project of projects.projects ?? []) {
+        const candidateProjectId = project.projectId ?? project.id;
+        if (!candidateProjectId) continue;
+        const sessionsResponse = await fetch(`${baseUrl}/waggle/v1/projects/${candidateProjectId}/sessions`);
+        if (!sessionsResponse.ok) continue;
+        const sessions = await sessionsResponse.json();
+        for (const candidate of (sessions.sessions ?? []).slice().reverse()) {
+          const candidateSessionId = candidate.sessionId ?? candidate.id;
+          const messagesResponse = await fetch(`${baseUrl}/waggle/v1/sessions/${candidateSessionId}/messages`);
+          if (!messagesResponse.ok) continue;
+          const messages = await messagesResponse.json();
+          const hasExactUserMessage = (messages.messages ?? []).some((message) => message?.role === 'user' && message?.content === task);
+          if (!hasExactUserMessage) continue;
+          created = candidate;
+          createdProjectId = candidateProjectId;
+          break;
+        }
+        if (created) break;
       }
+      if (!created) await sleep(750);
     }
     if (!created) throw new Error(`Could not find UI-created session for task: ${task}`);
 
@@ -250,6 +262,11 @@ async function main() {
     if (!Array.isArray(runs.runs) || runs.runs.length < 1) throw new Error(`UI-created session has no runs: ${JSON.stringify(runs).slice(0, 1000)}`);
     const run = runs.runs.at(-1);
     const runId = run.id ?? run.runId;
+    await call(`
+      window.location.hash = ${JSON.stringify(`#/workbench/${createdProjectId}/session/${sessionId}?runId=${runId}`)};
+      await h.waitText('Conversation', 30000);
+      return true;
+    `, 45000);
 
     let streamEventCount = 0;
     const streamDeadline = Date.now() + 45000;
@@ -273,7 +290,12 @@ async function main() {
         return event?.type?.startsWith?.('tool.call') && serialized.includes('shell');
       });
       const markerSeen = (events.events ?? []).some((event) => event?.type?.startsWith?.('tool.call') && JSON.stringify(event).includes(expectedShellMarker));
-      const denied = (events.events ?? []).find((event) => event?.type === 'tool.call.denied' || JSON.stringify(event?.payload ?? {}).toLowerCase().includes('denied'));
+      const denied = (events.events ?? []).find((event) => (
+        event?.type === 'tool.call.denied'
+        || event?.payload?.publicView?.status === 'denied'
+        || event?.payload?.message?.details?.output?.denied === true
+        || event?.payload?.output?.denied === true
+      ));
       if (denied) throw new Error(`Shell tool was denied: ${JSON.stringify(denied).slice(0, 1000)}`);
       if (shellEvents.length === 0) throw new Error(`No shell tool events found for UI-created run ${runId}`);
       if (!markerSeen) throw new Error(`Shell marker ${expectedShellMarker} was not observed in shell tool events for run ${runId}`);
@@ -292,7 +314,10 @@ async function main() {
     }
     if (!assistantMessage) throw new Error(`No assistant message recorded for UI-created run ${runId}`);
 
-    const visibleNeedle = assistantMessage.content.slice(0, Math.min(40, assistantMessage.content.length));
+    const visibleNeedle = process.env.WAGGLE_DESKTOP_LIVE_EXPECT_TEXT
+      ?? process.env.WAGGLE_TOOL_TEST_MARKER
+      ?? assistantMessage.content.match(/[A-Za-z0-9_:-]{8,}/)?.[0]
+      ?? assistantMessage.content.replace(/\s+/g, ' ').trim().slice(0, Math.min(40, assistantMessage.content.length));
     await call(`await h.waitText(${JSON.stringify(visibleNeedle)}, 30000); return true;`);
 
     console.log('[live-ui] desktop UI send test passed', JSON.stringify({ projectId: createdProjectId, sessionId, runId, streamEventCount, title: created.metadata.title, assistantPreview: assistantMessage.content.slice(0, 80) }));

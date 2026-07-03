@@ -1,4 +1,6 @@
+import type { RunEvent } from '@crewbeelab/waggle-sdk/contracts';
 import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
+import { createRunLoopStripState, reduceRunLoopStripEvent } from '@crewbeelab/waggle-sdk/view';
 
 export const taskStatusLabel = (status?: string) => {
   if (!status) return 'Ready';
@@ -35,6 +37,9 @@ export const deriveRunLoopSummary = (state: RunViewState | null, options: { disc
     return { label: 'Idle', detail: 'Waiting for agent activity.', chips: ['Ready'] };
   }
 
+  const sdkStrip = state.events
+    .flatMap((event) => event.kind === 'run_event' ? [toRunEvent(event)] : [])
+    .reduce(reduceRunLoopStripEvent, createRunLoopStripState());
   const eventTypes = state.events.filter((event) => event.kind === 'run_event').map((event) => event.type.toLowerCase());
   const hasTerminalEvent = eventTypes.some((type) => ['run.succeeded', 'run.completed', 'run.failed', 'run.cancelled', 'run.expired'].includes(type));
   const toolCount = eventTypes.filter((type) => type.includes('tool')).length;
@@ -44,9 +49,9 @@ export const deriveRunLoopSummary = (state: RunViewState | null, options: { disc
 
   if (state.failed || eventTypes.includes('run.failed')) return { label: 'Failed', detail: `${state.lastSequence} updates recorded.`, chips: ['Open activity'] };
   if (failedToolCount > 0) return { label: 'Tool failed', detail: `${failedToolCount} tool failure${failedToolCount === 1 ? '' : 's'} recorded.`, chips: ['Open activity', 'Check tool result'] };
-  if (state.completed || hasTerminalEvent) return { label: 'Done', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Evidence ready', 'Review changes'].slice(0, 3) };
+  if (state.completed || hasTerminalEvent) return { label: sdkStrip.phase === 'done' ? sdkStrip.label : 'Done', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Evidence ready', 'Review changes'].slice(0, 3) };
   if (actionCount > 0 || String(state.status).toLowerCase().includes('confirmation')) {
-    return { label: 'Waiting for your approval', detail: 'Review the requested action before the agent continues.', chips: ['Review diff', `${actionCount || 1} action required`] };
+    return { label: sdkStrip.phase === 'waiting_for_approval' ? 'Waiting for your approval' : 'Waiting for your approval', detail: sdkStrip.detail ?? 'Review the requested action before the agent continues.', chips: ['Review diff', `${actionCount || 1} action required`] };
   }
   if (latestTypes.some((type) => type.includes('artifact'))) return { label: 'Writing artifacts', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Artifact updated'] };
   if (latestTypes.some((type) => type.includes('patch') || type.includes('write'))) return { label: 'Applying changes', detail: `${toolCount} tool event${toolCount === 1 ? '' : 's'} recorded.`, chips: ['Preparing patch'] };
@@ -54,7 +59,22 @@ export const deriveRunLoopSummary = (state: RunViewState | null, options: { disc
   if (latestTypes.some((type) => type.includes('message') || type.includes('delta'))) return { label: 'Thinking', detail: `${state.lastSequence} updates recorded.`, chips: ['Generating response'] };
   if (latestTypes.some((type) => type.includes('boundary') || type.includes('provider') || type.includes('context'))) return { label: 'Preparing context', detail: 'Resolving scope and runtime context.', chips: ['Context ready', 'Policy checked'] };
 
-  return { label: 'Running', detail: `${state.lastSequence} updates recorded.`, chips: toolCount > 0 ? [`${toolCount} tools used`] : ['Worker active'] };
+  return { label: sdkStrip.phase === 'idle' ? 'Running' : sdkStrip.label, detail: sdkStrip.detail ?? `${state.lastSequence} updates recorded.`, chips: toolCount > 0 ? [`${toolCount} tools used`] : ['Worker active'] };
+};
+
+const toRunEvent = (event: Extract<RunViewState['events'][number], { kind: 'run_event' }>): RunEvent => {
+  const raw = jsonRecord(event.raw);
+  return {
+    id: event.id,
+    runId: event.runId,
+    sessionId: jsonString(raw?.sessionId, `session:${event.runId}`),
+    sequence: event.sequence,
+    type: event.type,
+    timestamp: event.timestamp ?? new Date().toISOString(),
+    visibility: jsonString(raw?.visibility, 'product') as RunEvent['visibility'],
+    payload: (jsonRecord(event.payload) ?? {}) as RunEvent['payload'],
+    ...(jsonRecord(raw?.correlation) ? { correlation: jsonRecord(raw?.correlation) as RunEvent['correlation'] } : {}),
+  };
 };
 
 const jsonRecord = (value: unknown): Record<string, unknown> | undefined => {

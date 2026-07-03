@@ -256,7 +256,7 @@ export function GatewayPage() {
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium text-wg-text-primary">{creatingLocalProject ? 'Creating Project…' : 'Open Local Folder'}</div>
-                  <div className="mt-0.5 truncate text-xs text-wg-text-muted">Use the selected machine folder as a process_local desktop workspace</div>
+                  <div className="mt-0.5 truncate text-xs text-wg-text-muted">Use the selected machine folder as a host_local desktop workspace</div>
                 </div>
               </button>
 

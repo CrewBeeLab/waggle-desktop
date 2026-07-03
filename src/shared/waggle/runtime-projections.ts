@@ -291,7 +291,7 @@ export function capabilityFromBootstrap(bootstrap: ClientBootstrapResponse, comp
     {
       title: 'Default Filesystem',
       description: 'Project file work is represented by waggle.filesystem bindings, not Project source types.',
-      status: capabilityStatus(governanceSignal, ['filesystem', 'fileSystemBinding', 'waggle.filesystem', 'process_local', 'managed_workspace', 'desktop_local']),
+      status: capabilityStatus(governanceSignal, ['filesystem', 'fileSystemBinding', 'waggle.filesystem', 'host_local', 'sandbox_virtual', 'process_local', 'managed_workspace', 'desktop_local']),
     },
     {
       title: 'CapabilityBinding',
