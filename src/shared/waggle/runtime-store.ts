@@ -75,7 +75,7 @@ const initialApiBaseUrl = readStoredControlPlaneUrl();
 const initialClient = createRuntimeClient(initialApiBaseUrl);
 
 const localFilesystemBoundaryMessage =
-  'The connected Waggle Control Plane cannot access the selected local folder. Waggle Desktop binds local folders as host_local desktop workspaces, so the Control Plane or Desktop sidecar must run where it can directly access the selected path. It will not substitute a Docker container path such as /tmp or /app. Run a local Desktop sidecar, or mount this folder into the Control Plane container with an explicit host-to-container path mapping and use the container path, then create/open the Project again.';
+  'The connected Waggle Control Plane cannot access the selected local folder. Waggle Desktop binds local folders as process_local desktop workspaces, so the Control Plane or Desktop sidecar must run where it can directly access the selected path. It will not substitute a Docker container path such as /tmp or /app. Run a local Desktop sidecar, or mount this folder into the Control Plane container with an explicit host-to-container path mapping and use the container path, then create/open the Project again.';
 
 const parseProjectIdFromCreateResponse = (payload: unknown) => {
   const root = jsonRecord(payload);
@@ -274,11 +274,11 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       templateId: 'desktop-default',
       metadata: {
         createdFromTemplate: 'desktop-default',
-        labels: normalizedRootPath ? ['desktop', 'local-filesystem', 'host-local'] : ['desktop', 'managed-workspace'],
+        labels: normalizedRootPath ? ['desktop', 'local-filesystem'] : ['desktop', 'managed-workspace'],
       },
       filesystem: normalizedRootPath
         ? {
-            driver: 'host_local',
+            driver: 'process_local',
             placement: 'desktop_local',
             rootRef: normalizedRootPath,
             displayPath: normalizedRootPath,
@@ -286,10 +286,10 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
             shellMode: 'ask',
           }
         : {
-            driver: 'sandbox_virtual',
+            driver: 'managed_workspace',
             placement: 'server_managed',
             accessMode: 'staged_write',
-            shellMode: 'deny',
+            shellMode: 'ask',
           },
       policy: {
         memorySharing: 'within_project',
