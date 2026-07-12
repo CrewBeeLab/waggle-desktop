@@ -39,7 +39,7 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
       'scripts/tests/smoke/navigation-and-gateway.test.ts',
       'scripts/desktop-harness-smoke.mjs',
     ],
-    notes: 'Checks typeless Project creation contracts and exercises project open/archive surfaces; host_local folder picker remains Electron/manual for arbitrary local folders.',
+    notes: 'Checks typeless Project creation contracts and exercises project open/archive surfaces; process_local folder picker remains Electron/manual for arbitrary local folders.',
   },
   {
     feature: 'Session lifecycle',
@@ -75,7 +75,7 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
       'scripts/tests/smoke/run-composer.test.ts',
       'scripts/desktop-harness-smoke.mjs',
     ],
-    notes: 'Covers message.delta aggregation, hidden thinking content, activity grouping, tool failure details, and explicit error notices. Polling fallback remains a live/manual scenario until a mock fallback path exists.',
+    notes: 'Covers message.delta aggregation, visible thinking content, activity grouping, tool failure details, and explicit error notices. Polling fallback remains a live/manual scenario until a mock fallback path exists.',
   },
   {
     feature: 'Approvals, Direct Mode confirmation, and pending actions',

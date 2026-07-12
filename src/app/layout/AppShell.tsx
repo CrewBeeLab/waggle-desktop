@@ -12,9 +12,9 @@ export function AppShell() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-wg-bg-app text-wg-text-primary">
       <TopCommandBar />
-      <div className="flex flex-1 overflow-hidden">
-        <main className="relative flex flex-1 overflow-hidden bg-wg-bg-app">
-          <div className="relative flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <main className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-wg-bg-app">
+          <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
             <Outlet />
           </div>
           {isWorkbench && <ContextualInspector />}

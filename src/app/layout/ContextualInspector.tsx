@@ -11,7 +11,7 @@ import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 interface InspectorTabDefinition {
   id: InspectorTab;
   label: string;
-  icon: ComponentType<{ size?: number }>;
+  icon: ComponentType<{ size?: number; className?: string }>;
   developerOnly?: boolean;
 }
 

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, FileText, GitPullRequest, ShieldQuestion, Terminal, X } from 'lucide-react';
 import type { ToolInspectorSnapshot } from '@/app/state/ui-store';
@@ -9,6 +9,7 @@ import {
   buildTimelineSegments,
   toolFailureDetail,
   type TimelineSegment,
+  type TimelineToolCallRecord,
   type ToolCallSegment,
 } from '@/features/runs/timeline-segments';
 import { confirmationId, confirmationPath, confirmationSummary, confirmationToolName } from '@/features/runs/run-view-model';
@@ -18,7 +19,8 @@ type ChatStreamProps = {
   messages?: ChatMessage[];
   developerMode: boolean;
   streaming?: boolean;
-  pendingConfirmations?: unknown[];
+  toolCalls?: readonly TimelineToolCallRecord[];
+  pendingConfirmations?: readonly unknown[];
   onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void;
   onReviewDiff?: (path?: string) => void;
   onApproveConfirmation?: (confirmationId: string) => void;
@@ -40,6 +42,7 @@ type ActivityItem = {
 };
 
 const record = (value: unknown): Record<string, unknown> | undefined => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined);
+const StableMarkdown = lazy(() => import('@/features/runs/components/StableMarkdown'));
 
 const sameMessage = (left: ChatMessage, right: ChatMessage) => left.role === right.role && left.content === right.content && (left.runId === undefined || right.runId === undefined || left.runId === right.runId);
 
@@ -48,9 +51,9 @@ const appendIfMissing = (messages: ChatMessage[], message: ChatMessage) => {
   if (!messages.some((existing) => sameMessage(existing, message))) messages.push(message);
 };
 
-export const buildLiveMessages = (events: RunViewState['events'], messages: ChatMessage[], developerMode: boolean, streaming: boolean): ChatMessage[] => {
+export const buildLiveMessages = (events: RunViewState['events'], messages: ChatMessage[], developerMode: boolean, streaming: boolean, toolCalls?: readonly TimelineToolCallRecord[]): ChatMessage[] => {
   const merged = [...messages];
-  const timeline = buildTimelineSegments(events, messages, developerMode, streaming);
+  const timeline = buildTimelineSegments(events, messages, developerMode, streaming, toolCalls);
   for (const segment of timeline) {
     if (segment.type === 'user_message') appendIfMissing(merged, { role: 'user', content: segment.text, runId: segment.runId });
     if (segment.type === 'assistant_text') appendIfMissing(merged, { role: 'assistant', content: segment.text, runId: segment.runId, pending: segment.streaming && !segment.text });
@@ -96,6 +99,30 @@ const useBufferedTimeline = (segments: TimelineSegment[]) => {
     let frame: number | undefined;
     let fallbackTimer: number | undefined;
 
+    const scheduleFlush = () => {
+      if (cancelled) return;
+      if (frame === undefined) {
+        frame = window.requestAnimationFrame((now) => {
+          frame = undefined;
+          if (fallbackTimer !== undefined) {
+            window.clearTimeout(fallbackTimer);
+            fallbackTimer = undefined;
+          }
+          flush(now);
+        });
+      }
+      if (fallbackTimer === undefined) {
+        fallbackTimer = window.setTimeout(() => {
+          fallbackTimer = undefined;
+          if (frame !== undefined) {
+            window.cancelAnimationFrame(frame);
+            frame = undefined;
+          }
+          flush(performance.now());
+        }, 80);
+      }
+    };
+
     const flush = (now: number) => {
       if (cancelled) return;
       const updates: Record<string, string> = {};
@@ -138,12 +165,11 @@ const useBufferedTimeline = (segments: TimelineSegment[]) => {
       }
 
       if (hasPending && !cancelled) {
-        frame = window.requestAnimationFrame(flush);
+        scheduleFlush();
       }
     };
 
-    fallbackTimer = window.setTimeout(() => flush(performance.now()), 80);
-    frame = window.requestAnimationFrame(flush);
+    scheduleFlush();
 
     return () => {
       cancelled = true;
@@ -155,8 +181,8 @@ const useBufferedTimeline = (segments: TimelineSegment[]) => {
   return visibleText;
 };
 
-export function ChatStream({ events, messages = [], developerMode, streaming = false, pendingConfirmations = [], onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation }: ChatStreamProps) {
-  const segments = useMemo(() => buildTimelineSegments(events, messages, developerMode, streaming), [developerMode, events, messages, streaming]);
+export function ChatStream({ events, messages = [], developerMode, streaming = false, toolCalls, pendingConfirmations = [], onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation }: ChatStreamProps) {
+  const segments = useMemo(() => buildTimelineSegments(events, messages, developerMode, streaming, toolCalls), [developerMode, events, messages, streaming, toolCalls]);
   const visibleText = useBufferedTimeline(segments);
 
   if (segments.length === 0) {
@@ -178,7 +204,7 @@ export function ChatStream({ events, messages = [], developerMode, streaming = f
   );
 }
 
-function ConversationTimeline({ segments, visibleText, developerMode, pendingConfirmations, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation }: { segments: TimelineSegment[]; visibleText: Record<string, string>; developerMode: boolean; pendingConfirmations: unknown[]; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string) => void; onApproveConfirmation?: (confirmationId: string) => void; onDenyConfirmation?: (confirmationId: string) => void; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean }) {
+function ConversationTimeline({ segments, visibleText, developerMode, pendingConfirmations, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation }: { segments: TimelineSegment[]; visibleText: Record<string, string>; developerMode: boolean; pendingConfirmations: readonly unknown[]; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string) => void; onApproveConfirmation?: (confirmationId: string) => void; onDenyConfirmation?: (confirmationId: string) => void; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean }) {
   const existingApprovals = new Set(segments.flatMap((segment) => segment.type === 'approval' ? [segment.confirmationId] : []));
   const inlinePendingConfirmations = pendingConfirmations
     .map((confirmation, index) => ({
@@ -227,7 +253,6 @@ function ConversationTimeline({ segments, visibleText, developerMode, pendingCon
 const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visibleText, developerMode, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation }: { segment: TimelineSegment; visibleText?: string; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string) => void; onApproveConfirmation?: (confirmationId: string) => void; onDenyConfirmation?: (confirmationId: string) => void; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean }) {
   if (segment.type === 'user_message') return <ChatBubble role="user" text={segment.text} />;
   if (segment.type === 'assistant_text') {
-    if (segment.streamKind === 'thinking' && !developerMode) return null;
     const displayText = segment.streaming ? visibleText ?? '' : segment.text;
     if (!displayText) return null;
     return <ChatBubble role="assistant" text={displayText} label={segment.streamKind === 'thinking' ? 'Thinking' : undefined} streaming={segment.streaming} stableMarkdown={segment.renderMode === 'markdown_stable'} subtle={segment.streamKind === 'thinking'} />;
@@ -299,18 +324,11 @@ function StreamingText({ text }: { text: string }) {
   return <span className="block whitespace-pre-wrap">{renderInlineMarkdown(text)}</span>;
 }
 
-function MarkdownText({ text }: { text: string }) {
-  const blocks = text.split(/```/g);
+export function MarkdownText({ text }: { text: string }) {
   return (
-    <div className="space-y-2">
-      {blocks.map((block, index) => index % 2 === 1 ? (
-        <pre key={index} className="overflow-x-auto rounded-md border border-wg-border-subtle bg-wg-bg-app p-3 font-mono text-[12px] leading-relaxed text-wg-text-secondary">
-          {block.replace(/^\w+\n/, '').trimEnd()}
-        </pre>
-      ) : (
-        <span key={index} className="block whitespace-pre-wrap">{renderInlineMarkdown(block)}</span>
-      ))}
-    </div>
+    <Suspense fallback={<StreamingText text={text} />}>
+      <StableMarkdown text={text} />
+    </Suspense>
   );
 }
 
@@ -328,19 +346,25 @@ function renderInlineMarkdown(text: string) {
 }
 
 function ToolCallSegmentView({ segment, developerMode, onSelectTool, onReviewDiff }: { segment: ToolCallSegment; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string) => void }) {
-  const [expanded, setExpanded] = useState(segment.status === 'failed' || segment.status === 'needs_approval');
+  const [expanded, setExpanded] = useState(segment.status === 'failed' || segment.status === 'denied' || segment.status === 'needs_approval');
   const isPatch = segment.toolName.toLowerCase().includes('patch') || segment.toolName.toLowerCase().includes('write');
   const isShell = segment.toolName.toLowerCase().includes('shell') || segment.toolName.toLowerCase().includes('sh');
   const Icon = segment.toolName.toLowerCase().includes('shell') ? Terminal : isPatch ? GitPullRequest : FileText;
-  const failure = segment.status === 'failed' ? toolFailureDetail(record({ output: { error: segment.summary } })) ?? segment.summary : undefined;
+  const issue = segment.status === 'failed' || segment.status === 'denied' ? toolFailureDetail(record({ output: { error: segment.summary } })) ?? segment.summary : undefined;
   const outputPreviewContent = segment.outputPreview?.content ?? (isShell && segment.outputPreview ? 'No stdout reported.' : undefined);
+
+  useEffect(() => {
+    if (segment.status === 'failed' || segment.status === 'denied' || segment.status === 'needs_approval') {
+      setExpanded(true);
+    }
+  }, [segment.status]);
 
   return (
     <div>
       <div
         className={cn(
           'rounded-md border bg-wg-bg-panel transition-colors',
-          segment.status === 'failed' ? 'border-wg-danger/30' : segment.status === 'needs_approval' ? 'border-wg-honey/30' : 'border-wg-border-subtle',
+          segment.status === 'failed' ? 'border-wg-danger/30' : segment.status === 'denied' || segment.status === 'needs_approval' ? 'border-wg-honey/30' : 'border-wg-border-subtle',
         )}
       >
         <button
@@ -374,7 +398,7 @@ function ToolCallSegmentView({ segment, developerMode, onSelectTool, onReviewDif
 
         {expanded && (
           <div className="space-y-2 border-t border-wg-border-subtle px-3 py-3 text-[12px]">
-            <p className={segment.status === 'failed' ? 'text-wg-danger' : 'text-wg-text-secondary'}>{failure ?? segment.summary}</p>
+            <p className={segment.status === 'failed' ? 'text-wg-danger' : segment.status === 'denied' ? 'text-wg-honey' : 'text-wg-text-secondary'}>{issue ?? segment.summary}</p>
             {segment.inputPreview && <ToolPreviewBlock title={segment.inputPreview.label ?? 'Input'} content={segment.inputPreview.content} path={segment.inputPreview.path} lineCount={segment.inputPreview.lineCount} />}
             {segment.outputPreview && <ToolPreviewBlock title={segment.outputPreview.label ?? 'Output'} content={outputPreviewContent} path={segment.outputPreview.path} lineCount={segment.outputPreview.lineCount} />}
             <div className="flex flex-wrap gap-2">

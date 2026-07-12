@@ -13,6 +13,8 @@ const debugPort = Number(process.env.WAGGLE_DESKTOP_LIVE_DEBUG_PORT ?? 19333);
 const task = process.env.WAGGLE_DESKTOP_LIVE_TASK ?? `Desktop UI live send ${Date.now()}: reply with one short sentence.`;
 const expectedShellMarker = process.env.WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_MARKER;
 const autoApprove = process.env.WAGGLE_DESKTOP_LIVE_AUTO_APPROVE === '1';
+const forceNewSession = process.env.WAGGLE_DESKTOP_LIVE_NEW_SESSION === '1';
+const createManagedProject = process.env.WAGGLE_DESKTOP_LIVE_CREATE_MANAGED_PROJECT === '1';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -121,6 +123,18 @@ const pageHelpers = String.raw`
     }
     throw new Error('Control Plane connection did not leave Connecting state.');
   };
+  const isWorkbenchReady = () => {
+    const text = textOf();
+    return text.includes('PROJECT') && text.includes('Sessions') && text.includes('Files') && text.includes('Changes');
+  };
+  const waitWorkbenchReady = async (timeout = 30000) => {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+      if (isWorkbenchReady()) return true;
+      await sleep(250);
+    }
+    throw new Error('Workbench did not render. Visible text:\n' + textOf().slice(0, 2000));
+  };
   const setTextarea = async (value) => {
     const textarea = document.querySelector('textarea');
     if (!textarea) throw new Error('No textarea found. Visible text:\n' + textOf().slice(0, 1200));
@@ -170,20 +184,20 @@ const pageHelpers = String.raw`
     throw new Error('No enabled send button. Visible text:\n' + textOf().slice(0, 1600));
   };
   const openProjectIfNeeded = async () => {
-    if (textOf().includes('Waggle Agent Workbench')) return true;
+    if (isWorkbenchReady()) return true;
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
       const item = Array.from(document.querySelectorAll('button,a')).find((element) => visible(element) && ((element.innerText || '').includes('Honeydo Agent Project') || (element.innerText || '').includes('Package Docs')));
       if (item) {
         item.click();
         await sleep(500);
-        if (textOf().includes('Waggle Agent Workbench')) return true;
+        if (isWorkbenchReady()) return true;
       }
       await sleep(250);
     }
     throw new Error('Workbench did not open. Visible text:\n' + textOf().slice(0, 2000));
   };
-  return { textOf, waitText, waitAppReady, waitNotConnecting, setTextarea, setFirstTextInput, clickText, clickSend, openProjectIfNeeded, sleep };
+  return { textOf, waitText, waitAppReady, waitNotConnecting, waitWorkbenchReady, setTextarea, setFirstTextInput, clickText, clickSend, openProjectIfNeeded, sleep };
 })()
 `;
 
@@ -218,7 +232,14 @@ async function main() {
     await cdp.send('Page.enable');
     const call = (body) => cdp.eval(`(async () => { const h = ${pageHelpers}; ${body} })()`);
 
-    await call(`await h.waitAppReady(); if (h.textOf().includes('Connecting')) await h.waitNotConnecting(); if (!h.textOf().includes('Connected')) { await h.setFirstTextInput(${JSON.stringify(baseUrl)}); await h.clickText('Save & Connect'); } await h.waitText('Connected', 30000); ${requestedProjectId ? `window.location.hash = ${JSON.stringify(`#/workbench/${requestedProjectId}`)};` : 'await h.openProjectIfNeeded();'} await h.waitText('Waggle Agent Workbench', 30000); return true;`);
+    await call(`await h.waitAppReady(); if (h.textOf().includes('Connecting')) await h.waitNotConnecting(); if (!h.textOf().includes('Connected')) { await h.setFirstTextInput(${JSON.stringify(baseUrl)}); await h.clickText('Save & Connect'); } await h.waitText('Connected', 30000); ${
+      createManagedProject
+        ? "window.location.hash = '#/start'; await h.waitText('Recent Projects', 30000); await h.clickText('New Managed Workspace');"
+        : requestedProjectId ? `window.location.hash = ${JSON.stringify(`#/workbench/${requestedProjectId}`)};` : 'await h.openProjectIfNeeded();'
+    } await h.waitWorkbenchReady(30000); return true;`);
+    if (forceNewSession) {
+      await call(`await h.clickText('New Session'); await h.sleep(500); await h.waitWorkbenchReady(30000); return true;`);
+    }
     await call(`await h.setTextarea(${JSON.stringify(task)}); await h.clickSend(); await h.waitText(${JSON.stringify(task.slice(0, 60))}, 15000); await h.sleep(2500); const text = h.textOf(); if (text.includes('500 Internal Server Error')) throw new Error('UI still shows 500: ' + text.slice(0, 1500)); if (text.includes('Run setup failed')) throw new Error('UI still shows run setup failure: ' + text.slice(0, 1500)); return text.slice(0, 2000);`);
     if (autoApprove) {
       await call(`await h.waitText('Action required', 45000).then(() => h.clickText('Approve')).catch(() => true); return true;`, 60000);
@@ -227,7 +248,7 @@ async function main() {
     await sleep(5000);
     let created;
     let createdProjectId = projectId;
-    const createdDeadline = Date.now() + 45000;
+    const createdDeadline = Date.now() + 120000;
     while (!created && Date.now() < createdDeadline) {
       const projectsResponse = await fetch(`${baseUrl}/waggle/v1/projects`);
       if (!projectsResponse.ok) throw new Error(`Unable to list projects: ${projectsResponse.status}`);
@@ -285,19 +306,26 @@ async function main() {
       const eventsResponse = await fetch(`${baseUrl}/waggle/v1/runs/${runId}/events?includeDeveloperEvents=true`);
       if (!eventsResponse.ok) throw new Error(`Unable to list run events for shell assertion: ${eventsResponse.status}`);
       const events = await eventsResponse.json();
+      const toolCallsResponse = await fetch(`${baseUrl}/waggle/v1/runs/${runId}/tool-calls`);
+      const toolCalls = toolCallsResponse.ok ? await toolCallsResponse.json() : { toolCalls: [] };
       const shellEvents = (events.events ?? []).filter((event) => {
         const serialized = JSON.stringify(event).toLowerCase();
         return event?.type?.startsWith?.('tool.call') && serialized.includes('shell');
       });
-      const markerSeen = (events.events ?? []).some((event) => event?.type?.startsWith?.('tool.call') && JSON.stringify(event).includes(expectedShellMarker));
+      const shellToolCalls = (toolCalls.toolCalls ?? []).filter((toolCall) => JSON.stringify(toolCall).toLowerCase().includes('shell'));
+      const markerSeen = (events.events ?? []).some((event) => event?.type?.startsWith?.('tool.call') && JSON.stringify(event).includes(expectedShellMarker))
+        || shellToolCalls.some((toolCall) => JSON.stringify(toolCall).includes(expectedShellMarker));
       const denied = (events.events ?? []).find((event) => (
         event?.type === 'tool.call.denied'
         || event?.payload?.publicView?.status === 'denied'
         || event?.payload?.message?.details?.output?.denied === true
         || event?.payload?.output?.denied === true
-      ));
+      )) || shellToolCalls.find((toolCall) => toolCall?.output?.denied === true || toolCall?.result?.denied === true);
       if (denied) throw new Error(`Shell tool was denied: ${JSON.stringify(denied).slice(0, 1000)}`);
-      if (shellEvents.length === 0) throw new Error(`No shell tool events found for UI-created run ${runId}`);
+      const waitingForConfirmation = (events.events ?? []).find((event) => event?.payload?.message?.details?.output?.requiresConfirmation === true || event?.payload?.output?.requiresConfirmation === true)
+        || shellToolCalls.find((toolCall) => toolCall?.output?.requiresConfirmation === true || toolCall?.result?.requiresConfirmation === true);
+      if (waitingForConfirmation) throw new Error(`Shell tool still requires confirmation and did not return stdout: ${JSON.stringify(waitingForConfirmation).slice(0, 1000)}`);
+      if (shellEvents.length === 0 && shellToolCalls.length === 0) throw new Error(`No shell tool events found for UI-created run ${runId}`);
       if (!markerSeen) throw new Error(`Shell marker ${expectedShellMarker} was not observed in shell tool events for run ${runId}`);
     }
 

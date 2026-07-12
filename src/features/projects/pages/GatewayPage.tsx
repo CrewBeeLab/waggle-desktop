@@ -155,20 +155,22 @@ export function GatewayPage() {
   };
 
   return (
-    <div className="relative flex h-full items-center justify-center p-8 bg-wg-bg-app">
-      <div className="z-10 flex w-full max-w-[800px] flex-col gap-10">
-        <div className="flex flex-col items-center justify-center text-center">
-          <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-2xl border border-wg-border-subtle bg-gradient-to-b from-wg-bg-surface to-wg-bg-panel shadow-lg">
-            <Hexagon size={32} className="text-wg-honey drop-shadow-sm" />
+    <div data-testid="gateway-scroll-container" className="h-full min-h-0 overflow-y-auto bg-wg-bg-app custom-scrollbar">
+      <div className="mx-auto flex min-h-full w-full max-w-[1180px] flex-col px-5 py-7 sm:px-8 lg:px-10 lg:py-9">
+        <div className="mb-7 flex shrink-0 items-center gap-4 border-b border-wg-border-subtle pb-6">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-wg-border-subtle bg-wg-bg-panel shadow-lg">
+            <Hexagon size={26} className="text-wg-honey drop-shadow-sm" />
           </div>
-          <h1 className="text-3xl font-semibold tracking-tight text-wg-text-primary">Waggle Desktop</h1>
-          <p className="mt-3 max-w-md text-sm text-wg-text-secondary leading-relaxed">
-            Open a Project Workbench to run powerful agents within trusted local boundaries.
-          </p>
+          <div className="min-w-0">
+            <h1 className="text-2xl font-semibold text-wg-text-primary">Waggle Desktop</h1>
+            <p className="mt-1 text-sm leading-relaxed text-wg-text-secondary">
+              Open a Project Workbench to run powerful agents within trusted local boundaries.
+            </p>
+          </div>
         </div>
 
-        <div className="grid grid-cols-5 gap-6">
-          <div className="col-span-2 space-y-4">
+        <div className="grid flex-1 items-start gap-7 lg:grid-cols-[360px_minmax(0,1fr)] xl:grid-cols-[380px_minmax(0,1fr)]">
+          <div className="min-w-0 lg:sticky lg:top-6">
             <div className="flex flex-col rounded-xl border border-wg-border-subtle bg-wg-bg-panel/50 overflow-hidden backdrop-blur-sm">
               <div className="border-b border-wg-border-subtle bg-wg-bg-surface/50 px-4 py-3 flex items-center justify-between">
                 <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-wg-text-secondary">
@@ -226,22 +228,21 @@ export function GatewayPage() {
                   </div>
                 )}
               </div>
-            </div>
-
-            <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel/50 p-4 backdrop-blur-sm">
-              <div className="mb-2 flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-wg-text-secondary">
-                Default Agent
+              <div className="border-t border-wg-border-subtle bg-wg-bg-surface/30 p-4">
+                <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-wg-text-secondary">
+                  Default Agent
+                </div>
+                <div className="rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary">
+                  Control Plane default or selected agent
+                </div>
+                <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">
+                  The selected package and agent are reused for new Session runs. Without a selection, Waggle resolves the safe default.
+                </p>
               </div>
-              <div className="rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary">
-                Control Plane default or selected agent
-              </div>
-              <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">
-                Desktop sends selected agentPackageId and agentId for session runs. Without an explicit selection, Waggle resolves the safe default package and root agent.
-              </p>
             </div>
           </div>
 
-          <div className="col-span-3 flex flex-col">
+          <div className="flex min-w-0 flex-col lg:min-h-[500px]">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-wg-text-primary">Recent Projects</h3>
               <button type="button" onClick={() => void createManagedProject()} disabled={!isConnected || creatingManagedProject} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">
@@ -249,26 +250,38 @@ export function GatewayPage() {
               </button>
             </div>
 
-            <div className="flex-1 space-y-2.5 overflow-y-auto pr-1 custom-scrollbar">
+            <div className="flex flex-1 flex-col gap-2.5">
               <button type="button" onClick={() => void openLocalFolder()} disabled={!isConnected || creatingLocalProject} className="group flex w-full items-center gap-4 rounded-xl border border-dashed border-wg-border-strong bg-wg-bg-surface/20 p-4 text-left transition-all hover:border-wg-honey/50 hover:bg-wg-bg-surface disabled:cursor-not-allowed disabled:opacity-60">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-dashed border-wg-border-strong bg-wg-bg-surface text-wg-text-muted transition-colors group-hover:border-wg-honey/50 group-hover:text-wg-honey">
                   <FolderKanban size={18} />
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium text-wg-text-primary">{creatingLocalProject ? 'Creating Project…' : 'Open Local Folder'}</div>
-                  <div className="mt-0.5 truncate text-xs text-wg-text-muted">Use the selected machine folder as a host_local desktop workspace</div>
+                  <div className="mt-0.5 truncate text-xs text-wg-text-muted">Use the selected machine folder as a process_local desktop workspace</div>
                 </div>
               </button>
 
               {!isConnected && (
-                <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel/50 p-5 text-sm text-wg-text-muted">
-                  Save a Control Plane connection to load real Projects. Workbench actions are hidden until the connection succeeds.
+                <div className="flex min-h-[220px] flex-1 items-center justify-center border-t border-wg-border-subtle px-8 text-center">
+                  <div className="max-w-md">
+                    <Globe size={22} className="mx-auto mb-3 text-wg-text-faint" />
+                    <div className="text-sm font-medium text-wg-text-secondary">Connect to load Projects</div>
+                    <p className="mt-1 text-xs leading-relaxed text-wg-text-muted">
+                      Save a Control Plane connection to open local folders and managed workspaces.
+                    </p>
+                  </div>
                 </div>
               )}
 
               {isConnected && liveProjects.length === 0 && (
-                <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-panel/50 p-5 text-sm text-wg-text-muted">
-                  Connected. Create a managed workspace or open a local folder to start your first Project.
+                <div className="flex min-h-[220px] flex-1 items-center justify-center border-t border-wg-border-subtle px-8 text-center">
+                  <div className="max-w-md">
+                    <FolderKanban size={22} className="mx-auto mb-3 text-wg-text-faint" />
+                    <div className="text-sm font-medium text-wg-text-secondary">No Projects yet</div>
+                    <p className="mt-1 text-xs leading-relaxed text-wg-text-muted">
+                      Create a managed workspace or open a local folder to start your first Project.
+                    </p>
+                  </div>
                 </div>
               )}
 

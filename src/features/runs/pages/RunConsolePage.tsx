@@ -14,6 +14,7 @@ import type { ChatMessage } from '@/features/runs/components/ChatStream';
 import { ToolCallCard } from '@/features/runs/components/ToolCallCard';
 import { describeComposerSendError, describeLiveRunError, type RunErrorNotice } from '@/features/runs/run-error-view-model';
 import { deriveRunLoopSummary } from '@/features/runs/run-view-model';
+import type { TimelineToolCallRecord } from '@/features/runs/timeline-segments';
 import { demoRunContext } from '@/shared/fixtures/demo-workspace';
 import { extractLatestRunId } from '@/shared/waggle/runtime-projections';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
@@ -66,11 +67,17 @@ export function RunConsolePage() {
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
   const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
   const [liveRunState, setLiveRunState] = useState<RunViewState | null>(null);
+  const [liveTimelineEvents, setLiveTimelineEvents] = useState<RunViewState['events']>([]);
+  const [liveToolCalls, setLiveToolCalls] = useState<TimelineToolCallRecord[]>([]);
   const [liveRunError, setLiveRunError] = useState<RunErrorNotice | null>(null);
   const pendingLiveRunStateRef = useRef<RunViewState | null>(null);
   const liveRunStateFrameRef = useRef<number | null>(null);
   const liveRunStateTimerRef = useRef<number | null>(null);
+  const liveToolCallsTimerRef = useRef<number | null>(null);
   const lastLiveRunStateFlushAtRef = useRef(0);
+  const conversationScrollRef = useRef<HTMLDivElement | null>(null);
+  const conversationContentRef = useRef<HTMLDivElement | null>(null);
+  const shouldStickToBottomRef = useRef(true);
   const [sessionMessages, setSessionMessages] = useState<ChatMessage[]>([]);
   const [optimisticMessages, setOptimisticMessages] = useState<ChatMessage[]>([]);
   const [composerText, setComposerText] = useState('');
@@ -99,7 +106,8 @@ export function RunConsolePage() {
   const runIsActive = Boolean(liveRunState && !liveRunState.completed && !liveRunState.failed && !hasTerminalRunEvent && server.mode === 'live');
   const canSubmitFollowUp = (isOffline || Boolean(composerText.trim())) && !creatingRun;
   const runLoopSummary = deriveRunLoopSummary(liveRunState, { disconnected: isOffline, fixture: isFixture, streamError: Boolean(liveRunError) });
-  const liveRunHasEvents = Boolean(runId && liveRunState?.events.some((event) => event.kind === 'run_event' && event.runId === runId));
+  const displayEvents = liveTimelineEvents.length > 0 ? liveTimelineEvents : liveRunState?.events ?? [];
+  const liveRunHasEvents = Boolean(runId && displayEvents.some((event) => event.kind === 'run_event' && event.runId === runId));
   const stableSessionMessages = sessionMessages.filter((message) => {
     if (message.role !== 'assistant') return true;
     if (!runId) return true;
@@ -108,7 +116,20 @@ export function RunConsolePage() {
     return true;
   });
   const visibleMessages = [...stableSessionMessages, ...optimisticMessages];
-  const hasConversation = Boolean(liveRunState && liveRunState.events.length > 0) || visibleMessages.length > 0;
+  const hasConversation = displayEvents.length > 0 || visibleMessages.length > 0;
+
+  const scrollConversationToBottom = (behavior: ScrollBehavior = 'auto') => {
+    const container = conversationScrollRef.current;
+    if (!container) return;
+    container.scrollTo({ top: container.scrollHeight, behavior });
+  };
+
+  const updateStickToBottom = () => {
+    const container = conversationScrollRef.current;
+    if (!container) return;
+    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    shouldStickToBottomRef.current = distanceFromBottom < 96;
+  };
 
   const scheduleLiveRunStateFlush = (state: RunViewState) => {
     pendingLiveRunStateRef.current = state;
@@ -153,11 +174,63 @@ export function RunConsolePage() {
     setOptimisticMessages((current) => current.filter((optimistic) => !messages.some((message) => message.role === optimistic.role && (!message.runId || !optimistic.runId || message.runId === optimistic.runId) && (message.content === optimistic.content || optimistic.pending))));
   };
 
+  const loadLiveToolCalls = async (targetRunId: string) => {
+    const response = await client.sdk.runs.toolCalls(targetRunId).catch(() => undefined);
+    const responseRecord = response && typeof response === 'object' && !Array.isArray(response) ? response as Record<string, unknown> : undefined;
+    const rawToolCalls = Array.isArray(responseRecord?.toolCalls) ? responseRecord.toolCalls : [];
+    setLiveToolCalls(rawToolCalls.filter((item): item is TimelineToolCallRecord => Boolean(item && typeof item === 'object' && !Array.isArray(item))));
+  };
+
+  const scheduleLiveToolCallsRefresh = (targetRunId: string) => {
+    if (liveToolCallsTimerRef.current !== null) return;
+    liveToolCallsTimerRef.current = window.setTimeout(() => {
+      liveToolCallsTimerRef.current = null;
+      void loadLiveToolCalls(targetRunId);
+    }, 500);
+  };
+
+  const appendLiveTimelineEvent = (event: ClientRunEvent) => {
+    if (event.kind !== 'run_event') return;
+    setLiveTimelineEvents((current) => {
+      const existingIndex = current.findIndex((item) => item.kind === 'run_event' && (item.id === event.id || (item.runId === event.runId && item.sequence === event.sequence)));
+      const next = existingIndex >= 0 ? current.slice() : [...current, event];
+      if (existingIndex >= 0) next[existingIndex] = event;
+      return next.sort((left, right) => {
+        const leftSequence = left.kind === 'run_event' ? left.sequence : Number.MAX_SAFE_INTEGER;
+        const rightSequence = right.kind === 'run_event' ? right.sequence : Number.MAX_SAFE_INTEGER;
+        return leftSequence - rightSequence;
+      });
+    });
+  };
+
   useEffect(() => {
     setLocalRunId(undefined);
     setRecoveredRunId(undefined);
     setReviewedChangeTargets(new Set());
+    shouldStickToBottomRef.current = true;
+    window.requestAnimationFrame(() => scrollConversationToBottom('auto'));
   }, [projectId, sessionId]);
+
+  useEffect(() => {
+    shouldStickToBottomRef.current = true;
+    window.requestAnimationFrame(() => scrollConversationToBottom('auto'));
+  }, [runId]);
+
+  useEffect(() => {
+    const content = conversationContentRef.current;
+    if (!content) return undefined;
+    const observer = new ResizeObserver(() => {
+      if (!shouldStickToBottomRef.current) return;
+      window.requestAnimationFrame(() => scrollConversationToBottom('auto'));
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!shouldStickToBottomRef.current) return;
+    window.requestAnimationFrame(() => scrollConversationToBottom(runIsActive ? 'auto' : 'smooth'));
+  }, [creatingRun, displayEvents.length, hasConversation, liveRunState?.lastSequence, runIsActive, visibleMessages.length]);
 
   useEffect(() => {
     if (runId || !sessionId || sessionId === 'sdk' || server.mode === 'fixture') return undefined;
@@ -198,6 +271,8 @@ export function RunConsolePage() {
   useEffect(() => {
     if (!runId || server.mode === 'fixture') {
       setLiveRunState(null);
+      setLiveTimelineEvents([]);
+      setLiveToolCalls([]);
       setLiveRunError(null);
       setOptimisticMessages([]);
       return;
@@ -209,6 +284,7 @@ export function RunConsolePage() {
 
     const controller = new AbortController();
     setLiveRunState(null);
+    setLiveTimelineEvents([]);
     pendingLiveRunStateRef.current = null;
     lastLiveRunStateFlushAtRef.current = 0;
 
@@ -225,6 +301,7 @@ export function RunConsolePage() {
         };
 
         const applyEvent = (event: ClientRunEvent) => {
+          appendLiveTimelineEvent(event);
           state = reduceRunViewState(state, event);
           scheduleLiveRunStateFlush(state);
           setLiveRunError(null);
@@ -232,6 +309,7 @@ export function RunConsolePage() {
           if (state.pendingConfirmations.length > 0) {
             void refreshPendingActions(runId);
           }
+          scheduleLiveToolCallsRefresh(runId);
         };
 
         const pollMissingEvents = async () => {
@@ -256,6 +334,7 @@ export function RunConsolePage() {
           if (state.completed) break;
         }
         await loadSessionMessages();
+        await loadLiveToolCalls(runId);
       } catch (error) {
         if (!controller.signal.aborted) {
           setLiveRunError(describeLiveRunError(error));
@@ -273,8 +352,17 @@ export function RunConsolePage() {
         window.clearTimeout(liveRunStateTimerRef.current);
         liveRunStateTimerRef.current = null;
       }
+      if (liveToolCallsTimerRef.current !== null) {
+        window.clearTimeout(liveToolCallsTimerRef.current);
+        liveToolCallsTimerRef.current = null;
+      }
     };
   }, [client, projectId, refreshPendingActions, refreshProjectChanges, runId, server.mode, sessionId]);
+
+  useEffect(() => {
+    if (!runId || server.mode === 'fixture') return;
+    scheduleLiveToolCallsRefresh(runId);
+  }, [runId, server.mode, liveRunState?.lastSequence]);
 
   useEffect(() => {
     void loadSessionMessages();
@@ -463,71 +551,74 @@ export function RunConsolePage() {
         </div>
       )}
 
-      <div className="flex-1 space-y-6 overflow-y-auto scroll-smooth px-6 py-5">
-        {hasConversation ? (
-          <div className="mx-auto w-full max-w-4xl">
-            <ChatStream
-              events={liveRunState?.events ?? []}
-              messages={visibleMessages}
-              developerMode={developerMode}
-              streaming={runIsActive || creatingRun}
-              pendingConfirmations={liveRunState?.pendingConfirmations ?? []}
-              onSelectTool={selectToolCall}
-              onReviewDiff={reviewDiff}
-              onApproveConfirmation={(id) => void decideLiveApproval(id, 'approve')}
-              onDenyConfirmation={(id) => void decideLiveApproval(id, 'deny')}
-              canApproveConfirmation={canApproveConfirmation}
-            />
-          </div>
-        ) : isFixture ? (
-          <>
-            <div className="mx-auto flex w-full max-w-4xl gap-4">
-              <div className="flex-1">
-                <div className="mb-1 text-[11px] font-medium uppercase tracking-wider text-wg-text-muted">User</div>
-                <div className="text-[13px] leading-relaxed text-wg-text-primary">
-                  Refactor the authentication middleware to use standard fetch API instead of node-fetch.
+      <div ref={conversationScrollRef} onScroll={updateStickToBottom} className="flex-1 overflow-y-auto scroll-smooth px-6 py-5">
+        <div ref={conversationContentRef} className="space-y-6">
+          {hasConversation ? (
+            <div className="mx-auto w-full max-w-4xl">
+              <ChatStream
+                events={displayEvents}
+                messages={visibleMessages}
+                developerMode={developerMode}
+                streaming={runIsActive || creatingRun}
+                toolCalls={liveToolCalls}
+                pendingConfirmations={liveRunState?.pendingConfirmations ?? []}
+                onSelectTool={selectToolCall}
+                onReviewDiff={reviewDiff}
+                onApproveConfirmation={(id) => void decideLiveApproval(id, 'approve')}
+                onDenyConfirmation={(id) => void decideLiveApproval(id, 'deny')}
+                canApproveConfirmation={canApproveConfirmation}
+              />
+            </div>
+          ) : isFixture ? (
+            <>
+              <div className="mx-auto flex w-full max-w-4xl gap-4">
+                <div className="flex-1">
+                  <div className="mb-1 text-[11px] font-medium uppercase tracking-wider text-wg-text-muted">User</div>
+                  <div className="text-[13px] leading-relaxed text-wg-text-primary">
+                    Refactor the authentication middleware to use standard fetch API instead of node-fetch.
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <div className="mx-auto flex w-full max-w-4xl gap-4">
-              <div className="flex-1">
-                <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-wider text-wg-text-muted">
-                  Assistant
-                  <span className="text-[10px] font-medium normal-case tracking-normal text-wg-text-faint animate-pulse">streaming...</span>
-                </div>
-                <div className="space-y-4 text-[13px] leading-relaxed text-wg-text-primary">
-                  <p>
-                    I understand. I need to modify the authentication middleware to replace <code className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1 py-0.5 font-mono text-[12px] text-wg-text-secondary">node-fetch</code> with the standard native <code className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1 py-0.5 font-mono text-[12px] text-wg-text-secondary">fetch</code> API.
-                  </p>
+              <div className="mx-auto flex w-full max-w-4xl gap-4">
+                <div className="flex-1">
+                  <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-wider text-wg-text-muted">
+                    Assistant
+                    <span className="text-[10px] font-medium normal-case tracking-normal text-wg-text-faint animate-pulse">streaming...</span>
+                  </div>
+                  <div className="space-y-4 text-[13px] leading-relaxed text-wg-text-primary">
+                    <p>
+                      I understand. I need to modify the authentication middleware to replace <code className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1 py-0.5 font-mono text-[12px] text-wg-text-secondary">node-fetch</code> with the standard native <code className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1 py-0.5 font-mono text-[12px] text-wg-text-secondary">fetch</code> API.
+                    </p>
 
-                  <ToolCallCard id="call_123" selected={isSelected('call_123')} mode="allow" toolName="workspace.read" summary="Read src/middleware/auth.ts from the project workspace." targetLabel="src/middleware/auth.ts" onSelect={selectToolCall} />
+                    <ToolCallCard id="call_123" selected={isSelected('call_123')} mode="allow" toolName="workspace.read" summary="Read src/middleware/auth.ts from the project workspace." targetLabel="src/middleware/auth.ts" onSelect={selectToolCall} />
 
-                  <p>
-                    I have read the file. I will now modify it to use the global <code className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1 py-0.5 font-mono text-[12px] text-wg-text-secondary">fetch</code> API.
-                  </p>
+                    <p>
+                      I have read the file. I will now modify it to use the global <code className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1 py-0.5 font-mono text-[12px] text-wg-text-secondary">fetch</code> API.
+                    </p>
 
-                  <ToolCallCard
-                    id="call_124"
-                    selected={isSelected('call_124')}
-                    mode="ask"
-                    toolName="workspace.patch"
-                    summary="The agent wants to modify src/middleware/auth.ts."
-                    targetLabel="src/middleware/auth.ts"
-                    onSelect={selectToolCall}
-                    onReviewDiff={() => reviewDiff('src/middleware/auth.ts')}
-                    onApprove={() => decideFixtureApproval('approve')}
-                    onDeny={() => decideFixtureApproval('deny')}
-                  />
+                    <ToolCallCard
+                      id="call_124"
+                      selected={isSelected('call_124')}
+                      mode="ask"
+                      toolName="workspace.patch"
+                      summary="The agent wants to modify src/middleware/auth.ts."
+                      targetLabel="src/middleware/auth.ts"
+                      onSelect={selectToolCall}
+                      onReviewDiff={() => reviewDiff('src/middleware/auth.ts')}
+                      onApprove={() => decideFixtureApproval('approve')}
+                      onDeny={() => decideFixtureApproval('deny')}
+                    />
+                  </div>
                 </div>
               </div>
+            </>
+          ) : (
+            <div className="mx-auto w-full max-w-4xl rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-5 text-sm text-wg-text-muted">
+              {liveRunError ? 'Live task updates are unavailable. Open Diagnostics for connection details.' : 'Waiting for live run events from the Control Plane. No conversation, tool activity, or approval has been reported yet.'}
             </div>
-          </>
-        ) : (
-          <div className="mx-auto w-full max-w-4xl rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-5 text-sm text-wg-text-muted">
-            {liveRunError ? 'Live task updates are unavailable. Open Diagnostics for connection details.' : 'Waiting for live run events from the Control Plane. No conversation, tool activity, or approval has been reported yet.'}
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       <div className="z-10 flex-shrink-0 border-t border-wg-border-subtle bg-wg-bg-app p-4 pb-6" onClick={(event) => event.stopPropagation()}>

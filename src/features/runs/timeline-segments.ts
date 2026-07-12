@@ -100,6 +100,18 @@ export interface ArtifactSegment extends TimelineSegmentBase {
 
 export type TimelineSegment = UserMessageSegment | AssistantTextSegment | ToolCallSegment | ApprovalSegment | DiffSummarySegment | ArtifactSegment | ErrorSegment;
 
+export interface TimelineToolCallRecord {
+  id?: string;
+  toolCallId?: string;
+  toolName?: string;
+  input?: unknown;
+  arguments?: unknown;
+  output?: unknown;
+  result?: unknown;
+  status?: string;
+  durationMs?: number;
+}
+
 type LegacyRunEvent = Extract<ClientRunEvent, { kind: 'run_event' }>;
 type NormalizedRunEvent = SdkRunEvent;
 export type TimelineInputEvent = RunViewState['events'][number] | SdkRunEvent | unknown;
@@ -319,6 +331,29 @@ const toolCallIdFromPayload = (payload: Record<string, unknown> | undefined, eve
 
 const durationFromPayload = (payload: Record<string, unknown> | undefined) => numberValue(payload?.durationMs) ?? numberValue(payload?.elapsedMs) ?? numberValue(payloadOutput(payload)?.durationMs);
 
+const statusFromString = (value: unknown): ToolCallSegment['status'] | undefined => {
+  const status = stringValue(value)?.toLowerCase();
+  if (!status) return undefined;
+  if (status.includes('confirmation') || status.includes('approval') || status.includes('ask')) return 'needs_approval';
+  if (status.includes('denied') || status.includes('rejected')) return 'denied';
+  if (status.includes('fail') || status.includes('error')) return 'failed';
+  if (status.includes('running') || status.includes('pending') || status.includes('started')) return 'running';
+  if (status.includes('succeed') || status.includes('success') || status.includes('complete') || status === 'ok') return 'succeeded';
+  return undefined;
+};
+
+const toolStatusFromPayload = (payload: Record<string, unknown> | undefined): ToolCallSegment['status'] | undefined => {
+  const output = payloadOutput(payload);
+  const details = record(payload?.details);
+  if (output?.requiresConfirmation === true || details?.requiresConfirmation === true) return 'needs_approval';
+  if (output?.denied === true || details?.denied === true) return 'denied';
+  return statusFromString(payload?.status)
+    ?? statusFromString(output?.status)
+    ?? statusFromString(details?.status)
+    ?? (output?.ok === false ? 'failed' : undefined)
+    ?? (output?.ok === true ? 'succeeded' : undefined);
+};
+
 const toolStatusFromType = (type: string): ToolCallSegment['status'] => {
   const normalized = type.toLowerCase();
   if (normalized.includes('failed') || normalized.includes('error')) return 'failed';
@@ -343,7 +378,11 @@ const toolSummary = (toolName: string, target: string | undefined, status: ToolC
   const explicit = stringValue(payload?.summary) ?? stringValue(payloadOutput(payload)?.summary);
   if (explicit) return explicit;
   if (status === 'failed') return toolFailureDetail(payload) ?? `${humanToolTitle(toolName)} failed.`;
-  if (status === 'denied') return `${humanToolTitle(toolName)} was denied.`;
+  if (status === 'denied') return toolFailureDetail(payload) ?? `${humanToolTitle(toolName)} was denied.`;
+  if (status === 'needs_approval') {
+    const reason = toolFailureDetail(payload);
+    return `${humanToolTitle(toolName)} requires confirmation${reason ? `: ${reason}` : '.'}`;
+  }
   const output = payloadOutput(payload);
   const exitCode = numberValue(output?.exitCode) ?? numberValue(payload?.exitCode);
   const additions = numberValue(output?.additions) ?? numberValue(payload?.additions);
@@ -361,6 +400,7 @@ export const toolFailureDetail = (payload: Record<string, unknown> | undefined) 
   const schemaErrors = Array.isArray(payload?.schemaErrors) ? payload.schemaErrors.filter((item): item is string => typeof item === 'string' && item.trim().length > 0) : [];
   if (schemaErrors.length > 0) return schemaErrors.join('; ');
   return stringValue(output?.error)
+    ?? stringValue(output?.reason)
     ?? stringValue(output?.message)
     ?? stringValue(details?.reason)
     ?? stringValue(details?.status)
@@ -403,6 +443,9 @@ const previewFromRecord = (label: string, value: Record<string, unknown> | undef
   const exitCode = numberValue(value.exitCode);
   const stdout = stringValue(value.stdout);
   const stderr = stringValue(value.stderr);
+  const denied = value.denied === true;
+  const deniedReason = stringValue(value.reason);
+  const requiresConfirmation = value.requiresConfirmation === true;
   const query = stringValue(value.query);
   const results = stringifyResults(value.results ?? value.matches);
   const additions = numberValue(value.additions);
@@ -423,7 +466,10 @@ const previewFromRecord = (label: string, value: Record<string, unknown> | undef
             ?? stdout
             ?? stderr
             ?? stringValue(value.error)
-            ?? stringValue(value.message);
+            ?? stringValue(value.message)
+            ?? (requiresConfirmation ? `Requires confirmation${deniedReason ? `: ${deniedReason}` : ''}` : undefined)
+            ?? (denied ? `Denied${deniedReason ? `: ${deniedReason}` : ''}` : undefined)
+            ?? deniedReason;
   const path = target ?? stringValue(value.path) ?? stringValue(value.filePath) ?? stringValue(value.artifactPath) ?? uri;
   const lineCount = numberValue(value.lineCount) ?? numberValue(value.lines);
   if (!content && !path && !lineCount) return undefined;
@@ -444,6 +490,93 @@ const toolPreviewKind = (toolName: string, side: 'input' | 'output'): ToolPrevie
 const isToolEvent = (event: NormalizedRunEvent) => {
   const type = event.type.toLowerCase();
   return type.includes('tool') || type.includes('workspace.') || type.includes('shell.') || Boolean(record(event.payload)?.publicView);
+};
+
+const toolCallInputFromPart = (part: Record<string, unknown>) => record(part.input)
+  ?? record(part.arguments)
+  ?? record(part.args)
+  ?? record(part.parameters)
+  ?? record(part.params);
+
+const toolNameFromToolCallPart = (part: Record<string, unknown>) => {
+  const functionRecord = record(part.function);
+  return stringValue(part.toolName)
+    ?? stringValue(part.name)
+    ?? stringValue(functionRecord?.name);
+};
+
+const isToolCallPart = (part: Record<string, unknown>) => {
+  const type = stringValue(part.type)?.toLowerCase().replace(/[_-]/g, '');
+  return Boolean(toolNameFromToolCallPart(part) && (
+    type === 'toolcall'
+    || type === 'tooluse'
+    || type === 'functioncall'
+    || type === 'tool'
+    || part.toolCallId
+    || part.arguments
+    || part.input
+  ));
+};
+
+const collectToolCallParts = (value: unknown, depth = 0): Record<string, unknown>[] => {
+  if (depth > 4) return [];
+  if (Array.isArray(value)) return value.flatMap((item) => collectToolCallParts(item, depth + 1));
+  const valueRecord = record(value);
+  if (!valueRecord) return [];
+  if (isToolCallPart(valueRecord)) return [valueRecord];
+  return [
+    ...collectToolCallParts(valueRecord.content, depth + 1),
+    ...collectToolCallParts(valueRecord.partial, depth + 1),
+    ...collectToolCallParts(valueRecord.delta, depth + 1),
+  ];
+};
+
+const embeddedToolCallPayloadsFromEvent = (event: NormalizedRunEvent): Record<string, unknown>[] => {
+  const type = event.type.toLowerCase();
+  if (type !== 'message.delta' && type !== 'message.part.delta' && type !== 'message.completed' && type !== 'message.part.completed') return [];
+  const payload = record(event.payload);
+  const message = record(payload?.message);
+  const messageRole = stringValue(message?.role)?.toLowerCase();
+  if (messageRole && messageRole !== 'assistant') return [];
+  const assistantMessageEvent = record(payload?.assistantMessageEvent);
+  const sources = [
+    message?.content,
+    record(assistantMessageEvent?.partial)?.content,
+    assistantMessageEvent?.partial,
+  ];
+  return sources.flatMap((source) => collectToolCallParts(source)).map((part) => {
+    const toolName = toolNameFromToolCallPart(part) ?? 'tool.call';
+    const input = toolCallInputFromPart(part);
+    return {
+      toolCallId: stringValue(part.toolCallId) ?? stringValue(part.id) ?? stringValue(part.callId) ?? `${event.runId}:tool:${event.sequence}`,
+      toolName,
+      input,
+      arguments: input,
+      status: 'running',
+    };
+  });
+};
+
+const toolResultPayloadFromEvent = (event: NormalizedRunEvent): Record<string, unknown> | undefined => {
+  const type = event.type.toLowerCase();
+  if (type !== 'message.completed' && type !== 'message.part.completed' && type !== 'message.delta' && type !== 'message.part.delta') return undefined;
+  const payload = record(event.payload);
+  const message = record(payload?.message);
+  const messageRole = stringValue(message?.role)?.toLowerCase();
+  if (messageRole !== 'toolresult' && messageRole !== 'tool_result' && messageRole !== 'tool') return undefined;
+  const details = record(message?.details) ?? record(payload?.details);
+  const output = record(details?.output) ?? record(message?.output) ?? record(payload?.output) ?? record(payload?.result) ?? (() => {
+    const text = textFromMessageLike(message?.content, false, true);
+    return text ? { text } : undefined;
+  })();
+  const toolName = stringValue(details?.toolName) ?? stringValue(message?.toolName) ?? stringValue(payload?.toolName) ?? 'tool.call';
+  return {
+    toolCallId: stringValue(details?.toolCallId) ?? stringValue(message?.toolCallId) ?? stringValue(payload?.toolCallId) ?? stringValue(eventCorrelation(event)?.toolCallId) ?? `${event.runId}:tool:${event.sequence}`,
+    toolName,
+    output,
+    result: output,
+    status: toolStatusFromPayload({ output, details }) ?? 'succeeded',
+  };
 };
 
 const isConfirmationEvent = (event: NormalizedRunEvent) => {
@@ -502,7 +635,9 @@ const upsertToolSegment = (segments: TimelineSegment[], event: NormalizedRunEven
   const toolName = toolNameFromPayload(publicView ?? payload, event.type);
   const toolCallId = toolCallIdFromPayload(payload, event);
   const existing = segments.find((segment): segment is ToolCallSegment => segment.type === 'tool_call' && segment.toolCallId === toolCallId);
-  const status = stringValue(publicView?.status) as ToolCallSegment['status'] | undefined ?? toolStatusFromType(event.type);
+  const status = toolStatusFromPayload(payload)
+    ?? statusFromString(publicView?.status)
+    ?? toolStatusFromType(event.type);
   const target = stringValue(publicView?.target) ?? firstTarget(payload) ?? existing?.target;
   const next: ToolCallSegment = {
     id: `tool:${toolCallId}`,
@@ -530,6 +665,26 @@ const upsertToolSegment = (segments: TimelineSegment[], event: NormalizedRunEven
     return;
   }
   segments.push(next);
+};
+
+const applyEmbeddedToolMessageEvents = (segments: TimelineSegment[], events: NormalizedRunEvent[]) => {
+  for (const event of events) {
+    for (const payload of embeddedToolCallPayloadsFromEvent(event)) {
+      upsertToolSegment(segments, { ...event, type: 'tool.call.started', payload: { ...event.payload, ...payload } as SdkRunEvent['payload'] });
+    }
+    const resultPayload = toolResultPayloadFromEvent(event);
+    if (resultPayload) {
+      const resultStatus = toolStatusFromPayload(resultPayload) ?? statusFromString(resultPayload.status) ?? 'succeeded';
+      const resultType = resultStatus === 'denied'
+        ? 'tool.call.denied'
+        : resultStatus === 'failed'
+          ? 'tool.call.failed'
+          : resultStatus === 'needs_approval'
+            ? 'confirmation.required'
+            : 'tool.call.completed';
+      upsertToolSegment(segments, { ...event, type: resultType, payload: { ...event.payload, ...resultPayload } as SdkRunEvent['payload'] });
+    }
+  }
 };
 
 const appendApprovalSegment = (segments: TimelineSegment[], event: NormalizedRunEvent) => {
@@ -798,6 +953,61 @@ const mapSdkToolSegment = (segment: Extract<SdkTimelineSegment, { kind: 'tool_ca
   };
 };
 
+const toolCallRecordId = (toolCall: TimelineToolCallRecord) => stringValue(toolCall.toolCallId) ?? stringValue(toolCall.id);
+
+const toolCallRecordPayload = (toolCall: TimelineToolCallRecord): Record<string, unknown> => ({
+  toolCallId: toolCallRecordId(toolCall),
+  toolName: toolCall.toolName,
+  input: toolCall.input ?? toolCall.arguments,
+  output: toolCall.output ?? toolCall.result,
+  status: toolCall.status,
+  durationMs: toolCall.durationMs,
+});
+
+const toolCallRecordStatus = (toolCall: TimelineToolCallRecord, currentStatus: ToolCallSegment['status']): ToolCallSegment['status'] => {
+  const status = stringValue(toolCall.status)?.toLowerCase();
+  const output = record(toolCall.output) ?? record(toolCall.result);
+  if (output?.requiresConfirmation === true) return 'needs_approval';
+  if (output?.denied === true || status === 'denied') return 'denied';
+  if (status?.includes('fail') || status?.includes('error') || status === 'rejected') return 'failed';
+  if (status?.includes('running') || status === 'pending') return 'running';
+  if (status && currentStatus !== 'needs_approval') return 'succeeded';
+  return currentStatus;
+};
+
+const applyToolCallRecords = (segments: TimelineSegment[], toolCalls: readonly TimelineToolCallRecord[] | undefined) => {
+  if (!toolCalls?.length) return;
+  const byId = new Map(toolCalls.flatMap((toolCall) => {
+    const id = toolCallRecordId(toolCall);
+    return id ? [[id, toolCall] as const] : [];
+  }));
+
+  for (const segment of segments) {
+    if (segment.type !== 'tool_call') continue;
+    const toolCall = byId.get(segment.toolCallId);
+    if (!toolCall) continue;
+
+    const payload = toolCallRecordPayload(toolCall);
+    const status = toolCallRecordStatus(toolCall, segment.status);
+    const target = segment.target ?? firstTarget(payload);
+    const outputPreview = previewFromRecord('Output', record(toolCall.output) ?? record(toolCall.result), target, toolPreviewKind(segment.toolName, 'output'));
+    const inputPreview = previewFromRecord('Input', record(toolCall.input) ?? record(toolCall.arguments), target, toolPreviewKind(segment.toolName, 'input'));
+
+    segment.status = status;
+    segment.target = target;
+    segment.durationMs = numberValue(toolCall.durationMs) ?? segment.durationMs;
+    segment.inputPreview = inputPreview ?? segment.inputPreview;
+    segment.outputPreview = outputPreview ?? segment.outputPreview;
+    if (status === 'denied' || status === 'failed') {
+      segment.summary = toolFailureDetail(payload) ?? toolSummary(segment.toolName, target, status, payload);
+    } else if (status === 'needs_approval') {
+      const output = record(toolCall.output) ?? record(toolCall.result);
+      const reason = stringValue(output?.reason);
+      segment.summary = `${humanToolTitle(segment.toolName)} requires confirmation${reason ? `: ${reason}` : '.'}`;
+    }
+  }
+};
+
 const mapSdkSegment = (
   segment: SdkTimelineSegment,
   sourceEventsByToolCallId: Map<string, NormalizedRunEvent>,
@@ -890,7 +1100,7 @@ const mapSdkSegment = (
   };
 };
 
-export const buildTimelineSegments = (events: readonly TimelineInputEvent[], messages: ChatMessage[], developerMode: boolean, streaming: boolean): TimelineSegment[] => {
+export const buildTimelineSegments = (events: readonly TimelineInputEvent[], messages: ChatMessage[], developerMode: boolean, streaming: boolean, toolCalls?: readonly TimelineToolCallRecord[]): TimelineSegment[] => {
   const segments: TimelineSegment[] = [];
   const sortedEvents = events
     .flatMap((event) => normalizeRunEvent(event) ?? [])
@@ -933,6 +1143,8 @@ export const buildTimelineSegments = (events: readonly TimelineInputEvent[], mes
   }
 
   segments.push(...sdkSegments);
+  applyEmbeddedToolMessageEvents(segments, reducerEvents);
+  applyToolCallRecords(segments, toolCalls);
 
   void streaming;
 

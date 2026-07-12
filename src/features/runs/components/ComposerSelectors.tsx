@@ -143,10 +143,10 @@ function ComposerPicker({ icon, title, value, label, options, onSelect }: { icon
       >
         {icon}
         <span className="truncate">{label}</span>
-        <ChevronDown size={11} className="text-wg-text-faint" />
+        <ChevronDown size={11} className={cn('text-wg-text-faint transition-transform', open && 'rotate-180')} />
       </button>
       {open && (
-        <div ref={popoverRef} className="absolute left-0 top-full z-50 mt-2 w-72 rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-2 shadow-2xl shadow-black/30">
+        <div ref={popoverRef} className="absolute bottom-full left-0 z-50 mb-2 w-72 rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-2 shadow-2xl shadow-black/30">
           <div className="px-2 pb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-faint">{title}</div>
           <div className="max-h-80 overflow-y-auto">
             {grouped.map((group) => (

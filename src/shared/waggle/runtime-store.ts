@@ -123,7 +123,9 @@ function isLocalFilesystemVisibilityError(error: unknown) {
   return (
     (normalized.includes('enoent') && normalized.includes('stat')) ||
     normalized.includes('no such file or directory') ||
-    normalized.includes('workspace_shell_requires_local_filesystem')
+    normalized.includes('workspace_shell_requires_local_filesystem') ||
+    normalized.includes('workspace_shell_requires_filesystem') ||
+    normalized.includes('shell_requires_filesystem')
   );
 }
 
@@ -274,7 +276,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       templateId: 'desktop-default',
       metadata: {
         createdFromTemplate: 'desktop-default',
-        labels: normalizedRootPath ? ['desktop', 'local-filesystem'] : ['desktop', 'managed-workspace'],
+        labels: normalizedRootPath ? ['desktop', 'local-filesystem', 'process-local'] : ['desktop', 'managed-workspace'],
       },
       filesystem: normalizedRootPath
         ? {

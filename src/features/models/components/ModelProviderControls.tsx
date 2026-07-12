@@ -42,11 +42,14 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
         title="Choose model"
       >
         <span className="max-w-[180px] truncate">{label}</span>
-        <ChevronDown size={13} />
+        <ChevronDown size={13} className={cn('transition-transform', open && 'rotate-180')} />
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-2 w-[360px] rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-3 shadow-2xl shadow-black/30">
+        <div className={cn(
+          'absolute right-0 z-50 w-[360px] rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-3 shadow-2xl shadow-black/30',
+          compact ? 'bottom-full mb-2' : 'top-full mt-2',
+        )}>
           <div className="mb-3 flex items-center gap-2">
             <input
               value={query}

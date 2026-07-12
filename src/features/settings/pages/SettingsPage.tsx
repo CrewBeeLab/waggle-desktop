@@ -234,7 +234,7 @@ export function SettingsPage() {
             </div>
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
               <div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted"><Plug size={13} /> Capability model</div>
-              <div className="text-sm text-wg-text-secondary">host_local means the current Control Plane or Desktop sidecar process must directly see the selected folder; Docker container paths are never used as a silent substitute.</div>
+              <div className="text-sm text-wg-text-secondary">process_local means the current Control Plane or Desktop sidecar process must directly see the selected folder; Docker container paths are never used as a silent substitute.</div>
             </div>
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
               <div className="mb-2 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted"><ShieldCheck size={13} /> Direct Mode ask</div>

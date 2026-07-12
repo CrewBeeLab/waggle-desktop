@@ -255,13 +255,13 @@ function createMockControlPlane() {
         return json(response, 200, { status: 'compatible', warnings: [], compatibility: { runProviderSurface: true }, storage: {}, runtime: {} });
       }
       if (request.method === 'GET' && pathname === '/waggle/v1/doctor') {
-        return json(response, 200, { template: 'desktop-default', filesystem: 'host_local', placement: 'desktop_local', capabilityBinding: true, runProviderSurface: true, businessEffectProposal: true });
+        return json(response, 200, { template: 'desktop-default', filesystem: 'process_local', placement: 'desktop_local', capabilityBinding: true, runProviderSurface: true, businessEffectProposal: true });
       }
       if (request.method === 'GET' && pathname === '/waggle/v1/projects') return json(response, 200, { projects: state.projects });
       if (request.method === 'POST' && pathname === '/waggle/v1/projects') return json(response, 200, { project: state.projects[0] });
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}`) return json(response, 200, { project: state.projects[0] });
       if (request.method === 'POST' && pathname === `/waggle/v1/projects/${projectId}/archive`) return json(response, 200, { archived: true });
-      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/filesystem`) return json(response, 200, { projectId, filesystem: { driver: 'host_local', placement: 'desktop_local', rootRef: root, displayPath: root, accessMode: 'staged_write' } });
+      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/filesystem`) return json(response, 200, { projectId, filesystem: { driver: 'process_local', placement: 'desktop_local', rootRef: root, displayPath: root, accessMode: 'staged_write', shellMode: 'ask' } });
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/artifacts`) {
         return json(response, 200, { projectId, artifacts: [{ artifactId: 'artifact_harness_auth', path: changedPath, runId, toolCallId: 'tool_harness_patch' }] });
       }

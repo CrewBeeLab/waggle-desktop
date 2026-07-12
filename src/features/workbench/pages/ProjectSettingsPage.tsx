@@ -58,9 +58,9 @@ export function ProjectSettingsPage() {
               <Database size={14} /> Default Filesystem
             </h2>
             <div className="space-y-3 text-sm text-wg-text-secondary">
-              <p>The concrete filesystem binding is created by the Control Plane from the desktop-default template. For local folder Projects, the selected machine folder remains the source of truth as a host_local desktop workspace.</p>
+              <p>The concrete filesystem binding is created by the Control Plane from the desktop-default template. For local folder Projects, the selected machine folder remains the source of truth as a process_local desktop workspace.</p>
               <div className="rounded border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-muted">
-                waggle.filesystem · host_local or sandbox_virtual · staged_write
+                waggle.filesystem · process_local or managed_workspace · staged_write
               </div>
               <p className="text-xs leading-relaxed text-wg-text-muted">When the Control Plane runs in Docker, mount the physical folder and pass the container path, or use a local Desktop sidecar. Desktop will not replace the selected folder with a container-only path.</p>
             </div>

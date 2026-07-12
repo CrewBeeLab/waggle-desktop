@@ -1,10 +1,30 @@
 import assert from 'node:assert/strict';
 import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { buildActivities, buildLiveMessages } from '../../../src/features/runs/components/ChatStream.tsx';
+import { StableMarkdown } from '../../../src/features/runs/components/StableMarkdown.tsx';
 import { AssistantTextStreamBuffer, buildTimelineSegments } from '../../../src/features/runs/timeline-segments.ts';
 import { describeComposerSendError, describeLiveRunError } from '../../../src/features/runs/run-error-view-model.ts';
 import { deriveRunLoopSummary } from '../../../src/features/runs/run-view-model.ts';
 import { readProjectFile } from '../helpers/project.ts';
+
+const verifyMarkdownGfmRenderingSmoke = () => {
+  const markdown = [
+    '| Tool | Status |',
+    '| --- | --- |',
+    '| `shell.exec` | **Denied** |',
+    '| `workspace.read` | Available |',
+    '',
+    '~~obsolete~~',
+  ].join('\n');
+  const html = renderToStaticMarkup(createElement(StableMarkdown, { text: markdown }));
+  assert.match(html, /<table/);
+  assert.match(html, /<th[^>]*>Tool<\/th>/);
+  assert.match(html, /<code[^>]*>shell\.exec<\/code>/);
+  assert.match(html, /<strong[^>]*>Denied<\/strong>/);
+  assert.match(html, /<del[^>]*>obsolete<\/del>/);
+};
 
 const verifyMessageDeltaStreamingSmoke = () => {
   const events = [
@@ -370,6 +390,95 @@ const verifyApprovalDiffArtifactTimelineSmoke = () => {
   assert.equal(diff?.changedFiles[0], 'src/app.ts +3 -1');
 };
 
+const verifyEmbeddedToolCallMessagePartSmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_embedded_tool_call',
+      runId: 'run_embedded_tool_call',
+      sequence: 1,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: {
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: 'I will write a file.' },
+            { type: 'toolCall', id: 'call_write_file', name: 'workspace.artifact.create', arguments: { path: 'demo_write.txt', content: 'hello' } },
+          ],
+        },
+        assistantMessageEvent: {
+          type: 'text_delta',
+          delta: 'I will write a file.',
+          partial: {
+            content: [
+              { type: 'text', text: 'I will write a file.' },
+              { type: 'toolCall', id: 'call_write_file', name: 'workspace.artifact.create', arguments: { path: 'demo_write.txt', content: 'hello' } },
+            ],
+          },
+        },
+      },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const timeline = buildTimelineSegments(events, [], false, true);
+  const tool = timeline.find((segment) => segment.type === 'tool_call');
+  assert.equal(tool?.toolCallId, 'call_write_file');
+  assert.equal(tool?.status, 'running');
+  assert.equal(tool?.target, 'demo_write.txt');
+  assert.equal(tool?.inputPreview?.path, 'demo_write.txt');
+};
+
+const verifyToolResultMessageUpdatesEmbeddedToolSmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_embedded_shell_call',
+      runId: 'run_embedded_tool_result',
+      sequence: 1,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: {
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: 'I will run a command.' },
+            { type: 'toolCall', id: 'call_shell', name: 'shell.exec', arguments: { command: 'echo hello' } },
+          ],
+        },
+      },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_tool_result_denied',
+      runId: 'run_embedded_tool_result',
+      sequence: 2,
+      type: 'message.completed',
+      timestamp: '2026-01-01T00:00:00.001Z',
+      payload: {
+        message: {
+          role: 'toolResult',
+          toolCallId: 'call_shell',
+          toolName: 'shell.exec',
+          content: [{ type: 'text', text: 'Shell denied by policy.' }],
+          details: {
+            toolCallId: 'call_shell',
+            toolName: 'shell.exec',
+            output: { ok: false, denied: true, reason: 'shell_policy_default_deny' },
+          },
+        },
+      },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const timeline = buildTimelineSegments(events, [], false, true);
+  const tool = timeline.find((segment) => segment.type === 'tool_call');
+  assert.equal(tool?.toolCallId, 'call_shell');
+  assert.equal(tool?.status, 'denied');
+  assert.match(tool?.summary ?? '', /shell_policy_default_deny/);
+  assert.match(tool?.outputPreview?.content ?? '', /Denied: shell_policy_default_deny/);
+};
+
 const verifyHistoricalMessagesDoNotHideNewRunSmoke = () => {
   const events = [
     {
@@ -656,6 +765,7 @@ const verifyUserMessageCompletedIsNotAssistantSmoke = () => {
 };
 
 export const verifyRunComposerSmoke = async () => {
+  verifyMarkdownGfmRenderingSmoke();
   verifyMessageDeltaStreamingSmoke();
   verifyThinkingStartDoesNotPreloadFullReasoningSmoke();
   verifyLegacyPartialDeltaStreamingSmoke();
@@ -664,6 +774,8 @@ export const verifyRunComposerSmoke = async () => {
   verifyLargeDeltaTimelineSmoke();
   verifyOutOfOrderDuplicateTimelineSmoke();
   verifyApprovalDiffArtifactTimelineSmoke();
+  verifyEmbeddedToolCallMessagePartSmoke();
+  verifyToolResultMessageUpdatesEmbeddedToolSmoke();
   verifyHistoricalMessagesDoNotHideNewRunSmoke();
   verifyFinalSessionMessageKeepsThinkingWithoutPendingSmoke();
   verifyCompletedMessageDoesNotMixThinkingIntoAnswerSmoke();
@@ -696,12 +808,21 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(chatStream, /MarkdownText/);
   assert.match(chatStream, /renderInlineMarkdown/);
   assert.match(chatStream, /<pre/);
+  const stableMarkdown = await readProjectFile('src/features/runs/components/StableMarkdown.tsx');
+  assert.match(stableMarkdown, /ReactMarkdown/);
+  assert.match(stableMarkdown, /remarkGfm/);
+  assert.match(stableMarkdown, /overflow-x-auto[\s\S]*<table/);
+  assert.match(chatStream, /lazy\(\(\) => import\('@\/features\/runs\/components\/StableMarkdown'\)\)/);
+  assert.match(chatStream, /stableMarkdown \? <MarkdownText[\s\S]*<StreamingText/);
   assert.match(timelineSegments, /withLegacyMessagePartIds/);
   assert.match(timelineSegments, /text_delta/);
   assert.match(chatStream, /toolFailureDetail/);
   assert.match(chatStream, /ConversationTimeline/);
   assert.match(chatStream, /ToolCallSegmentView/);
+  assert.doesNotMatch(chatStream, /streamKind === 'thinking' && !developerMode/);
   assert.match(chatStream, /requestAnimationFrame/);
+  assert.match(chatStream, /const scheduleFlush/);
+  assert.match(chatStream, /window\.setTimeout[\s\S]*flush\(performance\.now\(\)\)/);
   assert.match(chatStream, /visibleText \?\? ''/);
   assert.match(chatStream, /new AssistantTextStreamBuffer/);
   assert.match(chatStream, /\.shouldFlush\(now\)/);
@@ -715,6 +836,8 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(timelineSegments, /OrderedRunEventQueue/);
   assert.match(timelineSegments, /reduceTimelineEvent/);
   assert.match(timelineSegments, /buildToolSegmentView/);
+  assert.match(timelineSegments, /embeddedToolCallPayloadsFromEvent/);
+  assert.match(timelineSegments, /toolResultPayloadFromEvent/);
   assert.match(timelineSegments, /ToolCallPublicView/);
   assert.match(timelineSegments, /redactText/);
   assert.match(timelineSegments, /secret\|password\|authorization/);
@@ -728,6 +851,10 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /ComposerSelectors/);
   assert.match(runConsole, /handleComposerAction/);
   assert.match(runConsole, /runIsActive/);
+  assert.match(runConsole, /liveTimelineEvents/);
+  assert.match(runConsole, /appendLiveTimelineEvent/);
+  assert.match(runConsole, /displayEvents/);
+  assert.match(runConsole, /events=\{displayEvents\}/);
   assert.match(runConsole, /optimisticMessages/);
   assert.match(runConsole, /stableSessionMessages/);
   assert.match(runConsole, /liveRunHasEvents/);
