@@ -248,12 +248,11 @@ export const mergeSessionRunState = (
 ): RuntimeSession => {
   const currentTime = Date.parse(session.updatedAt);
   const updateTime = update.updatedAt === undefined ? Number.NaN : Date.parse(update.updatedAt);
-  const updateIsOlder = Number.isFinite(currentTime) && (!Number.isFinite(updateTime) || updateTime < currentTime);
+  const updateIsNotNewer = Number.isFinite(currentTime) && (!Number.isFinite(updateTime) || updateTime <= currentTime);
   const sameRun = update.runId === undefined || session.runId === undefined || update.runId === session.runId;
   const terminal = session.status === 'done' || session.status === 'failed' || session.status === 'cancelled';
-  const updateTerminal = update.status === 'done' || update.status === 'failed' || update.status === 'cancelled';
 
-  if ((sameRun && terminal && !updateTerminal && updateIsOlder) || (!sameRun && updateIsOlder)) return session;
+  if ((sameRun && terminal && updateIsNotNewer) || (!sameRun && updateIsNotNewer)) return session;
   return {
     ...session,
     ...update,

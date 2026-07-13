@@ -287,6 +287,9 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.deepEqual(mergeSessionRunState(canonicalTerminalSession, {
     runId: 'run_terminal', status: 'running', pendingActions: 1, updatedAt: '2026-07-13T03:59:00.000Z',
   }), canonicalTerminalSession);
+  assert.deepEqual(mergeSessionRunState(canonicalTerminalSession, {
+    runId: 'run_terminal', status: 'failed', pendingActions: 0, updatedAt: '2026-07-13T04:00:00.000Z',
+  }), canonicalTerminalSession);
   assert.equal(
     titleFromFirstUserMessage('Use the shell.exec tool exactly once with command: echo WAGGLE_MARKER. After the result, report stdout.'),
     'shell.exec tool exactly once with...',
