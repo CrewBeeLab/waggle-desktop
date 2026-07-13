@@ -1,13 +1,21 @@
-import { memo, useDeferredValue, useEffect, useMemo, useState } from 'react';
-import { Activity, Braces, ChevronDown, ChevronRight, Code2, Download, FileText, Files, GitPullRequest, MessageSquare, Plus, RefreshCcw, Search, Settings, ShieldQuestion, Wrench, X } from 'lucide-react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { Activity, Archive, Braces, ChevronDown, ChevronRight, Code2, Download, Ellipsis, FileText, Files, GitPullRequest, MessageSquare, Pencil, Plus, RefreshCcw, Search, Settings, ShieldQuestion, Wrench, X } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useUIStore, type SidebarTab } from '@/app/state/ui-store';
 import { sessionStatusDotClass, sessionStatusLabel, sessionTimeGroup, sessionTimeGroupLabel, type SessionTimeGroup } from '@/features/workbench/session-view-model';
 import { cn } from '@/shared/lib/cn';
+import { focusWithPaintFallback } from '@/shared/lib/focus';
 import { compareSessionsByRecentActivity } from '@/shared/waggle/runtime-projections';
 import { useWaggleRuntimeStore, type RuntimeChange, type RuntimeSession } from '@/shared/waggle/runtime-store';
 
 type ChangeFilter = 'all' | 'review' | 'files';
+
+interface SessionActionsMenuState {
+  sessionId: string;
+  left: number;
+  top: number;
+}
 
 const changeMatchesFilter = (change: RuntimeChange, filter: ChangeFilter) => (
   filter === 'all'
@@ -17,7 +25,7 @@ const changeMatchesFilter = (change: RuntimeChange, filter: ChangeFilter) => (
 
 const changeSortRank = (change: RuntimeChange) => change.status === 'pending' ? 0 : change.status === 'generated' ? 2 : 1;
 
-const ChangeRow = memo(function ChangeRow({ change, selected, onSelect }: { change: RuntimeChange; selected: boolean; onSelect: (path: string) => void }) {
+const ChangeRow = memo(function ChangeRow({ change, selected, virtualize, onSelect }: { change: RuntimeChange; selected: boolean; virtualize: boolean; onSelect: (path: string) => void }) {
   return (
     <button
       type="button"
@@ -25,7 +33,7 @@ const ChangeRow = memo(function ChangeRow({ change, selected, onSelect }: { chan
       aria-current={selected ? 'true' : undefined}
       onClick={() => onSelect(change.path)}
       className={cn('flex min-h-12 w-full items-start gap-2 rounded-md border-l-2 border-transparent px-2 py-2 text-left transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary', selected && 'border-l-wg-honey bg-wg-bg-surface text-wg-text-primary')}
-      style={{ contentVisibility: 'auto', containIntrinsicSize: '48px' }}
+      style={virtualize ? { contentVisibility: 'auto', containIntrinsicSize: '48px' } : undefined}
     >
       <GitPullRequest size={14} className="mt-0.5 flex-shrink-0 text-wg-honey" />
       <span className="min-w-0 flex-1">
@@ -90,15 +98,22 @@ export function ProjectFilesPane() {
   const refreshProjectChanges = useWaggleRuntimeStore((state) => state.refreshProjectChanges);
   const refreshDiagnostics = useWaggleRuntimeStore((state) => state.refreshDiagnostics);
   const [query, setQuery] = useState('');
-  const deferredQuery = useDeferredValue(query);
   const [changeFilter, setChangeFilter] = useState<ChangeFilter>('all');
   const [collapsedDirectories, setCollapsedDirectories] = useState<Set<string>>(() => new Set());
+  const [sessionActionsMenu, setSessionActionsMenu] = useState<SessionActionsMenuState>();
+  const sidebarContentRef = useRef<HTMLDivElement>(null);
+  const sessionActionsMenuRef = useRef<HTMLDivElement>(null);
+  const sessionActionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const project = projects.find((item) => item.id === projectId);
 
   useEffect(() => {
-    void refreshProjectSessions(projectId).then(() => refreshProjectFiles(projectId, selectedRunId));
+    void refreshProjectSessions(projectId);
+  }, [projectId, refreshProjectSessions, server.mode]);
+
+  useEffect(() => {
+    void refreshProjectFiles(projectId, selectedRunId);
     void refreshProjectChanges(projectId, selectedRunId);
-  }, [projectId, refreshProjectChanges, refreshProjectFiles, refreshProjectSessions, selectedRunId, server.mode]);
+  }, [projectId, refreshProjectChanges, refreshProjectFiles, selectedRunId, server.mode]);
 
   useEffect(() => {
     if (!developerMode && activeSidebarTab === 'developer') {
@@ -106,9 +121,34 @@ export function ProjectFilesPane() {
     }
   }, [activeSidebarTab, developerMode, setActiveSidebarTab]);
 
-  useEffect(() => setQuery(''), [activeSidebarTab]);
+  useEffect(() => {
+    setQuery('');
+    setSessionActionsMenu(undefined);
+  }, [activeSidebarTab, projectId]);
 
-  const normalizedQuery = deferredQuery.trim().toLowerCase();
+  useEffect(() => {
+    if (!sessionActionsMenu) return undefined;
+    const cancelInitialFocus = focusWithPaintFallback(
+      () => sessionActionsMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]'),
+    );
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (sessionActionsMenuRef.current?.contains(target) || sessionActionsTriggerRef.current?.contains(target)) return;
+      setSessionActionsMenu(undefined);
+    };
+    const closeOnViewportChange = () => setSessionActionsMenu(undefined);
+    window.addEventListener('pointerdown', closeOnOutsidePointer);
+    window.addEventListener('resize', closeOnViewportChange);
+    window.addEventListener('scroll', closeOnViewportChange, true);
+    return () => {
+      cancelInitialFocus();
+      window.removeEventListener('pointerdown', closeOnOutsidePointer);
+      window.removeEventListener('resize', closeOnViewportChange);
+      window.removeEventListener('scroll', closeOnViewportChange, true);
+    };
+  }, [sessionActionsMenu]);
+
+  const normalizedQuery = query.trim().toLowerCase();
   const visibleSidebarTabs = useMemo(() => sidebarTabs.filter((tab) => !tab.developerOnly || developerMode), [developerMode]);
   const activeActivity = sidebarTabs.find((tab) => tab.id === activeSidebarTab);
   const searchEnabled = activeSidebarTab === 'sessions' || activeSidebarTab === 'files' || activeSidebarTab === 'changes';
@@ -144,6 +184,10 @@ export function ProjectFilesPane() {
     .slice()
     .sort((left, right) => changeSortRank(left) - changeSortRank(right) || left.path.localeCompare(right.path)), [changeFilter, normalizedQuery, projectChanges.changes]);
 
+  useLayoutEffect(() => {
+    if (sidebarContentRef.current) sidebarContentRef.current.scrollTop = 0;
+  }, [activeSidebarTab, changeFilter, normalizedQuery]);
+
   const refresh = () => {
     void refreshProjectSessions(projectId).then(() => refreshProjectFiles(projectId, selectedRunId));
     void refreshProjectChanges(projectId, selectedRunId);
@@ -172,6 +216,7 @@ export function ProjectFilesPane() {
 
   const openSession = (session: RuntimeSession) => {
     if (!projectId) return;
+    setSessionActionsMenu(undefined);
     navigate(`/workbench/${projectId}/session/${session.id}`);
   };
 
@@ -185,6 +230,64 @@ export function ProjectFilesPane() {
   const openSessionAction = (kind: 'rename' | 'archive', session: RuntimeSession) => {
     if (!projectId) return;
     setSessionAction({ kind, projectId, sessionId: session.id, title: session.title });
+  };
+
+  const toggleSessionActions = (event: ReactMouseEvent<HTMLButtonElement>, session: RuntimeSession) => {
+    event.stopPropagation();
+    const trigger = event.currentTarget;
+    if (sessionActionsMenu?.sessionId === session.id) {
+      setSessionActionsMenu(undefined);
+      return;
+    }
+    sessionActionsTriggerRef.current = trigger;
+    const rect = trigger.getBoundingClientRect();
+    const menuWidth = 176;
+    const menuHeight = 80;
+    const viewportMargin = 8;
+    const gap = 4;
+    const left = Math.min(
+      window.innerWidth - menuWidth - viewportMargin,
+      Math.max(viewportMargin, rect.right - menuWidth),
+    );
+    const below = rect.bottom + gap;
+    const top = below + menuHeight <= window.innerHeight - viewportMargin
+      ? below
+      : Math.max(viewportMargin, rect.top - menuHeight - gap);
+    setSessionActionsMenu({ sessionId: session.id, left, top });
+  };
+
+  const closeSessionActionsAndRestoreFocus = () => {
+    const trigger = sessionActionsTriggerRef.current;
+    setSessionActionsMenu(undefined);
+    focusWithPaintFallback(() => trigger);
+  };
+
+  const chooseSessionAction = (kind: 'rename' | 'archive', session: RuntimeSession) => {
+    sessionActionsTriggerRef.current?.focus();
+    setSessionActionsMenu(undefined);
+    openSessionAction(kind, session);
+  };
+
+  const moveSessionActionsFocus = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSessionActionsAndRestoreFocus();
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const items = Array.from(sessionActionsMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+    if (items.length === 0) return;
+    event.preventDefault();
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+    const nextIndex = event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? items.length - 1
+        : event.key === 'ArrowDown'
+          ? (currentIndex + 1 + items.length) % items.length
+          : (currentIndex - 1 + items.length) % items.length;
+    items[nextIndex]?.focus();
   };
 
   const selectFile = (path: string, hasChange: boolean) => {
@@ -302,7 +405,7 @@ export function ProjectFilesPane() {
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto py-2 text-[13px] text-wg-text-secondary custom-scrollbar">
+      <div ref={sidebarContentRef} className="flex-1 overflow-y-auto py-2 text-[13px] text-wg-text-secondary custom-scrollbar">
         {activeSidebarTab === 'sessions' && (
           <div className="outline-none" tabIndex={-1}>
             {visibleSessions.length === 0 ? (
@@ -318,7 +421,7 @@ export function ProjectFilesPane() {
                     <div className="space-y-0.5">
                       {groupedSessions.map((session) => (
                         <div key={session.id} className={cn('group flex w-full items-start justify-between gap-1 rounded-md px-2 py-1 transition-colors hover:bg-wg-bg-surface focus-within:bg-wg-bg-surface', selectedSessionId === session.id && 'bg-wg-bg-surface')} style={{ contentVisibility: 'auto', containIntrinsicSize: '52px' }}>
-                          <button type="button" aria-current={selectedSessionId === session.id ? 'page' : undefined} onClick={() => openSession(session)} className="min-w-0 flex-1 rounded px-1 py-1 text-left" title={session.title}>
+                          <button type="button" aria-current={selectedSessionId === session.id ? 'page' : undefined} data-session-id={session.id} data-session-status-label={sessionStatusLabel(session)} onClick={() => openSession(session)} className="min-w-0 flex-1 rounded px-1 py-1 text-left" title={session.title}>
                             <span className="flex min-w-0 items-center gap-2">
                               <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', sessionStatusDotClass(session))} />
                               <span className={cn('truncate text-[13px]', selectedSessionId === session.id ? 'font-medium text-wg-text-primary' : 'text-wg-text-secondary group-hover:text-wg-text-primary')}>{session.title}</span>
@@ -327,14 +430,22 @@ export function ProjectFilesPane() {
                               {sessionStatusLabel(session)} · {session.lastMessagePreview || relativeSessionTime(session.updatedAt)}
                             </span>
                           </button>
-                          <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-                            <button type="button" onClick={(event) => { event.stopPropagation(); openSessionAction('rename', session); }} className="rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint hover:text-wg-text-primary transition-colors" title="Rename Session">
-                              Rename
-                            </button>
-                            <button type="button" onClick={(event) => { event.stopPropagation(); openSessionAction('archive', session); }} className="rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint hover:text-wg-danger transition-colors" title="Archive Session">
-                              Archive
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            data-session-actions-trigger={session.id}
+                            aria-label={`Actions for ${session.title}`}
+                            aria-haspopup="menu"
+                            aria-expanded={sessionActionsMenu?.sessionId === session.id}
+                            title="Session actions"
+                            onClick={(event) => toggleSessionActions(event, session)}
+                            className={cn(
+                              'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded text-wg-text-faint opacity-0 transition-[color,background-color,opacity] hover:bg-wg-bg-elevated hover:text-wg-text-primary focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-wg-honey group-hover:opacity-100 group-focus-within:opacity-100',
+                              selectedSessionId === session.id && 'opacity-60',
+                              sessionActionsMenu?.sessionId === session.id && 'bg-wg-bg-elevated text-wg-text-primary opacity-100',
+                            )}
+                          >
+                            <Ellipsis size={15} />
+                          </button>
                         </div>
                       ))}
                     </div>
@@ -386,7 +497,7 @@ export function ProjectFilesPane() {
             })}
             {(projectFiles.status === 'ready' || projectFiles.status === 'fixture') && normalizedQuery && visibleFiles.length === 0 && (
               <div className="mx-3 rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">
-                No project files match "{deferredQuery.trim()}".
+                No project files match "{query.trim()}".
               </div>
             )}
           </div>
@@ -403,7 +514,7 @@ export function ProjectFilesPane() {
               </div>
             </div>
             {visibleChanges.map((change) => (
-              <ChangeRow key={change.id} change={change} selected={selectedObject.type === 'file' && selectedObject.path === change.path} onSelect={selectChange} />
+              <ChangeRow key={change.id} change={change} selected={selectedObject.type === 'file' && selectedObject.path === change.path} virtualize={!normalizedQuery} onSelect={selectChange} />
             ))}
             {visibleChanges.length === 0 && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">{projectChanges.changes.length === 0 ? 'No changes reported yet. Proposed edits will appear here for review.' : 'No changes match this filter and search.'}</div>}
           </div>
@@ -471,6 +582,31 @@ export function ProjectFilesPane() {
         )}
       </div>
     </aside>
+      {sessionActionsMenu && (() => {
+        const session = sessions.find((item) => item.id === sessionActionsMenu.sessionId);
+        if (!session) return null;
+        return createPortal(
+          <div
+            ref={sessionActionsMenuRef}
+            role="menu"
+            aria-label={`Actions for ${session.title}`}
+            data-session-actions-menu={session.id}
+            onKeyDown={moveSessionActionsFocus}
+            className="fixed z-[80] w-44 rounded-md border border-wg-border-default bg-wg-bg-panel p-1 shadow-xl shadow-black/30"
+            style={{ left: sessionActionsMenu.left, top: sessionActionsMenu.top }}
+          >
+            <button type="button" role="menuitem" onClick={() => chooseSessionAction('rename', session)} className="flex h-8 w-full items-center gap-2 rounded px-2 text-left text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary focus-visible:bg-wg-bg-surface focus-visible:text-wg-text-primary focus-visible:outline-none">
+              <Pencil size={13} className="text-wg-text-faint" />
+              Rename session
+            </button>
+            <button type="button" role="menuitem" onClick={() => chooseSessionAction('archive', session)} className="flex h-8 w-full items-center gap-2 rounded px-2 text-left text-xs text-wg-text-secondary transition-colors hover:bg-wg-danger/10 hover:text-wg-danger focus-visible:bg-wg-danger/10 focus-visible:text-wg-danger focus-visible:outline-none">
+              <Archive size={13} className="text-wg-text-faint" />
+              Archive session
+            </button>
+          </div>,
+          document.body,
+        );
+      })()}
     </div>
   );
 }

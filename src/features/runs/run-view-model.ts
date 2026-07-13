@@ -5,6 +5,8 @@ import { createRunLoopStripState, reduceRunLoopStripEvent } from '@crewbeelab/wa
 export const taskStatusLabel = (status?: string) => {
   if (!status) return 'Ready';
   if (status.includes('confirm') || status.includes('wait')) return 'Action required';
+  if (status.includes('expire') || status.includes('timeout')) return 'Timed out';
+  if (status.includes('cancel')) return 'Stopped';
   if (status.includes('run')) return 'Running';
   if (status.includes('fail')) return 'Failed';
   if (status.includes('succeed') || status.includes('complete')) return 'Completed';
@@ -37,29 +39,79 @@ export const deriveRunLoopSummary = (state: RunViewState | null, options: { disc
     return { label: 'Idle', detail: 'Waiting for agent activity.', chips: ['Ready'] };
   }
 
-  const sdkStrip = state.events
-    .flatMap((event) => event.kind === 'run_event' ? [toRunEvent(event)] : [])
+  const runEvents = state.events.flatMap((event) => event.kind === 'run_event' ? [event] : []);
+  const sdkStrip = runEvents
+    .map(toRunEvent)
     .reduce(reduceRunLoopStripEvent, createRunLoopStripState());
-  const eventTypes = state.events.filter((event) => event.kind === 'run_event').map((event) => event.type.toLowerCase());
-  const hasTerminalEvent = eventTypes.some((type) => ['run.succeeded', 'run.completed', 'run.failed', 'run.cancelled', 'run.expired'].includes(type));
-  const toolCount = eventTypes.filter((type) => type.includes('tool')).length;
-  const failedToolCount = eventTypes.filter((type) => type.includes('tool') && type.includes('failed')).length;
+  const eventTypes = runEvents.map((event) => event.type.toLowerCase());
+  const runExpired = eventTypes.includes('run.expired') || String(state.status).toLowerCase().includes('expired');
+  const runCancelled = eventTypes.includes('run.cancelled') || String(state.status).toLowerCase().includes('cancelled');
+  const runSucceeded = eventTypes.includes('run.succeeded') || eventTypes.includes('run.completed');
+  const toolEvents = runEvents.filter((event) => event.type.toLowerCase().startsWith('tool.call.'));
+  const toolCount = countToolCalls(toolEvents);
+  const failedToolCount = countToolCalls(toolEvents.filter((event) => event.type.toLowerCase().includes('failed')));
   const actionCount = state.pendingConfirmations.length;
-  const latestTypes = eventTypes.slice(-8);
+  const latestActivityType = [...eventTypes].reverse().find((type) => (
+    type.startsWith('message.')
+    || type.startsWith('tool.call.')
+    || type.includes('artifact')
+    || type.includes('patch')
+    || type.includes('write')
+    || type.includes('boundary')
+    || type.includes('provider')
+    || type.includes('context')
+  ));
+  const toolUsage = `${toolCount} tool${toolCount === 1 ? '' : 's'} used`;
 
+  if (runExpired) return { label: 'Timed out', detail: 'The last task timed out before it could finish.', chips: ['Retry task', 'Open activity'] };
   if (state.failed || eventTypes.includes('run.failed')) return { label: 'Failed', detail: 'The run stopped with an error.', chips: ['Open activity'] };
-  if (failedToolCount > 0) return { label: 'Tool failed', detail: `${failedToolCount} tool failure${failedToolCount === 1 ? '' : 's'} recorded.`, chips: ['Open activity', 'Check tool result'] };
-  if (state.completed || hasTerminalEvent) return { label: sdkStrip.phase === 'done' ? sdkStrip.label : 'Done', detail: toolCount > 0 ? `${Math.ceil(toolCount / 2)} tools used.` : 'Response complete.', chips: ['Evidence ready', 'Review changes'].slice(0, 3) };
+  if (runCancelled) return { label: 'Stopped', detail: 'The task was stopped before it finished.', chips: ['Retry task', 'Open activity'] };
+  if (state.completed || runSucceeded) {
+    if (failedToolCount > 0) {
+      const failureLabel = `${failedToolCount} tool failure${failedToolCount === 1 ? '' : 's'}`;
+      return {
+        label: 'Done',
+        detail: `Completed with ${failureLabel}.`,
+        chips: [`Review tool result${failedToolCount === 1 ? '' : 's'}`, 'Evidence ready'],
+      };
+    }
+    return { label: sdkStrip.phase === 'done' ? sdkStrip.label : 'Done', detail: toolCount > 0 ? `${toolUsage}.` : 'Response complete.', chips: ['Evidence ready', 'Review changes'].slice(0, 3) };
+  }
   if (actionCount > 0 || String(state.status).toLowerCase().includes('confirmation')) {
     return { label: sdkStrip.phase === 'waiting_for_approval' ? 'Waiting for your approval' : 'Waiting for your approval', detail: sdkStrip.detail ?? 'Review the requested action before the agent continues.', chips: ['Review diff', `${actionCount || 1} action required`] };
   }
-  if (latestTypes.some((type) => type.includes('artifact'))) return { label: 'Writing artifacts', detail: 'Saving generated output.', chips: ['Artifact updated'] };
-  if (latestTypes.some((type) => type.includes('patch') || type.includes('write'))) return { label: 'Applying changes', detail: 'Preparing file changes.', chips: ['Preparing patch'] };
-  if (latestTypes.some((type) => type.includes('tool'))) return { label: 'Using tools', detail: 'Waiting for tool results.', chips: ['Tool allowed', 'Observing result'] };
-  if (latestTypes.some((type) => type.includes('message') || type.includes('delta'))) return { label: 'Thinking', detail: 'Generating response.', chips: ['Generating response'] };
-  if (latestTypes.some((type) => type.includes('boundary') || type.includes('provider') || type.includes('context'))) return { label: 'Preparing context', detail: 'Resolving scope and runtime context.', chips: ['Context ready', 'Policy checked'] };
+  if (latestActivityType?.includes('artifact')) return { label: 'Writing artifacts', detail: 'Saving generated output.', chips: ['Artifact updated'] };
+  if (latestActivityType?.includes('patch') || latestActivityType?.includes('write')) return { label: 'Applying changes', detail: 'Preparing file changes.', chips: ['Preparing patch'] };
+  if (latestActivityType?.startsWith('tool.call.') && latestActivityType.includes('failed')) return { label: 'Reviewing tool issue', detail: 'The agent is deciding how to continue after a failed tool.', chips: ['Tool result available'] };
+  if (latestActivityType?.startsWith('tool.call.')) return { label: 'Using tools', detail: 'Waiting for tool results.', chips: ['Tool allowed', 'Observing result'] };
+  if (latestActivityType?.startsWith('message.')) return { label: 'Thinking', detail: 'Generating response.', chips: ['Generating response'] };
+  if (latestActivityType?.includes('boundary') || latestActivityType?.includes('provider') || latestActivityType?.includes('context')) return { label: 'Preparing context', detail: 'Resolving scope and runtime context.', chips: ['Context ready', 'Policy checked'] };
 
-  return { label: sdkStrip.phase === 'idle' ? 'Running' : sdkStrip.label, detail: sdkStrip.detail ?? 'Agent is working.', chips: toolCount > 0 ? [`${Math.ceil(toolCount / 2)} tools used`] : ['Worker active'] };
+  return { label: sdkStrip.phase === 'idle' ? 'Running' : sdkStrip.label, detail: sdkStrip.detail ?? 'Agent is working.', chips: toolCount > 0 ? [toolUsage] : ['Worker active'] };
+};
+
+const countToolCalls = (events: Array<Extract<RunViewState['events'][number], { kind: 'run_event' }>>) => {
+  const knownToolCallIds = new Set<string>();
+  let anonymousTerminalCount = 0;
+  let anonymousStartedCount = 0;
+
+  for (const event of events) {
+    const payload = jsonRecord(event.payload);
+    const publicView = jsonRecord(payload?.publicView);
+    const raw = jsonRecord(event.raw);
+    const correlation = jsonRecord(raw?.correlation);
+    const toolCallId = jsonString(correlation?.toolCallId, jsonString(payload?.toolCallId, jsonString(publicView?.toolCallId)));
+    if (toolCallId) {
+      knownToolCallIds.add(toolCallId);
+      continue;
+    }
+
+    const type = event.type.toLowerCase();
+    if (type.includes('completed') || type.includes('failed') || type.includes('denied')) anonymousTerminalCount += 1;
+    else if (type.includes('started')) anonymousStartedCount += 1;
+  }
+
+  return knownToolCallIds.size + (anonymousTerminalCount || anonymousStartedCount);
 };
 
 const toRunEvent = (event: Extract<RunViewState['events'][number], { kind: 'run_event' }>): RunEvent => {

@@ -70,8 +70,14 @@ export class WaggleModelConfigStore {
   async saveModelProvider(request: SaveWaggleModelProviderRequest): Promise<WaggleModelConfigState> {
     const providerId = request.providerId.trim();
     const modelId = request.modelId.trim();
+    const envKey = request.credential.mode === 'env' ? request.credential.envKey.trim() : undefined;
     if (!providerId) throw new Error('Provider id is required.');
     if (!modelId) throw new Error('Model id is required.');
+    if (request.credential.mode === 'env' && !envKey) throw new Error('Environment variable name is required.');
+    if (envKey && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(envKey)) {
+      throw new Error('Environment variable must start with a letter or underscore and contain only letters, numbers, and underscores.');
+    }
+    if (request.credential.mode === 'local_api_key' && !request.credential.secret.trim()) throw new Error('API key is required.');
 
     const config = await this.readConfig();
     const auth = await this.readAuth();
@@ -79,13 +85,10 @@ export class WaggleModelConfigStore {
     config.provider ??= {};
 
     const credentialRef = request.credential.mode === 'env'
-      ? `{env:${request.credential.envKey.trim()}}`
+      ? `{env:${envKey}}`
       : request.credential.mode === 'local_api_key'
         ? `{waggle_auth:${providerId}}`
         : undefined;
-
-    if (request.credential.mode === 'env' && !request.credential.envKey.trim()) throw new Error('Environment variable name is required.');
-    if (request.credential.mode === 'local_api_key' && !request.credential.secret.trim()) throw new Error('API key is required.');
 
     config.provider[providerId] = {
       name: request.name.trim() || providerId,
@@ -109,6 +112,9 @@ export class WaggleModelConfigStore {
       auth.version = 1;
       auth.providers ??= {};
       auth.providers[providerId] = { apiKey: request.credential.secret.trim(), updatedAt: new Date().toISOString() };
+      await this.writeAuth(auth);
+    } else if (auth.providers?.[providerId]) {
+      delete auth.providers[providerId];
       await this.writeAuth(auth);
     }
 

@@ -27,7 +27,17 @@
       "properties": {
         "timeoutMs": { "type": "number", "exclusiveMinimum": 0 },
         "screenshotOnFailure": { "type": "boolean" },
-        "continueOnFailure": { "type": "boolean" }
+        "continueOnFailure": { "type": "boolean" },
+        "viewport": {
+          "type": "object",
+          "required": ["width", "height"],
+          "properties": {
+            "width": { "type": "integer", "minimum": 1 },
+            "height": { "type": "integer", "minimum": 1 },
+            "deviceScaleFactor": { "type": "number", "exclusiveMinimum": 0 }
+          },
+          "additionalProperties": false
+        }
       },
       "additionalProperties": false
     },
@@ -55,8 +65,8 @@
                   "enum": [
                     "wait", "clearNetworkLog", "reload", "waitForSelector", "waitForText", "click", "input", "press", "scroll",
                     "assertVisible", "assertHidden", "assertText", "assertNotText", "assertAttribute",
-                    "assertValue", "assertFocus", "assertGeometry", "assertInViewport",
-                    "assertNoHorizontalOverflow", "assertUrl", "assertExpression", "assertNetworkCount", "setViewport",
+                    "assertValue", "assertFocus", "assertGeometry", "assertInViewport", "assertUnoccluded",
+                    "assertNoHorizontalOverflow", "assertUrl", "assertExpression", "waitForExpression", "assertStableExpression", "assertNetworkCount", "setViewport",
                     "resetViewport", "screenshot"
                   ]
                 },
@@ -87,6 +97,8 @@
                 "expression": { "type": "string" },
                 "equals": {},
                 "message": { "type": "string" },
+                "durationMs": { "type": "number", "exclusiveMinimum": 0 },
+                "intervalMs": { "type": "number", "exclusiveMinimum": 0 },
                 "urlPattern": { "type": "string" },
                 "method": { "type": "string" },
                 "resourceType": { "type": "string" },

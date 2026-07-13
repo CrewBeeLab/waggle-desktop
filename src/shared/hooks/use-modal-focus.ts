@@ -18,11 +18,13 @@ export function useModalFocus<T extends HTMLElement>({
   onClose,
   initialFocusRef,
   selectInitialText = false,
+  restoreFocusOnCloseRef,
 }: {
   open: boolean;
   onClose: () => void;
   initialFocusRef?: RefObject<HTMLElement | null>;
   selectInitialText?: boolean;
+  restoreFocusOnCloseRef?: RefObject<boolean>;
 }) {
   const containerRef = useRef<T>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -61,6 +63,7 @@ export function useModalFocus<T extends HTMLElement>({
     return () => {
       active = false;
       window.cancelAnimationFrame(frame);
+      if (restoreFocusOnCloseRef?.current === false) return;
       const previous = previousFocusRef.current;
       const restorePreviousFocus = () => {
         if (previous?.isConnected) previous.focus({ preventScroll: true });

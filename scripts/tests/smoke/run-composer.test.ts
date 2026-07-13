@@ -13,7 +13,7 @@ import {
 } from '../../../src/features/runs/composer-file-references.ts';
 import { AssistantTextStreamBuffer, buildTimelineSegments } from '../../../src/features/runs/timeline-segments.ts';
 import { describeComposerSendError, describeLiveRunError } from '../../../src/features/runs/run-error-view-model.ts';
-import { deriveRunLoopSummary, hasAssistantMessageEvents } from '../../../src/features/runs/run-view-model.ts';
+import { deriveRunLoopSummary, hasAssistantMessageEvents, taskStatusLabel } from '../../../src/features/runs/run-view-model.ts';
 import { readProjectFile } from '../helpers/project.ts';
 
 const verifyMarkdownGfmRenderingSmoke = () => {
@@ -381,7 +381,94 @@ const verifyToolFailureSmoke = () => {
     pendingConfirmations: [],
     status: 'succeeded',
   } as unknown as RunViewState, { disconnected: false, fixture: false, streamError: false });
-  assert.equal(summary.label, 'Tool failed');
+  assert.equal(summary.label, 'Done');
+  assert.equal(summary.detail, 'Completed with 2 tool failures.');
+  assert.deepEqual(summary.chips, ['Review tool results', 'Evidence ready']);
+
+  const activeAfterFailure = deriveRunLoopSummary({
+    events: events.slice(0, 2),
+    completed: false,
+    failed: false,
+    lastSequence: 2,
+    pendingConfirmations: [],
+    status: 'running',
+  } as unknown as RunViewState, { disconnected: false, fixture: false, streamError: false });
+  assert.equal(activeAfterFailure.label, 'Reviewing tool issue');
+  assert.equal(activeAfterFailure.detail, 'The agent is deciding how to continue after a failed tool.');
+
+  const resumedAfterFailure = deriveRunLoopSummary({
+    events: [...events.slice(0, 2), {
+      kind: 'run_event',
+      id: 'event_recovery_thinking',
+      runId: 'run_tool_failure_smoke',
+      sequence: 3,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.002Z',
+      payload: { kind: 'thinking', delta: 'I will explain the failure.' },
+    }],
+    completed: false,
+    failed: false,
+    lastSequence: 3,
+    pendingConfirmations: [],
+    status: 'running',
+  } as unknown as RunViewState, { disconnected: false, fixture: false, streamError: false });
+  assert.equal(resumedAfterFailure.label, 'Thinking');
+
+  const oneToolEvents = ['started', 'output.delta', 'completed'].map((suffix, index) => ({
+    kind: 'run_event',
+    id: `event_tool_${suffix}`,
+    runId: 'run_one_tool_smoke',
+    sequence: index + 1,
+    type: `tool.call.${suffix}`,
+    timestamp: `2026-01-01T00:00:00.00${index}Z`,
+    payload: { toolCallId: 'call_one', publicView: { toolCallId: 'call_one' } },
+    raw: { correlation: { toolCallId: 'call_one' } },
+  })) as unknown as RunViewState['events'];
+  const oneToolSummary = deriveRunLoopSummary({
+    events: [...oneToolEvents, {
+      kind: 'run_event',
+      id: 'event_one_tool_succeeded',
+      runId: 'run_one_tool_smoke',
+      sequence: 4,
+      type: 'run.succeeded',
+      timestamp: '2026-01-01T00:00:00.003Z',
+      payload: {},
+    }],
+    completed: true,
+    failed: false,
+    lastSequence: 4,
+    pendingConfirmations: [],
+    status: 'succeeded',
+  } as unknown as RunViewState, { disconnected: false, fixture: false, streamError: false });
+  assert.equal(oneToolSummary.detail, '1 tool used.');
+};
+
+const verifyTerminalRunLoopSummarySmoke = () => {
+  const state = (type: string, status: string, completed = true, failed = false) => ({
+    events: [{
+      kind: 'run_event',
+      id: `event_${type}`,
+      runId: 'run_terminal_summary',
+      sequence: 1,
+      type,
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: {},
+    }],
+    completed,
+    failed,
+    lastSequence: 1,
+    pendingConfirmations: [],
+    status,
+  } as unknown as RunViewState);
+
+  const options = { disconnected: false, fixture: false, streamError: false };
+  assert.equal(deriveRunLoopSummary(state('run.expired', 'expired'), options).label, 'Timed out');
+  assert.equal(deriveRunLoopSummary(state('run.expired', 'expired'), options).detail, 'The last task timed out before it could finish.');
+  assert.equal(deriveRunLoopSummary(state('run.failed', 'failed', true, true), options).label, 'Failed');
+  assert.equal(deriveRunLoopSummary(state('run.cancelled', 'cancelled'), options).label, 'Stopped');
+  assert.equal(deriveRunLoopSummary(state('run.succeeded', 'succeeded'), options).label, 'Done');
+  assert.equal(taskStatusLabel('run.expired'), 'Timed out');
+  assert.equal(taskStatusLabel('run.cancelled'), 'Stopped');
 };
 
 const verifyTimelineInterleavingSmoke = () => {
@@ -1153,6 +1240,7 @@ export const verifyRunComposerSmoke = async () => {
   verifyThinkingStartDoesNotPreloadFullReasoningSmoke();
   verifyLegacyPartialDeltaStreamingSmoke();
   verifyToolFailureSmoke();
+  verifyTerminalRunLoopSummarySmoke();
   verifyTimelineInterleavingSmoke();
   verifyLargeDeltaTimelineSmoke();
   verifyLargeLiveEventBufferSmoke();
@@ -1190,6 +1278,8 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /reduceRunViewState/);
   assert.match(runConsole, /decidePendingAction/);
   assert.match(runConsole, /deriveRunLoopSummary/);
+  assert.match(runConsole, /terminalRunEventType === 'run\.expired'[\s\S]*\? 'expired'/);
+  assert.match(runConsole, /activeSession\?\.status === 'expired'/);
   assert.match(runConsole, /aria-label="Jump to latest"/);
   assert.match(runConsole, /data-conversation-scroll/);
   assert.match(runConsole, /setShowJumpToLatest\(!shouldStick\)/);
@@ -1260,6 +1350,10 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /flex h-8 w-8 items-center justify-center/);
   assert.match(runConsole, /runIsActive/);
   assert.match(runConsole, /sessionReportsActiveRun/);
+  assert.match(runConsole, /sessionReportsTerminalRun/);
+  assert.match(runConsole, /replayingHistoricalTerminalRun/);
+  assert.match(runConsole, /!sessionReportsTerminalRun && \(sessionReportsActiveRun/);
+  assert.match(runConsole, /useLiveRunSummary/);
   assert.match(runConsole, /activeSession\?\.status === 'running'/);
   assert.match(runConsole, /activeSession\?\.status === 'waiting_approval'/);
   assert.match(runConsole, /creatingRun \|\| runIsActive/);
@@ -1271,6 +1365,19 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /displayEvents/);
   assert.match(runConsole, /events=\{displayEvents\}/);
   assert.match(runConsole, /optimisticMessages/);
+  assert.match(runConsole, /pendingRunId = `pending:\$\{Date\.now\(\)\}/);
+  assert.match(runConsole, /content: task, runId: pendingRunId, pending: true/);
+  assert.match(runConsole, /await new Promise<void>\(\(resolve\) => window\.setTimeout\(resolve, 0\)\)/);
+  assert.match(runConsole, /message\.runId === pendingRunId[\s\S]*runId: nextRunId\.runId, pending: false/);
+  assert.match(runConsole, /filter\(\(message\) => message\.runId !== pendingRunId\)/);
+  assert.match(runConsole, /setComposerText\(task\)/);
+  assert.match(runConsole, /Creating a governed task/);
+  assert.match(runConsole, /title=\{routeSessionUnavailable \? 'Choose an active session' : creatingRun \? 'Starting task'/);
+  assert.match(chatStream, /data-message-delivery-status/);
+  assert.match(chatStream, /data-message-role=\{role\}/);
+  assert.match(chatStream, /data-message-kind=/);
+  assert.match(chatStream, /data-message-streaming=/);
+  assert.match(chatStream, /Sending…/);
   assert.match(runConsole, /stableSessionMessages/);
   assert.match(runConsole, /liveRunHasAssistantEvents/);
   assert.match(runConsole, /hasAssistantMessageEvents\(displayEvents, runId\)/);
@@ -1297,6 +1404,9 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /event\.defaultPrevented/);
   assert.match(runConsole, /schedulePendingActionsRefresh/);
   assert.match(runConsole, /lastPendingActionsSequenceRef/);
+  assert.match(runConsole, /if \(confirmationStateChanged\)/);
+  assert.doesNotMatch(runConsole, /isConfirmationEvent/);
+  assert.doesNotMatch(runConsole, /if \(state\.pendingConfirmations\.length > 0\)/);
   assert.match(runConsole, /hasTerminalRunEvent/);
   assert.match(runtimeConnection, /events:stream/);
   assert.match(runtimeConnection, /events\/stream/);
@@ -1319,6 +1429,7 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(chatStream, /Denying…/);
   assert.match(chatStream, /aria-busy=\{submitting\}/);
   assert.match(chatStream, /Submitting decision to the Control Plane/);
+  assert.match(chatStream, /data-tool-status=\{segment\.status\}/);
   assert.match(runConsole, /streaming=\{runIsActive \|\| creatingRun\}/);
   assert.match(runConsole, /setActiveInspectorTab\('changes'\)/);
   assert.match(runConsole, /selectedProjectId !== projectId/);
@@ -1346,7 +1457,7 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /Could not stop the current task\./);
   assert.match(runConsole, /The task may still be running\./);
   assert.match(runConsole, /Retry Stop or open Diagnostics/);
-  assert.match(runConsole, /aria-busy=\{cancellingRun \|\| undefined\}/);
+  assert.match(runConsole, /aria-busy=\{creatingRun \|\| cancellingRun \|\| undefined\}/);
   assert.match(runConsole, /Stop current response/);
   assert.doesNotMatch(runConsole, /<StopCircle size=\{14\} \/>\s*Stop/);
   assert.doesNotMatch(runConsole, /disabled=\{server\.mode === 'fixture' \|\| creatingRun/);
@@ -1364,6 +1475,15 @@ export const verifyRunComposerSmoke = async () => {
   const emptyWorkbench = await readProjectFile('src/features/workbench/pages/EmptyWorkbenchPage.tsx');
   assert.match(emptyWorkbench, /New Session/);
   assert.match(emptyWorkbench, /What would you like Waggle to work on/);
+  assert.match(emptyWorkbench, /aria-label="New task message"/);
+  assert.match(emptyWorkbench, /autoFocus/);
+  assert.match(emptyWorkbench, /useLayoutEffect/);
+  assert.match(emptyWorkbench, /focusComposerIfUnowned/);
+  assert.match(emptyWorkbench, /activeElement === document\.body/);
+  assert.match(emptyWorkbench, /window\.queueMicrotask\(focusComposerIfUnowned\)/);
+  assert.match(emptyWorkbench, /pendingComposerFocusRef/);
+  assert.match(emptyWorkbench, /useSuggestedTask/);
+  assert.match(emptyWorkbench, /setSelectionRange\(text\.length, text\.length\)/);
   assert.match(emptyWorkbench, /ComposerSelectors/);
   assert.match(emptyWorkbench, /WorkbenchComposerInput/);
   assert.match(emptyWorkbench, /flex h-8 w-8 items-center justify-center/);
@@ -1372,6 +1492,9 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(emptyWorkbench, /RunErrorNoticePanel/);
   assert.match(emptyWorkbench, /resolveComposerModel/);
   assert.match(emptyWorkbench, /routeSessionId/);
+  assert.match(emptyWorkbench, /routeSessionId \|\| draftMode \|\| creatingRun/);
+  assert.match(emptyWorkbench, /runNavigationCommittedRef\.current/);
+  assert.match(emptyWorkbench, /runNavigationCommittedRef\.current = true/);
   assert.match(emptyWorkbench, /optimisticUserMessage: text/);
   assert.match(emptyWorkbench, /type: 'session'/);
   assert.match(emptyWorkbench, /Connect Control Plane/);
@@ -1380,8 +1503,18 @@ export const verifyRunComposerSmoke = async () => {
   assert.doesNotMatch(emptyWorkbench, /sendOnEnter/);
   assert.match(emptyWorkbench, /disabled=\{creatingRun\}/);
   assert.match(emptyWorkbench, /disabled=\{!canSubmit\}/);
+  assert.match(emptyWorkbench, /data-run-submission-status="starting"/);
+  assert.match(emptyWorkbench, /await new Promise<void>\(\(resolve\) => window\.setTimeout\(resolve, 0\)\)/);
+  assert.match(emptyWorkbench, /Starting a governed task…/);
+  assert.match(emptyWorkbench, /title=\{isOffline \? 'Connect Control Plane' : creatingRun \? 'Starting task'/);
+  assert.match(emptyWorkbench, /import\('@\/features\/runs\/pages\/RunConsolePage'\)/);
   assert.doesNotMatch(emptyWorkbench, /disabled=\{server\.mode === 'fixture' \|\| creatingRun/);
   assert.doesNotMatch(emptyWorkbench, /disabled=\{server\.mode === 'fixture'[\s\S]*modelNeedsConnection\}/);
+
+  const appSource = await readProjectFile('src/app/App.tsx');
+  assert.match(appSource, /data-conversation-route-fallback/);
+  assert.match(appSource, /data-run-submission-status="starting"/);
+  assert.match(appSource, /Starting response…/);
 
   assert.match(workbenchComposerInput, /name: 'new'/);
   assert.match(workbenchComposerInput, /name: 'sessions'/);

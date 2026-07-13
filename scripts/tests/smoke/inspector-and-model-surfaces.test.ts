@@ -102,13 +102,19 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.doesNotMatch(utilityDrawers, /Fixture fallback/);
 
   const statusBar = await readProjectFile('src/app/layout/StatusBar.tsx');
+  const liveUpdateViewModel = await readProjectFile('src/shared/waggle/live-update-view-model.ts');
   assert.match(statusBar, /pendingActions\.length > 0/);
   assert.match(statusBar, /Open actions required/);
-  assert.match(statusBar, /aria-label="No action required"/);
-  assert.match(statusBar, /aria-label="No warnings"/);
+  assert.doesNotMatch(statusBar, /No action required/);
+  assert.doesNotMatch(statusBar, /0 warnings/);
+  assert.match(statusBar, /warningCount > 0/);
+  assert.match(statusBar, /Open warnings in diagnostics/);
   assert.match(statusBar, /Event transport diagnostics/);
-  assert.match(statusBar, /Polling fallback/);
-  assert.match(statusBar, /Reconnecting events/);
+  assert.match(statusBar, /data-live-update-technical-status/);
+  assert.match(liveUpdateViewModel, /Polling fallback/);
+  assert.match(liveUpdateViewModel, /Reconnecting events/);
+  assert.match(liveUpdateViewModel, /Using backup updates/);
+  assert.match(liveUpdateViewModel, /Reconnecting live updates/);
   assert.match(runConsole, /streamRunWithStatus/);
   assert.match(runConsole, /consecutiveFailures >= 3/);
   assert.doesNotMatch(runConsole, /const pollMissingEvents/);
@@ -125,6 +131,8 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(modelProviderControls, /useModalFocus/);
   assert.match(modelProviderControls, /aria-labelledby="model-provider-dialog-title"/);
   assert.match(modelProviderControls, /aria-label="Close model provider dialog"/);
+  assert.match(modelProviderControls, /max-h-\[calc\(100dvh-2rem\)\]/);
+  assert.match(modelProviderControls, /overflow-y-auto/);
   assert.match(modelProviderControls, /ModelSettingsPopover/);
   assert.match(modelProviderControls, /Search models/);
   assert.match(modelProviderControls, /aria-haspopup="dialog"/);
@@ -142,11 +150,15 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(modelProviderControls, /focusNeedsRestoration/);
   assert.match(modelProviderControls, /aria-labelledby="model-settings-dialog-title"/);
   assert.match(modelProviderControls, /aria-label="Close model settings"/);
-  assert.match(modelProviderControls, /OpenCode-like Waggle config/);
-  assert.match(modelProviderControls, /run-scoped credentials/);
+  assert.match(modelProviderControls, /Configure the model provider used for new tasks/);
+  assert.match(modelProviderControls, /Raw API keys are never written to project configuration/);
+  assert.doesNotMatch(modelProviderControls, /OpenCode-like|run-scoped modelRequest|run-scoped credentials|inline_api_key/);
   assert.match(modelProviderControls, /Credential mode/);
   assert.match(modelProviderControls, /Local API key/);
   assert.match(modelProviderControls, /Env ref/);
+  assert.match(modelProviderControls, /aria-pressed=\{credentialMode === 'env'\}/);
+  assert.match(modelProviderControls, /aria-label="Environment variable"/);
+  assert.match(modelProviderControls, /no key was stored by Waggle Desktop/);
   assert.match(modelProviderControls, /ZAI_API_KEY/);
 
   const modelProviderCatalog = await readProjectFile('src/features/models/model-provider-catalog.ts');

@@ -74,7 +74,7 @@ export function ContextualInspector() {
   const [activityError, setActivityError] = useState<string | null>(null);
   const [activityLoading, setActivityLoading] = useState(false);
   const [activityLimit, setActivityLimit] = useState(100);
-  const [clipboardMessage, setClipboardMessage] = useState<string | null>(null);
+  const [pathCopyStatus, setPathCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [identifiersCopied, setIdentifiersCopied] = useState(false);
   const [fileContent, setFileContent] = useState<ProjectFileContentResponse | null>(null);
   const [fileContentLoading, setFileContentLoading] = useState(false);
@@ -186,9 +186,9 @@ export function ContextualInspector() {
     if (!selectedPath) return;
     try {
       await navigator.clipboard.writeText(selectedPath);
-      setClipboardMessage('Path copied.');
+      setPathCopyStatus('copied');
     } catch {
-      setClipboardMessage('Clipboard is unavailable in this environment.');
+      setPathCopyStatus('error');
     }
   };
 
@@ -210,6 +210,16 @@ export function ContextualInspector() {
   useEffect(() => {
     setIdentifiersCopied(false);
   }, [selectedObject]);
+
+  useEffect(() => {
+    setPathCopyStatus('idle');
+  }, [selectedPath]);
+
+  useEffect(() => {
+    if (pathCopyStatus !== 'copied') return;
+    const timeout = window.setTimeout(() => setPathCopyStatus('idle'), 2_000);
+    return () => window.clearTimeout(timeout);
+  }, [pathCopyStatus]);
 
   const decideApproval = async (decision: 'approve' | 'deny') => {
     if (!activeApproval) return;
@@ -532,11 +542,29 @@ export function ContextualInspector() {
               <>
                 <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
                   <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">File</div>
-                  <div className="font-mono text-xs text-wg-text-primary">{selectedPath}</div>
+                  <div className="flex min-w-0 items-start gap-2">
+                    <div className="min-w-0 flex-1 break-all font-mono text-xs text-wg-text-primary">{selectedPath}</div>
+                    <button
+                      type="button"
+                      onClick={() => void copySelectedPath()}
+                      aria-label={pathCopyStatus === 'copied' ? 'Path copied' : 'Copy path'}
+                      aria-live="polite"
+                      title="Copy path"
+                      data-copy-path-status={pathCopyStatus}
+                      className="flex size-7 shrink-0 items-center justify-center rounded text-wg-text-muted transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary"
+                    >
+                      {pathCopyStatus === 'copied' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                    </button>
+                  </div>
                   <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">
                     {selectedFile ? `Loaded through the governed ${selectedFile.source} view. The Desktop renderer does not read local files directly.` : 'Selected path is not in the current SDK-backed file view yet.'}
                   </p>
                 </div>
+                {pathCopyStatus === 'error' && (
+                  <div role="alert" data-copy-path-error className="rounded border border-wg-danger/35 bg-wg-danger/5 px-2 py-1.5 text-xs leading-relaxed text-wg-text-secondary">
+                    Clipboard unavailable. Select the path above and copy it manually.
+                  </div>
+                )}
                 {fileContentLoading && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">Loading governed file preview...</div>}
                 {fileContentError && (
                   <div className="rounded border border-wg-danger/30 bg-wg-danger/5 p-3 text-xs leading-relaxed text-wg-danger">
@@ -632,10 +660,25 @@ export function ContextualInspector() {
               <div className="rounded border border-wg-border-subtle bg-wg-bg-app p-3 text-xs leading-relaxed text-wg-text-muted">Select a changed file to review its diff.</div>
             )}
             <div className="flex gap-2">
-                <button type="button" onClick={() => void copySelectedPath()} disabled={!selectedPath} className="flex-1 rounded border border-wg-border-subtle bg-wg-bg-surface py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">Copy path</button>
+                <button
+                  type="button"
+                  onClick={() => void copySelectedPath()}
+                  disabled={!selectedPath}
+                  aria-label={pathCopyStatus === 'copied' ? 'Path copied' : 'Copy path'}
+                  aria-live="polite"
+                  data-copy-path-status={pathCopyStatus}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded border border-wg-border-subtle bg-wg-bg-surface py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {pathCopyStatus === 'copied' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                  {pathCopyStatus === 'copied' ? 'Copied' : 'Copy path'}
+                </button>
                 <button type="button" onClick={() => setActiveTab('approval')} disabled={!activeApproval} className="flex-1 rounded border border-wg-border-default bg-wg-bg-surface py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">Review approval</button>
               </div>
-            {clipboardMessage && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-1.5 text-xs text-wg-text-muted">{clipboardMessage}</div>}
+            {pathCopyStatus === 'error' && (
+              <div role="alert" data-copy-path-error className="rounded border border-wg-danger/35 bg-wg-danger/5 px-2 py-1.5 text-xs leading-relaxed text-wg-text-secondary">
+                Clipboard unavailable. Select the path above and copy it manually.
+              </div>
+            )}
           </div>
         )}
 

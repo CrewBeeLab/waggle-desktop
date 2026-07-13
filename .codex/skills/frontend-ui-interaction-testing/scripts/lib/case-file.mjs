@@ -20,9 +20,12 @@ export const supportedActions = new Set([
   'assertFocus',
   'assertGeometry',
   'assertInViewport',
+  'assertUnoccluded',
   'assertNoHorizontalOverflow',
   'assertUrl',
   'assertExpression',
+  'waitForExpression',
+  'assertStableExpression',
   'assertNetworkCount',
   'setViewport',
   'resetViewport',
@@ -48,9 +51,12 @@ const requiredFields = {
   assertFocus: ['selector'],
   assertGeometry: ['selector'],
   assertInViewport: ['selector'],
+  assertUnoccluded: ['selector'],
   assertNoHorizontalOverflow: [],
   assertUrl: [],
   assertExpression: ['expression'],
+  waitForExpression: ['expression'],
+  assertStableExpression: ['expression', 'durationMs'],
   assertNetworkCount: ['urlPattern'],
   setViewport: ['width', 'height'],
   resetViewport: [],
@@ -66,6 +72,16 @@ export function validateCaseFile(caseFile, source = 'case file') {
   if (typeof caseFile.suite !== 'string' || !caseFile.suite.trim()) errors.push(`${source}.suite must be a non-empty string.`);
   if (!Array.isArray(caseFile.cases) || caseFile.cases.length === 0) errors.push(`${source}.cases must contain at least one case.`);
   if (caseFile.target !== undefined && !isObject(caseFile.target)) errors.push(`${source}.target must be an object when provided.`);
+  if (caseFile.defaults?.viewport !== undefined) {
+    const viewport = caseFile.defaults.viewport;
+    if (!isObject(viewport)) errors.push(`${source}.defaults.viewport must be an object when provided.`);
+    else {
+      for (const field of ['width', 'height']) {
+        if (!Number.isInteger(viewport[field]) || viewport[field] <= 0) errors.push(`${source}.defaults.viewport.${field} must be a positive integer.`);
+      }
+      if (viewport.deviceScaleFactor !== undefined && (!Number.isFinite(viewport.deviceScaleFactor) || viewport.deviceScaleFactor <= 0)) errors.push(`${source}.defaults.viewport.deviceScaleFactor must be a positive number.`);
+    }
+  }
 
   const ids = new Set();
   for (const [caseIndex, testCase] of (caseFile.cases ?? []).entries()) {
@@ -108,6 +124,8 @@ export function validateCaseFile(caseFile, source = 'case file') {
       }
       if (step.index !== undefined && (!Number.isInteger(step.index) || step.index < 0)) errors.push(`${stepPath}.index must be a non-negative integer.`);
       if (step.timeoutMs !== undefined && (!Number.isFinite(step.timeoutMs) || step.timeoutMs <= 0)) errors.push(`${stepPath}.timeoutMs must be a positive number.`);
+      if (step.durationMs !== undefined && (!Number.isFinite(step.durationMs) || step.durationMs <= 0)) errors.push(`${stepPath}.durationMs must be a positive number.`);
+      if (step.intervalMs !== undefined && (!Number.isFinite(step.intervalMs) || step.intervalMs <= 0)) errors.push(`${stepPath}.intervalMs must be a positive number.`);
     }
   }
   return errors;

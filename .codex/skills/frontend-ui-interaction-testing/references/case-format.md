@@ -2,6 +2,17 @@
 
 Store project cases outside the skill, commonly at `tests/ui/<project>.cases.json`. Use the bundled `ui-case.schema.json` and `validate-ui-cases.mjs`.
 
+For a new project, generate a minimal catalog whose schema path points to that project's local skill copy:
+
+```bash
+node .codex/skills/frontend-ui-interaction-testing/scripts/init-ui-test-project.mjs \
+  --cases tests/ui/product.cases.json \
+  --suite "Product interaction acceptance" \
+  --title-includes "Product"
+```
+
+The generated smoke case is a wiring check, not a product acceptance specification. Replace or extend it with requirement-derived cases.
+
 ```json
 {
   "$schema": "../../.codex/skills/frontend-ui-interaction-testing/references/ui-case.schema.json",
@@ -11,7 +22,11 @@ Store project cases outside the skill, commonly at `tests/ui/<project>.cases.jso
     "discoveryUrl": "http://127.0.0.1:9222/json",
     "page": { "titleIncludes": "Project", "urlIncludes": "#/workspace" }
   },
-  "defaults": { "timeoutMs": 10000, "screenshotOnFailure": true },
+  "defaults": {
+    "timeoutMs": 10000,
+    "screenshotOnFailure": true,
+    "viewport": { "width": 1440, "height": 900 }
+  },
   "cases": [
     {
       "id": "UI-NAV-01",
@@ -50,15 +65,22 @@ Store project cases outside the skill, commonly at `tests/ui/<project>.cases.jso
 | `assertFocus` | `selector` | Check active element. |
 | `assertGeometry` | `selector`, min/max width/height | Check target size and responsive compaction. |
 | `assertInViewport` | `selector` | Reject clipped or off-screen overlays. |
+| `assertUnoccluded` | `selector` | Require the target or one of its descendants to win hit testing at the target center; catches overlays hidden by stacking contexts. |
 | `assertNoHorizontalOverflow` | optional `selector`, `tolerance` | Reject document or container overflow. |
 | `assertUrl` | `includes` and/or `notIncludes` | Check routing state. |
 | `assertExpression` | `expression`, optional `equals`, `message` | Escape hatch for a project-specific read-only assertion. |
+| `waitForExpression` | `expression`, optional `timeoutMs`, `intervalMs`, `equals`, `message` | Poll a read-only condition until asynchronous UI state reaches the expected value. |
+| `assertStableExpression` | `expression`, `durationMs`, optional `intervalMs`, `equals`, `message` | Sample a read-only invariant for a bounded period and fail on any transient regression. |
 | `assertNetworkCount` | `urlPattern`, `count` and/or `minCount`/`maxCount`, optional `method`, `resourceType` | Count matching requests since the last clear; reports retain only redacted URL paths/query keys. |
 | `setViewport`, `resetViewport` | width/height/device options | Exercise responsive behavior; failure cleanup resets overrides. |
-| `screenshot` | `name`, optional `fullPage` | Wait for fonts and a stable compositor frame, then write a PNG artifact for visual inspection. |
+| `screenshot` | `name`, optional `fullPage`, optional `selector` | Wait for fonts and stable frames, optionally require a transient checkpoint to remain visible, capture the Chromium compositor surface, then write a PNG artifact for visual inspection. |
 
 Use `assertExpression` sparingly. If several projects need the same assertion, promote it into a named generic action.
 
 Network capture never stores headers, request bodies, or query values. Match stable paths rather than credentials or business payloads.
 
-The runner synchronizes screenshots with Chromium paint. A case should still wait on the user-visible state that proves an asynchronous operation completed; it should not add a sleep merely to make a React layout paint.
+The runner synchronizes screenshots with Chromium paint and retries one transient CDP capture failure. Before retrying a screenshot with `selector`, it confirms the checkpoint is still visible instead of recording stale or misleading evidence. Permanent capture errors and an exhausted retry still fail the case. A case should still wait on the user-visible state that proves an asynchronous operation completed; it should not add a sleep merely to make a React layout paint.
+
+For desktop products, declare `defaults.viewport` so acceptance behavior does not depend on how the operator sized the native window. The runner restores that baseline before and after every case; `setViewport` remains a case-local responsive override.
+
+Each case must establish its own route and visible starting state. Do not rely on a previous case leaving navigation, search, disclosure, focus, or viewport state behind; selecting one case by ID must remain a supported debugging workflow.

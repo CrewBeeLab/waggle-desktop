@@ -1,18 +1,24 @@
 # Runtime Adapters
 
+## Project Integration
+
+Copy the complete `frontend-ui-interaction-testing` skill folder into the target repository's `.codex/skills`, then run its `scripts/init-ui-test-project.mjs`. Commit the skill and the target project's `tests/ui/*.cases.json` together so future Agents receive both the generic execution capability and the project's independent acceptance contract.
+
+Keep startup, fixture seeding, authentication, cleanup, and backend truth checks in target-owned scripts. The generated case catalog and generic CDP runner should remain runnable even if those adapters are replaced.
+
 ## Electron
 
 Launch the production build with a fixed remote debugging port, then point the case file at `http://127.0.0.1:<port>/json`. Keep user-data and backend setup in project scripts. The generic runner must not know Electron executable paths or application state.
 
-For Waggle Desktop:
+Example project-owned launch sequence:
 
-```powershell
+```bash
 npm run build
-powershell -ExecutionPolicy Bypass -File scripts/desktop-start-current.ps1 -StopExisting -PreserveState -DebugPort 19224
-npm run test:desktop:ui-cases
+npm run ui:start:cdp
+npm run ui:test
 ```
 
-The launch script uses the existing `dist-electron` artifacts. Rebuild after source changes before claiming that a production screenshot or CDP result represents current code.
+Define those commands in the target repository. The launch adapter should select an isolated or explicitly preserved user-data directory, start the current production artifact with a known CDP port, and wait for the discovery endpoint. Rebuild after source changes before claiming that a production screenshot or CDP result represents current code.
 
 ## Chromium Web App
 

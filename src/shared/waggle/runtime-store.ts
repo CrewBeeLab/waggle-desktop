@@ -79,6 +79,7 @@ let activeDesktopProfileId: string | undefined;
 let skipDesktopConnectionReadOnce = false;
 let runtimeInitializationInFlight: Promise<void> | undefined;
 let projectSessionsRequestVersion = 0;
+const projectSessionRefreshes = new Map<string, Promise<void>>();
 
 const initialApiBaseUrl = readStoredControlPlaneUrl();
 const initialEventPreference = readEventPreference();
@@ -229,6 +230,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   initialize: async () => {
     if (runtimeInitializationInFlight) return runtimeInitializationInFlight;
     projectSessionsRequestVersion += 1;
+    projectSessionRefreshes.clear();
     const initialization = (async () => {
     if (forceFixtureMode) {
       set((state) => ({
@@ -525,7 +527,6 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   },
 
   refreshProjectSessions: async (projectId) => {
-    const requestVersion = ++projectSessionsRequestVersion;
     const server = get().server;
     if (server.mode === 'fixture') {
       set({ sessions: fixtureSessions(), sessionsProjectId: projectId });
@@ -544,37 +545,50 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       set({ sessions: [], sessionsProjectId: projectId });
     }
 
-    try {
-      const response = await get().client.sdk.projects.listSessions(projectId);
-      const openSessions = response.sessions.filter(isOpenProjectSession);
-      const currentRunIds = new Map(get().sessions.map((session) => [session.id, session.runId]));
-      const sessions = openSessions.map((session) => mapSession(
-        session,
-        projectId,
-        currentRunIds.get(session.sessionId || session.id),
-      ));
-      if (requestVersion !== projectSessionsRequestVersion) return;
-      set((state) => {
-        const latestRunIds = new Map(
-          state.sessionsProjectId === projectId
-            ? state.sessions.map((session) => [session.id, session.runId])
-            : [],
-        );
-        return {
+    const existingRefresh = projectSessionRefreshes.get(projectId);
+    if (existingRefresh) return existingRefresh;
+
+    const requestVersion = ++projectSessionsRequestVersion;
+    const refresh = (async () => {
+      try {
+        const response = await get().client.sdk.projects.listSessions(projectId);
+        const openSessions = response.sessions.filter(isOpenProjectSession);
+        const currentRunIds = new Map(get().sessions.map((session) => [session.id, session.runId]));
+        const sessions = openSessions.map((session) => mapSession(
+          session,
+          projectId,
+          currentRunIds.get(session.sessionId || session.id),
+        ));
+        if (requestVersion !== projectSessionsRequestVersion) return;
+        set((state) => {
+          const latestRunIds = new Map(
+            state.sessionsProjectId === projectId
+              ? state.sessions.map((session) => [session.id, session.runId])
+              : [],
+          );
+          return {
+            sessionsProjectId: projectId,
+            sessions: sessions.map((session) => ({
+              ...session,
+              runId: session.runId ?? latestRunIds.get(session.id),
+            })),
+          };
+        });
+      } catch (error) {
+        if (requestVersion !== projectSessionsRequestVersion) return;
+        set((state) => ({
+          sessions: [],
           sessionsProjectId: projectId,
-          sessions: sessions.map((session) => ({
-            ...session,
-            runId: session.runId ?? latestRunIds.get(session.id),
-          })),
-        };
-      });
-    } catch (error) {
-      if (requestVersion !== projectSessionsRequestVersion) return;
-      set((state) => ({
-        sessions: [],
-        sessionsProjectId: projectId,
-        server: { ...state.server, lastError: error instanceof Error ? error.message : 'Unable to refresh sessions.' },
-      }));
+          server: { ...state.server, lastError: error instanceof Error ? error.message : 'Unable to refresh sessions.' },
+        }));
+      }
+    })();
+
+    projectSessionRefreshes.set(projectId, refresh);
+    try {
+      await refresh;
+    } finally {
+      if (projectSessionRefreshes.get(projectId) === refresh) projectSessionRefreshes.delete(projectId);
     }
   },
 

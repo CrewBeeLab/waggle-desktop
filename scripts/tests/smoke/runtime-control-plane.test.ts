@@ -101,7 +101,9 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.match(waggleModelConfigStore, /\.local'.*'share'.*'waggle'.*'auth\.json'/s);
   assert.match(waggleModelConfigStore, /Refusing to write raw API key into Waggle config/);
   assert.match(waggleModelConfigStore, /\{waggle_auth:\$\{providerId\}\}/);
-  assert.match(waggleModelConfigStore, /\{env:\$\{request\.credential\.envKey\.trim\(\)\}\}/);
+  assert.match(waggleModelConfigStore, /\{env:\$\{envKey\}\}/);
+  assert.match(waggleModelConfigStore, /\^\[A-Za-z_\]\[A-Za-z0-9_\]\*\$/);
+  assert.match(waggleModelConfigStore, /delete auth\.providers\[providerId\]/);
   assert.match(runtimeArchitectureSource, /toRunModelReasoningEffort/);
   assert.match(runtimeArchitectureSource, /controlPlaneUrlStorageKey/);
   assert.match(runtimeArchitectureSource, /defaultApiBaseUrl/);
@@ -133,6 +135,9 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.match(runtimeArchitectureSource, /projects\.listSessions/);
   assert.match(runtimeArchitectureSource, /sessionsProjectId/);
   assert.match(runtimeStore, /projectSessionsRequestVersion/);
+  assert.match(runtimeStore, /projectSessionRefreshes/);
+  assert.match(runtimeStore, /const existingRefresh = projectSessionRefreshes\.get\(projectId\)/);
+  assert.match(runtimeStore, /if \(existingRefresh\) return existingRefresh/);
   assert.match(runtimeStore, /if \(requestVersion !== projectSessionsRequestVersion\) return/);
   assert.match(runtimeStore, /get\(\)\.sessionsProjectId !== projectId/);
   assert.match(runtimeStore, /responseBody\?\.message/);
@@ -290,6 +295,16 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.deepEqual(mergeSessionRunState(canonicalTerminalSession, {
     runId: 'run_terminal', status: 'failed', pendingActions: 0, updatedAt: '2026-07-13T04:00:00.000Z',
   }), canonicalTerminalSession);
+  const canonicalExpiredSession = mapSession({
+    id: 'session_expired', sessionId: 'session_expired', projectId: 'project_title_smoke', environmentId: 'environment_title_smoke',
+    actorUserId: 'desktop:user', packageRef: { id: 'sample.assistant', version: '1.0.0' }, status: 'active',
+    createdAt: '2026-07-13T00:00:00.000Z', updatedAt: '2026-07-13T00:00:00.000Z',
+    latestRunSummary: { runId: 'run_expired', status: 'expired', updatedAt: '2026-07-13T04:10:00.000Z', pendingConfirmationCount: 0 },
+  });
+  assert.equal(canonicalExpiredSession.status, 'expired');
+  assert.deepEqual(mergeSessionRunState(canonicalExpiredSession, {
+    runId: 'run_expired', status: 'running', updatedAt: '2026-07-13T04:09:59.000Z',
+  }), canonicalExpiredSession);
   assert.equal(
     titleFromFirstUserMessage('Use the shell.exec tool exactly once with command: echo WAGGLE_MARKER. After the result, report stdout.'),
     'shell.exec tool exactly once with...',

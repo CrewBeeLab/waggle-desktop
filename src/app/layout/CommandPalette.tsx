@@ -29,6 +29,7 @@ const activityCommands: Array<{ tab: SidebarTab; label: string; icon: LucideIcon
 export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
+  const restoreFocusOnCloseRef = useRef(true);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const selectedProjectId = useUIStore((state) => state.selectedProjectId);
@@ -45,7 +46,12 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const server = useWaggleRuntimeStore((state) => state.server);
 
   const close = useCallback(() => onOpenChange(false), [onOpenChange]);
-  const { containerRef: dialogRef, onKeyDown: onDialogKeyDown } = useModalFocus<HTMLDivElement>({ open, onClose: close, initialFocusRef: inputRef });
+  const { containerRef: dialogRef, onKeyDown: onDialogKeyDown } = useModalFocus<HTMLDivElement>({
+    open,
+    onClose: close,
+    initialFocusRef: inputRef,
+    restoreFocusOnCloseRef,
+  });
   const commands = useMemo<PaletteCommand[]>(() => {
     const openActivity = (tab: SidebarTab) => {
       setActiveSidebarTab(tab);
@@ -106,6 +112,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
 
   useEffect(() => {
     if (!open) return;
+    restoreFocusOnCloseRef.current = true;
     setQuery('');
     setActiveIndex(0);
   }, [open]);
@@ -118,6 +125,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
 
   const execute = (command: PaletteCommand | undefined) => {
     if (!command) return;
+    restoreFocusOnCloseRef.current = false;
     close();
     command.run();
   };

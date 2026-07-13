@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ArrowRight, MessageSquarePlus } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowRight, LoaderCircle, MessageSquarePlus } from 'lucide-react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
 import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors';
@@ -39,6 +39,9 @@ export function EmptyWorkbenchPage() {
   const [text, setText] = useState('');
   const [creatingRun, setCreatingRun] = useState(false);
   const [error, setError] = useState<RunErrorNotice | string | null>(null);
+  const composerContainerRef = useRef<HTMLDivElement>(null);
+  const pendingComposerFocusRef = useRef<string | undefined>(undefined);
+  const runNavigationCommittedRef = useRef(false);
   const project = projects.find((item) => item.id === projectId);
   const routeRunId = new URLSearchParams(location.search).get('runId') ?? undefined;
   const draftMode = new URLSearchParams(location.search).get('draft') === '1';
@@ -54,12 +57,16 @@ export function EmptyWorkbenchPage() {
   }, [draftMode, projectId, refreshProjectSessions, server.mode, server.status]);
 
   useEffect(() => {
-    if (!projectId || routeSessionId || draftMode || server.mode !== 'live' || server.status !== 'connected') return;
+    void import('@/features/runs/pages/RunConsolePage');
+  }, []);
+
+  useEffect(() => {
+    if (!projectId || routeSessionId || draftMode || creatingRun || runNavigationCommittedRef.current || server.mode !== 'live' || server.status !== 'connected') return;
     const latestSession = latestSessionForProject(sessions, projectId);
     if (latestSession) {
       navigate(`/workbench/${projectId}/session/${latestSession.id}${latestSession.runId ? `?runId=${encodeURIComponent(latestSession.runId)}` : ''}`, { replace: true });
     }
-  }, [draftMode, navigate, projectId, routeSessionId, server.mode, server.status, sessions]);
+  }, [creatingRun, draftMode, navigate, projectId, routeSessionId, server.mode, server.status, sessions]);
 
   useEffect(() => {
     if (projectId && routeSessionId) {
@@ -77,6 +84,39 @@ export function EmptyWorkbenchPage() {
     }
   }, [projectId, routeRunId, routeSessionId, selectedObject.type, setRunId, setSelectedObject]);
 
+  useLayoutEffect(() => {
+    if (!draftMode) return undefined;
+
+    const focusComposerIfUnowned = () => {
+      const activeElement = document.activeElement;
+      const focusIsUnowned = !activeElement || activeElement === document.body || activeElement === document.documentElement;
+      if (!focusIsUnowned) return;
+      composerContainerRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true });
+    };
+
+    focusComposerIfUnowned();
+    window.queueMicrotask(focusComposerIfUnowned);
+    const focusFrame = window.requestAnimationFrame(focusComposerIfUnowned);
+    const focusTimer = window.setTimeout(focusComposerIfUnowned, 100);
+    return () => {
+      window.cancelAnimationFrame(focusFrame);
+      window.clearTimeout(focusTimer);
+    };
+  }, [draftMode, projectId]);
+
+  useEffect(() => {
+    if (pendingComposerFocusRef.current !== text) return;
+    pendingComposerFocusRef.current = undefined;
+    const textarea = composerContainerRef.current?.querySelector('textarea');
+    textarea?.focus({ preventScroll: true });
+    textarea?.setSelectionRange(text.length, text.length);
+  }, [text]);
+
+  const useSuggestedTask = (prompt: string) => {
+    pendingComposerFocusRef.current = prompt;
+    setText(prompt);
+  };
+
   const startTask = async () => {
     if (!projectId || !text.trim() || creatingRun) return;
     if (isOffline) {
@@ -93,10 +133,12 @@ export function EmptyWorkbenchPage() {
     setCreatingRun(true);
     setError(null);
     try {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
       const runId = await createWorkbenchRun(projectId, createComposerRunOptions({ selectedAgent, selectedModel, currentProvider, reasoningEffort, sessionId, task: text }));
       const nextSessionId = runId.sessionId ?? sessionId ?? 'sdk';
       setRunId(runId.runId);
       setSelectedObject({ type: 'run', projectId, sessionId: nextSessionId, runId: runId.runId });
+      runNavigationCommittedRef.current = true;
       navigate(`/workbench/${projectId}/session/${nextSessionId}?runId=${encodeURIComponent(runId.runId)}`, { state: { optimisticUserMessage: text, runId: runId.runId } });
     } catch (nextError) {
       setError(describeComposerSendError(nextError, 'new-task'));
@@ -116,22 +158,31 @@ export function EmptyWorkbenchPage() {
             </p>
           </header>
 
-          <div className="relative w-full rounded-md border border-wg-border-default bg-wg-bg-surface shadow-sm focus-within:border-wg-border-strong focus-within:ring-1 focus-within:ring-wg-border-strong transition-all">
+          <div ref={composerContainerRef} className="relative w-full rounded-md border border-wg-border-default bg-wg-bg-surface shadow-sm focus-within:border-wg-border-strong focus-within:ring-1 focus-within:ring-wg-border-strong transition-all">
             {error && <RunErrorNoticePanel notice={error} onOpenDiagnostics={() => setDiagnosticsOpen(true)} className="m-2" />}
             <WorkbenchComposerInput
               value={text}
               onValueChange={setText}
               onSubmit={() => void startTask()}
               projectId={projectId}
+              aria-label="New task message"
+              autoFocus
               className="h-[120px] w-full resize-none rounded-t-md border-0 bg-transparent py-3 pl-3 pr-12 text-[13px] text-wg-text-primary focus:outline-none placeholder:text-wg-text-muted"
               placeholder={isOffline ? 'Draft a task. Connect to send it.' : 'Ask Waggle to inspect, edit, test, or explain the code...'}
               disabled={creatingRun}
             />
-            <button type="button" onClick={isOffline ? () => setConnectControlPlaneOpen(true) : () => void startTask()} disabled={!canSubmit} title={isOffline ? 'Connect Control Plane' : modelNeedsConnection ? 'Choose or connect a model' : 'Start task'} className={isOffline ? 'absolute right-3 top-3 flex h-8 items-center justify-center rounded-md border border-wg-danger/40 bg-wg-danger/5 px-3 text-[11px] font-medium text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-50' : 'absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-md border border-wg-border-subtle bg-wg-bg-panel text-wg-text-primary transition-colors hover:bg-wg-border-default disabled:cursor-not-allowed disabled:opacity-50 disabled:text-wg-text-muted'}>
-              {isOffline ? 'Connect' : <ArrowRight size={14} />}
+            <button type="button" onClick={isOffline ? () => setConnectControlPlaneOpen(true) : () => void startTask()} disabled={!canSubmit} aria-busy={creatingRun || undefined} title={isOffline ? 'Connect Control Plane' : creatingRun ? 'Starting task' : modelNeedsConnection ? 'Choose or connect a model' : 'Start task'} className={isOffline ? 'absolute right-3 top-3 flex h-8 items-center justify-center rounded-md border border-wg-danger/40 bg-wg-danger/5 px-3 text-[11px] font-medium text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-50' : 'absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-md border border-wg-border-subtle bg-wg-bg-panel text-wg-text-primary transition-colors hover:bg-wg-border-default disabled:cursor-not-allowed disabled:opacity-50 disabled:text-wg-text-muted'}>
+              {isOffline ? 'Connect' : creatingRun ? <LoaderCircle size={14} className="animate-spin" /> : <ArrowRight size={14} />}
             </button>
             <ComposerSelectors />
           </div>
+
+          {creatingRun && (
+            <div data-run-submission-status="starting" role="status" className="flex items-center gap-2 text-[12px] text-wg-text-muted">
+              <LoaderCircle size={13} className="animate-spin text-wg-honey" />
+              Starting a governed task…
+            </div>
+          )}
 
           {isOffline && (
             <section className="rounded-md border border-wg-danger/30 bg-wg-danger/5 p-4 text-[13px] text-wg-text-secondary">
@@ -145,16 +196,18 @@ export function EmptyWorkbenchPage() {
             </section>
           )}
 
-          <section className="mt-2">
-            <h2 className="mb-3 text-[11px] font-medium uppercase tracking-wider text-wg-text-muted">Suggested tasks</h2>
-            <div className="flex flex-wrap gap-2">
-              {quickPrompts.map((prompt) => (
-                <button key={prompt} type="button" onClick={() => setText(prompt)} className="rounded border border-wg-border-subtle bg-wg-bg-panel/40 px-3 py-1.5 text-left text-[12px] text-wg-text-secondary transition-all hover:border-wg-border-default hover:bg-wg-bg-surface hover:text-wg-text-primary">
-                  {prompt}
-                </button>
-              ))}
-            </div>
-          </section>
+          {!text && (
+            <section aria-labelledby="suggested-tasks-title" className="mt-2">
+              <h2 id="suggested-tasks-title" className="mb-3 text-[11px] font-medium uppercase tracking-wider text-wg-text-muted">Suggested tasks</h2>
+              <div className="flex flex-wrap gap-2">
+                {quickPrompts.map((prompt) => (
+                  <button key={prompt} type="button" onClick={() => useSuggestedTask(prompt)} className="rounded border border-wg-border-subtle bg-wg-bg-panel/40 px-3 py-1.5 text-left text-[12px] text-wg-text-secondary transition-all hover:border-wg-border-default hover:bg-wg-bg-surface hover:text-wg-text-primary">
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       </div>
     </div>

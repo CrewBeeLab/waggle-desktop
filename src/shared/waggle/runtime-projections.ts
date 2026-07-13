@@ -111,6 +111,7 @@ const normalizeSessionStatus = (status: string): RuntimeSession['status'] => {
   const normalized = status.toLowerCase();
   if (normalized.includes('wait') || normalized.includes('confirm')) return 'waiting_approval';
   if (normalized.includes('run')) return 'running';
+  if (normalized.includes('expire') || normalized.includes('timeout') || normalized.includes('timed_out')) return 'expired';
   if (normalized.includes('fail')) return 'failed';
   if (normalized.includes('cancel') || normalized.includes('close') || normalized.includes('archive')) return 'cancelled';
   if (normalized.includes('succeed') || normalized.includes('done') || normalized.includes('complete')) return 'done';
@@ -250,7 +251,7 @@ export const mergeSessionRunState = (
   const updateTime = update.updatedAt === undefined ? Number.NaN : Date.parse(update.updatedAt);
   const updateIsNotNewer = Number.isFinite(currentTime) && (!Number.isFinite(updateTime) || updateTime <= currentTime);
   const sameRun = update.runId === undefined || session.runId === undefined || update.runId === session.runId;
-  const terminal = session.status === 'done' || session.status === 'failed' || session.status === 'cancelled';
+  const terminal = ['done', 'failed', 'cancelled', 'expired'].includes(session.status);
 
   if ((sameRun && terminal && updateIsNotNewer) || (!sameRun && updateIsNotNewer)) return session;
   return {

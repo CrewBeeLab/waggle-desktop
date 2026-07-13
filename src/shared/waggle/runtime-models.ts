@@ -88,7 +88,7 @@ export interface RuntimeSession {
   id: string;
   projectId: string;
   title: string;
-  status: 'idle' | 'running' | 'waiting_approval' | 'done' | 'failed' | 'cancelled' | string;
+  status: 'idle' | 'running' | 'waiting_approval' | 'done' | 'failed' | 'cancelled' | 'expired' | string;
   agentPackageId: string;
   actorRef: string;
   pendingActions: number;

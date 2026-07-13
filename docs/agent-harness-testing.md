@@ -92,6 +92,18 @@ The suite covers semantic click/input/keyboard operations, focus restoration, ta
 
 Add or change cases by following the skill's `references/test-design.md` and `references/case-format.md`. Keep backend fixture orchestration in this repository's harness and keep the reusable skill project-neutral.
 
+For a different Chromium/Electron repository, copy the complete skill folder into `.codex/skills` and scaffold a project-owned catalog:
+
+```bash
+node .codex/skills/frontend-ui-interaction-testing/scripts/init-ui-test-project.mjs \
+  --project-root /path/to/product \
+  --cases tests/ui/product.cases.json \
+  --suite "Product interaction acceptance" \
+  --title-includes "Product"
+```
+
+The initializer only wires the schema and a generic shell smoke. The target project must replace or extend that case with its own feature IDs, semantic selectors, launch adapter, fixtures, and live-backend checks.
+
 ## 4. Live Control Plane smoke
 
 ```bash
@@ -105,11 +117,22 @@ assistant message is available:
 $env:WAGGLE_DESKTOP_LIVE_REQUIRE_REALTIME_UI='1'; node scripts/tests/live-ui-send.mjs
 ```
 
-This mode samples visible Thinking and Waggle answer blocks every 120 ms and
-fails unless it observes at least two distinct non-empty snapshots before the
+This mode samples semantic `[data-message-role="assistant"]` Thinking and answer
+blocks every 120 ms and fails unless it observes at least two distinct non-empty snapshots before the
 Session history contains the final assistant message. It catches buffering in
 the renderer even when the Network panel shows continuously arriving SSE
 events.
+
+The same run records both `submitToVisibleFeedbackMs` and
+`clickToVisibleFeedbackMs`. The latter is measured in one renderer execution
+context from the actual button click to the first `Starting`, `Sending`, or
+active-header DOM state, so CDP round trips and draft entry do not inflate the
+interactive feedback budget.
+
+Set `WAGGLE_DESKTOP_LIVE_REASONING_EFFORT=low` to make a latency-sensitive
+acceptance Run explicitly use the Desktop's Low reasoning option instead of a
+persisted user/default setting. This drives the real composer selector and does
+not bypass normal Run creation.
 
 To exercise a real confirmation decision through the Desktop UI:
 
@@ -121,6 +144,36 @@ $env:WAGGLE_DESKTOP_LIVE_DECISION='deny'; node scripts/tests/live-ui-send.mjs
 `WAGGLE_DESKTOP_LIVE_DECISION` accepts `approve` or `deny`. The legacy
 `WAGGLE_DESKTOP_LIVE_AUTO_APPROVE=1` remains an approve-only compatibility
 switch.
+
+To prove real Session rename persistence without modifying an existing user
+Session, create a test Session and enable the rename gate:
+
+```powershell
+$env:WAGGLE_DESKTOP_LIVE_NEW_SESSION='1'
+$env:WAGGLE_DESKTOP_LIVE_VERIFY_SESSION_RENAME='1'
+node scripts/tests/live-ui-send.mjs
+```
+
+The live runner fails closed when its Electron CDP connection closes, errors, or stops answering. Connection and request-level deadlines must reject the active Agent test with the affected CDP method; never leave a pending UI assertion waiting indefinitely after the renderer disappears.
+
+The gate uses the UI to reject an empty title, apply a unique title, reload and
+verify both Session navigation surfaces, restore the original title, and reload
+again. It never updates Session metadata directly through a test-only API path.
+
+To verify successful archive and clean up that test Session in the same run:
+
+```powershell
+$env:WAGGLE_DESKTOP_LIVE_NEW_SESSION='1'
+$env:WAGGLE_DESKTOP_LIVE_VERIFY_SESSION_RENAME='1'
+$env:WAGGLE_DESKTOP_LIVE_VERIFY_SESSION_ARCHIVE='1'
+node scripts/tests/live-ui-send.mjs
+```
+
+The archive gate refuses to run without `WAGGLE_DESKTOP_LIVE_NEW_SESSION=1`.
+It confirms the dialog starts on the safe Cancel action, archives through the
+Desktop UI, removes the Session from the route and active navigation, checks
+that the default API list excludes it while `includeArchived=true` reports
+`status=archived`, then reloads and verifies it does not return.
 
 Requirements:
 
@@ -174,8 +227,66 @@ The script discovers ToolCall IDs from canonical public RunEvents and hydrates
 only individual public detail/preview routes. It verifies canonical success,
 exit code, and final marker without using raw ToolCall list records. Set
 `WAGGLE_DESKTOP_LIVE_REQUIRE_SHELL_OUTPUT_IN_ASSISTANT=1` for the stronger
-comparison against `stdoutPreview`. Waggle `a51aa4e` introduced the required public preview surface with SDK 0.8.10; the current SDK 0.8.11 baseline satisfies
+comparison against `stdoutPreview`. Waggle `a51aa4e` introduced the required public preview surface with SDK 0.8.10; the current SDK 0.8.13 baseline satisfies
 this gate using bounded Direct Mode previews while Product Mode remains hidden.
+
+To prove that tool lifecycle events appear before the tool finishes, use a
+deliberately slow, policy-safe command and require a visible running segment:
+
+```powershell
+$marker = "WAGGLE_SLOW_TOOL_$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
+$env:WAGGLE_DESKTOP_LIVE_REASONING_EFFORT = 'low'
+$env:WAGGLE_DESKTOP_LIVE_REQUIRE_REALTIME_UI = '1'
+$env:WAGGLE_DESKTOP_LIVE_REQUIRE_TOOL_PROGRESS_UI = '1'
+$env:WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_MARKER = $marker
+$env:WAGGLE_DESKTOP_LIVE_REQUIRE_SHELL_OUTPUT_IN_ASSISTANT = '1'
+$env:WAGGLE_DESKTOP_LIVE_TASK = "Use shell.exec exactly once to run this command: node -e `"setTimeout(function(){console.log('$marker')},4000)`". Then report the exact stdout in one short sentence."
+node scripts/tests/live-ui-send.mjs
+```
+
+The gate samples `[data-tool-call-id][data-tool-status=running]` every 100 ms
+and fails if only a terminal replay appears. Keep the command free of shell
+control operators unless denial is the intended case; the shell guard must
+surface its real denial reason. The final report includes submit-to-Run,
+first-thinking, tool-start, tool lifecycle, approval wait, reported tool
+duration, first-answer, and terminal timings.
+
+To validate canonical shell terminal semantics through the real Desktop UI,
+set `WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_STATUS`,
+`WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_EXIT_CODE`, and optionally
+`WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_STDERR`. Use one process invocation without
+shell control operators so the Workspace Shell Policy evaluates execution
+rather than rejecting command composition:
+
+```powershell
+# Spawn failure: failed, no exit code, bounded ENOENT reason.
+$env:WAGGLE_DESKTOP_LIVE_TASK = 'Use shell.exec exactly once with this exact command string: waggle-command-that-does-not-exist. Do not change, wrap, or replace the command.'
+$env:WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_STATUS = 'failed'
+$env:WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_EXIT_CODE = 'none'
+$env:WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_STDERR = 'Unable to start command (ENOENT).'
+$env:WAGGLE_DESKTOP_LIVE_AUTO_APPROVE = '1'
+node scripts/tests/live-ui-send.mjs
+
+# Non-zero exit: failed, with preserved exit code and stderr preview.
+$env:WAGGLE_DESKTOP_LIVE_TASK = 'Use shell.exec exactly once with this exact command string: node -e "process.stdout.write(''WCP_FE_015_NONZERO_OUT''),process.stderr.write(''WCP_FE_015_NONZERO_ERR''),process.exit(7)". Do not change, wrap, or replace the command.'
+$env:WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_STATUS = 'failed'
+$env:WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_EXIT_CODE = '7'
+$env:WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_STDERR = 'WCP_FE_015_NONZERO_ERR'
+node scripts/tests/live-ui-send.mjs
+
+# Exit zero with stderr: succeeded; stderr alone is not failure evidence.
+$env:WAGGLE_DESKTOP_LIVE_TASK = 'Use shell.exec exactly once with this exact command string: node -e "process.stderr.write(''WCP_FE_015_ZERO_STDERR'')". Do not change, wrap, or replace the command.'
+$env:WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_STATUS = 'succeeded'
+$env:WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_EXIT_CODE = '0'
+$env:WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_STDERR = 'WCP_FE_015_ZERO_STDERR'
+node scripts/tests/live-ui-send.mjs
+```
+
+The gate rejects `tool.call.denied` when a terminal execution result is
+expected, checks the canonical event/public-view status and exit code, then
+asserts the matching `[data-tool-call-id][data-tool-status]` segment in the
+production renderer. It expands the row when needed and verifies the public
+stderr preview is actually visible. It never infers status from stderr text.
 
 Known boundary: if a backend tool returns `run_workspace_view_required` or a tool output schema failure, Desktop should display it. Tool success requires the Waggle runtime/Control Plane to provide the required workspace view and valid tool output.
 

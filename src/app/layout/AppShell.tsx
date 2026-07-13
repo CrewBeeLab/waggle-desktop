@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { ContextualInspector } from '@/app/layout/ContextualInspector';
 import { StatusBar } from '@/app/layout/StatusBar';
@@ -16,7 +16,7 @@ export function AppShell() {
   const setInspectorCollapsed = useUIStore((state) => state.setInspectorCollapsed);
   const wasCompactWorkbenchRef = useRef(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const compactWorkbenchActive = isWorkbench && compactWorkbench;
     if (compactWorkbenchActive && !wasCompactWorkbenchRef.current) {
       setInspectorCollapsed(true);

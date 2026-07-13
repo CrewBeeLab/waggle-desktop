@@ -220,10 +220,15 @@ export function ConnectModelProviderDialog() {
   const [envKey, setEnvKey] = useState('ZAI_API_KEY');
   const [localSecret, setLocalSecret] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const [messageKind, setMessageKind] = useState<'status' | 'error'>('status');
   const providerIdRef = useRef<HTMLInputElement>(null);
   const close = useCallback(() => setOpen(false), [setOpen]);
   const { containerRef: dialogRef, onKeyDown: onDialogKeyDown } = useModalFocus<HTMLDivElement>({ open, onClose: close, initialFocusRef: providerIdRef });
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (open) setMessage(null);
+  }, [open]);
 
   if (!open) return null;
 
@@ -235,6 +240,7 @@ export function ConnectModelProviderDialog() {
 
     setSaving(true);
     setMessage(null);
+    setMessageKind('status');
     try {
       await window.waggleDesktop.waggleConfig.saveModelProvider({
         providerId: providerId.trim(),
@@ -251,8 +257,11 @@ export function ConnectModelProviderDialog() {
       await refreshModelProvidersFromWaggleConfig();
       setSelectedModel({ providerId: providerId.trim(), modelId: modelId.trim(), source: 'global' });
       setLocalSecret('');
-      setMessage('Saved Waggle model config. Config stores only credential references; local API key is kept in Waggle auth fallback.');
+      setMessage(credentialMode === 'env'
+        ? `Saved. New tasks will read the API key from ${envKey.trim()}; no key was stored by Waggle Desktop.`
+        : 'Saved. The API key is kept in local Waggle credentials and is not written to project configuration.');
     } catch (error) {
+      setMessageKind('error');
       setMessage(error instanceof Error ? error.message : 'Unable to save Waggle model config.');
     } finally {
       setSaving(false);
@@ -260,12 +269,12 @@ export function ConnectModelProviderDialog() {
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="model-provider-dialog-title" tabIndex={-1} onKeyDown={onDialogKeyDown} className="w-full max-w-lg rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5 shadow-2xl">
+    <div className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-black/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="model-provider-dialog-title" tabIndex={-1} onKeyDown={onDialogKeyDown} className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5 shadow-2xl custom-scrollbar">
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <h2 id="model-provider-dialog-title" className="text-lg font-medium text-wg-text-primary">Model provider settings</h2>
-            <p className="mt-1 text-sm text-wg-text-muted">Waggle Desktop writes OpenCode-like Waggle config and injects run-scoped credentials without persisting raw keys in renderer state.</p>
+            <p className="mt-1 text-sm text-wg-text-muted">Configure the model provider used for new tasks. Credentials stay on this device and are never added to project files.</p>
           </div>
           <button type="button" onClick={close} aria-label="Close model provider dialog" title="Close" className="text-wg-text-muted hover:text-wg-text-primary">×</button>
         </div>
@@ -294,13 +303,13 @@ export function ConnectModelProviderDialog() {
           </div>
           <div className="rounded-md border border-wg-border-subtle bg-wg-bg-surface p-3">
             <div className="mb-2 text-[11px] font-medium text-wg-text-secondary">Credential mode</div>
-            <div className="mb-3 flex gap-2">
-              <button type="button" onClick={() => setCredentialMode('local_api_key')} className={credentialMode === 'local_api_key' ? 'rounded border border-wg-honey/40 bg-wg-honey/10 px-2 py-1 text-xs text-wg-honey' : 'rounded border border-wg-border-subtle px-2 py-1 text-xs text-wg-text-muted'}>Local API key</button>
-              <button type="button" onClick={() => setCredentialMode('env')} className={credentialMode === 'env' ? 'rounded border border-wg-honey/40 bg-wg-honey/10 px-2 py-1 text-xs text-wg-honey' : 'rounded border border-wg-border-subtle px-2 py-1 text-xs text-wg-text-muted'}>Env ref</button>
+            <div className="mb-3 flex gap-2" role="group" aria-label="Credential mode">
+              <button type="button" aria-pressed={credentialMode === 'local_api_key'} onClick={() => setCredentialMode('local_api_key')} className={credentialMode === 'local_api_key' ? 'rounded border border-wg-honey/40 bg-wg-honey/10 px-2 py-1 text-xs text-wg-honey' : 'rounded border border-wg-border-subtle px-2 py-1 text-xs text-wg-text-muted'}>Local API key</button>
+              <button type="button" aria-pressed={credentialMode === 'env'} onClick={() => setCredentialMode('env')} className={credentialMode === 'env' ? 'rounded border border-wg-honey/40 bg-wg-honey/10 px-2 py-1 text-xs text-wg-honey' : 'rounded border border-wg-border-subtle px-2 py-1 text-xs text-wg-text-muted'}>Env ref</button>
             </div>
             {credentialMode === 'env' ? (
               <label className="text-xs text-wg-text-muted">Environment variable
-                <input value={envKey} onChange={(event) => setEnvKey(event.target.value)} placeholder="ZAI_API_KEY" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-panel px-3 py-2 font-mono text-xs text-wg-text-primary" />
+                <input value={envKey} onChange={(event) => setEnvKey(event.target.value)} placeholder="ZAI_API_KEY" aria-label="Environment variable" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-panel px-3 py-2 font-mono text-xs text-wg-text-primary" />
               </label>
             ) : (
               <label className="text-xs text-wg-text-muted">Local API key
@@ -309,13 +318,21 @@ export function ConnectModelProviderDialog() {
             )}
           </div>
           <div className="rounded border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-[11px] leading-relaxed text-wg-text-muted">
-            Config file stores <span className="font-mono text-wg-text-secondary">{'{env:...}'}</span> or <span className="font-mono text-wg-text-secondary">{'{waggle_auth:...}'}</span> only. Raw keys are never written to Waggle config or renderer localStorage.
+            Raw API keys are never written to project configuration or browser storage.
           </div>
         </div>
-        {message && <div className="mt-3 rounded border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-secondary">{message}</div>}
+        {message && (
+          <div
+            role={messageKind === 'error' ? 'alert' : 'status'}
+            aria-live={messageKind === 'error' ? 'assertive' : 'polite'}
+            className={cn('mt-3 rounded border bg-wg-bg-surface px-3 py-2 text-xs', messageKind === 'error' ? 'border-wg-danger/35 text-wg-danger' : 'border-wg-border-subtle text-wg-text-secondary')}
+          >
+            {message}
+          </div>
+        )}
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={() => setMessage('Each run sends a run-scoped modelRequest. Local auth keys become inline_api_key credentials with persist=false.')} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary hover:bg-wg-bg-surface">Explain</button>
-          <button type="button" onClick={() => void saveProvider()} disabled={saving} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-60">{saving ? 'Saving…' : 'Save Waggle config'}</button>
+          <button type="button" onClick={() => { setMessageKind('status'); setMessage('The API key is attached only when a task starts and is not retained with run history or evidence.'); }} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary hover:bg-wg-bg-surface">Credential security</button>
+          <button type="button" onClick={() => void saveProvider()} disabled={saving} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-60">{saving ? 'Saving…' : 'Save provider'}</button>
         </div>
       </div>
     </div>

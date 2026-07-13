@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { LoaderCircle } from 'lucide-react';
+import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from '@/app/layout/AppShell';
 import { readLastWorkbenchSelection } from '@/app/state/ui-store';
 import { GatewayPage } from '@/features/projects/pages/GatewayPage';
@@ -17,6 +18,49 @@ function DeferredRoute({ children, label = 'Loading view…' }: { children: Reac
     <Suspense fallback={<div role="status" className="flex h-full items-center justify-center text-sm text-wg-text-muted">{label}</div>}>
       {children}
     </Suspense>
+  );
+}
+
+function ConversationRouteFallback() {
+  const location = useLocation();
+  const routeState = location.state && typeof location.state === 'object'
+    ? location.state as Record<string, unknown>
+    : undefined;
+  const optimisticUserMessage = typeof routeState?.optimisticUserMessage === 'string'
+    ? routeState.optimisticUserMessage.trim()
+    : '';
+
+  if (!optimisticUserMessage) {
+    return <div role="status" className="flex h-full items-center justify-center text-sm text-wg-text-muted">Loading conversation…</div>;
+  }
+
+  return (
+    <div data-conversation-route-fallback className="flex h-full flex-col bg-wg-bg-app">
+      <div className="flex h-12 flex-shrink-0 items-center border-b border-wg-border-subtle bg-wg-bg-surface px-5">
+        <div>
+          <div className="flex items-center gap-3 text-[13px] font-medium text-wg-text-primary">
+            Current Session
+            <span className="flex items-center gap-1.5 text-[10px] font-medium text-wg-text-muted">
+              <span className="h-1.5 w-1.5 rounded-full bg-wg-honey" />
+              Starting
+            </span>
+          </div>
+          <div className="mt-0.5 text-xs text-wg-text-faint">Preparing the live conversation…</div>
+        </div>
+      </div>
+      <div className="flex-1 overflow-y-auto px-6 py-5">
+        <div className="mx-auto w-full max-w-4xl space-y-4">
+          <div data-message-delivery-status="sent" className="rounded-md bg-wg-bg-surface px-4 py-3">
+            <div className="mb-1 text-[10px] font-medium uppercase text-wg-text-muted">You</div>
+            <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-wg-text-primary">{optimisticUserMessage}</div>
+          </div>
+          <div data-run-submission-status="starting" role="status" className="flex items-center gap-2 text-[12px] text-wg-text-muted">
+            <LoaderCircle size={13} className="animate-spin text-wg-honey" />
+            Starting response…
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -103,7 +147,7 @@ export default function App() {
           <Route path="workbench/:projectId" element={<WorkbenchPage />}>
             <Route index element={<EmptyWorkbenchPage />} />
             <Route path="settings" element={<DeferredRoute><ProjectSettingsPage /></DeferredRoute>} />
-            <Route path="session/:sessionId" element={<DeferredRoute label="Loading conversation…"><RunConsolePage /></DeferredRoute>} />
+            <Route path="session/:sessionId" element={<Suspense fallback={<ConversationRouteFallback />}><RunConsolePage /></Suspense>} />
           </Route>
         </Route>
       </Routes>

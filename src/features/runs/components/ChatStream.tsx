@@ -286,7 +286,7 @@ function ConversationTimeline({ segments, visibleText, developerMode, pendingCon
 }
 
 const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visibleText, developerMode, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation, confirmationDecisionInFlight }: { segment: TimelineSegment; visibleText?: string; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string) => void; onApproveConfirmation?: (confirmationId: string) => void | Promise<void>; onDenyConfirmation?: (confirmationId: string) => void | Promise<void>; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean; confirmationDecisionInFlight?: 'approve' | 'deny' }) {
-  if (segment.type === 'user_message') return <ChatBubble role="user" text={segment.text} />;
+  if (segment.type === 'user_message') return <ChatBubble role="user" text={segment.text} pending={segment.status === 'running' || segment.status === 'pending'} />;
   if (segment.type === 'assistant_text') {
     const displayText = segment.streaming ? visibleText ?? '' : segment.text;
     if (!displayText) return null;
@@ -344,11 +344,20 @@ function ResolvedApprovalSegmentView({ segment }: { segment: Extract<TimelineSeg
   );
 }
 
-function ChatBubble({ role, text, label, muted, streaming, stableMarkdown = true, subtle = false }: { role: 'user' | 'assistant'; text: string; label?: string; muted?: string; streaming?: boolean; stableMarkdown?: boolean; subtle?: boolean }) {
+function ChatBubble({ role, text, label, muted, pending = false, streaming, stableMarkdown = true, subtle = false }: { role: 'user' | 'assistant'; text: string; label?: string; muted?: string; pending?: boolean; streaming?: boolean; stableMarkdown?: boolean; subtle?: boolean }) {
   return (
-    <div className={role === 'user' ? 'rounded-md bg-wg-bg-surface/55 px-3 py-2' : 'px-1 py-0.5'}>
+    <div
+      data-message-role={role}
+      data-message-kind={role === 'assistant' ? label === 'Thinking' ? 'thinking' : 'answer' : 'user'}
+      data-message-streaming={role === 'assistant' ? streaming ? 'true' : 'false' : undefined}
+      data-message-delivery-status={role === 'user' ? pending ? 'sending' : 'sent' : undefined}
+      className={role === 'user' ? 'rounded-md bg-wg-bg-surface/55 px-3 py-2' : 'px-1 py-0.5'}
+    >
       <div className="min-w-0">
-        <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-faint">{label ?? (role === 'user' ? 'You' : 'Waggle')}</div>
+        <div className="mb-1 flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-faint">
+          <span>{label ?? (role === 'user' ? 'You' : 'Waggle')}</span>
+          {role === 'user' && pending && <span className="flex items-center gap-1 normal-case tracking-normal" role="status"><Clock size={10} /> Sending…</span>}
+        </div>
         {text ? (
           <div className={role === 'user' ? 'text-[13px] leading-relaxed text-wg-text-primary font-medium break-words' : subtle ? 'text-[12px] leading-relaxed text-wg-text-muted break-words' : 'text-[13px] leading-relaxed text-wg-text-secondary break-words'}>
             {stableMarkdown ? <MarkdownText text={text} /> : <StreamingText text={text} />}
@@ -429,6 +438,7 @@ function ToolCallSegmentView({ segment, developerMode, onSelectTool, onReviewDif
         <button
           type="button"
           data-tool-call-id={segment.toolCallId}
+          data-tool-status={segment.status}
           aria-expanded={expanded}
           aria-controls={detailsId}
           aria-label={`${segment.title}${segment.target ? ` ${segment.target}` : ''}, ${statusLabel}`}

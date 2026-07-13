@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
-import { sessionTimeGroup } from '../../../src/features/workbench/session-view-model.ts';
+import { sessionStatusDetail, sessionStatusLabel, sessionTimeGroup } from '../../../src/features/workbench/session-view-model.ts';
+import { liveUpdatePresentation } from '../../../src/shared/waggle/live-update-view-model.ts';
 import { readProjectFile } from '../helpers/project.ts';
 
 export const verifyWorkbenchShellSmoke = async () => {
   const projectFilesPane = await readProjectFile('src/features/workbench/components/ProjectFilesPane.tsx');
+  const runConsolePage = await readProjectFile('src/features/runs/pages/RunConsolePage.tsx');
   const sessionViewModel = await readProjectFile('src/features/workbench/session-view-model.ts');
   assert.match(projectFilesPane, /refreshProjectFiles/);
   assert.match(projectFilesPane, /refreshProjectChanges/);
+  assert.equal((projectFilesPane.match(/refreshProjectSessions\(projectId\)\.then/g) ?? []).length, 1);
   assert.match(projectFilesPane, /sidebarTabs/);
   assert.match(projectFilesPane, /Sessions/);
   assert.match(projectFilesPane, /Files/);
@@ -47,9 +50,13 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(projectFilesPane, /group-focus-within:opacity-100/);
   assert.match(projectFilesPane, /<button type="button" aria-current=\{selectedSessionId/);
   assert.match(projectFilesPane, /aria-label=\{`Change \$\{change\.path\}`\}/);
-  assert.match(projectFilesPane, /useDeferredValue\(query\)/);
+  assert.match(projectFilesPane, /const normalizedQuery = query\.trim\(\)\.toLowerCase\(\)/);
+  assert.doesNotMatch(projectFilesPane, /useDeferredValue\(query\)/);
+  assert.match(projectFilesPane, /sidebarContentRef\.current\.scrollTop = 0/);
+  assert.match(projectFilesPane, /\[activeSidebarTab, changeFilter, normalizedQuery\]/);
   assert.match(projectFilesPane, /const ChangeRow = memo/);
   assert.match(projectFilesPane, /contentVisibility: 'auto'/);
+  assert.match(projectFilesPane, /virtualize=\{!normalizedQuery\}/);
   assert.match(projectFilesPane, /aria-label="Filter changes"/);
   assert.match(projectFilesPane, /No changes match this filter and search/);
   assert.equal((projectFilesPane.match(/visibleSidebarTabs\.map/g) ?? []).length, 1);
@@ -66,6 +73,9 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(projectFilesPane, /flex h-7 w-7 items-center justify-center rounded-md/);
   assert.match(projectFilesPane, /sessionStatusLabel/);
   assert.match(projectFilesPane, /sessionStatusDotClass/);
+  assert.match(projectFilesPane, /data-session-status-label/);
+  assert.match(runConsolePage, /data-run-header-status-label/);
+  assert.match(runConsolePage, /sessionStatusDetail\(headerSessionProjection\)/);
   assert.doesNotMatch(projectFilesPane, /Teams \/ Agents/);
   assert.doesNotMatch(projectFilesPane, /Explorer/);
   assert.doesNotMatch(projectFilesPane, /demoSessions|demoFiles/);
@@ -77,7 +87,35 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.equal(sessionTimeGroup(new Date(2026, 6, 8, 8).toISOString(), groupingNow), 'previous_7_days');
   assert.equal(sessionTimeGroup(new Date(2026, 6, 1, 8).toISOString(), groupingNow), 'older');
   assert.equal(sessionTimeGroup('not-a-date', groupingNow), 'older');
+  assert.equal(sessionStatusLabel({ status: 'done', pendingActions: 0 }), 'Done');
+  assert.equal(sessionStatusDetail({ status: 'done', pendingActions: 0 }), 'Response complete.');
+  assert.equal(sessionStatusLabel({ status: 'expired', pendingActions: 0 }), 'Timed out');
+  assert.equal(sessionStatusDetail({ status: 'expired', pendingActions: 0 }), 'The last task timed out before it could finish.');
+  assert.equal(sessionStatusLabel({ status: 'waiting_approval', pendingActions: 1 }), '1 action required');
+  assert.match(sessionStatusDetail({ status: 'waiting_approval', pendingActions: 1 }), /Review the requested action/);
   assert.doesNotMatch(projectFilesPane, /const sessionStatusLabel/);
+  assert.deepEqual(liveUpdatePresentation({ eventPreference: 'auto', serverEventStream: 'sse', developerMode: false }), {
+    label: 'Live updates ready',
+    technicalLabel: 'SSE ready',
+    tone: 'ready',
+    showInRunHeader: false,
+  });
+  const fallbackPresentation = liveUpdatePresentation({
+    activeRunTransport: { runId: 'run-1', mode: 'polling', detail: 'fallback', consecutiveFailures: 0, lastSequence: 5 },
+    eventPreference: 'auto',
+    serverEventStream: 'sse',
+    developerMode: false,
+  });
+  assert.equal(fallbackPresentation.label, 'Using backup updates');
+  assert.equal(fallbackPresentation.showInRunHeader, false);
+  const developerPollingPresentation = liveUpdatePresentation({
+    activeRunTransport: { runId: 'run-1', mode: 'polling', detail: 'polling', consecutiveFailures: 0, lastSequence: 5 },
+    eventPreference: 'polling',
+    serverEventStream: 'sse',
+    developerMode: true,
+  });
+  assert.equal(developerPollingPresentation.label, 'Polling live');
+  assert.equal(developerPollingPresentation.showInRunHeader, true);
 
   const uiStore = await readProjectFile('src/app/state/ui-store.ts');
   assert.match(uiStore, /waggle\.desktop\.lastWorkbenchSelection/);
@@ -108,6 +146,11 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(sessionActionDialog, /maxLength=\{80\}/);
   assert.match(sessionActionDialog, /aria-labelledby="session-action-dialog-title"/);
   assert.match(sessionActionDialog, /Archive session/);
+  assert.match(projectFilesPane, /data-session-actions-trigger/);
+  assert.match(projectFilesPane, /data-session-actions-menu/);
+  assert.match(projectFilesPane, /createPortal/);
+  assert.doesNotMatch(projectFilesPane, /title="Rename Session"/);
+  assert.doesNotMatch(projectFilesPane, /title="Archive Session"/);
   assert.match(mediaQuery, /max-width: 1180px/);
   assert.match(mediaQuery, /matchMedia/);
 
@@ -131,6 +174,7 @@ export const verifyWorkbenchShellSmoke = async () => {
   const statusBar = await readProjectFile('src/app/layout/StatusBar.tsx');
   const commandPalette = await readProjectFile('src/app/layout/CommandPalette.tsx');
   const modalFocus = await readProjectFile('src/shared/hooks/use-modal-focus.ts');
+  const focusHelpers = await readProjectFile('src/shared/lib/focus.ts');
   assert.match(topCommandBar, /sessions\.find/);
   assert.match(topCommandBar, /selectedProject\?\.origin === 'sdk'/);
   assert.match(topCommandBar, /server\.status === 'connected'/);
@@ -139,28 +183,39 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(topCommandBar, /New Session/);
   assert.match(topCommandBar, /draft=1/);
   assert.doesNotMatch(topCommandBar, /createProjectSession/);
-  assert.match(topCommandBar, /setSessionAction/);
+  assert.doesNotMatch(topCommandBar, /setSessionAction/);
   assert.doesNotMatch(topCommandBar, /window\.prompt|window\.confirm/);
-  assert.match(topCommandBar, /Rename/);
-  assert.match(topCommandBar, /Archive/);
+  assert.doesNotMatch(topCommandBar, /Rename/);
+  assert.doesNotMatch(topCommandBar, /Archive/);
   assert.match(modalFocus, /focusInitialTarget\(\);[\s\S]*requestAnimationFrame/);
   assert.match(modalFocus, /queueMicrotask/);
   assert.match(modalFocus, /selectionStart !== 0/);
   assert.match(modalFocus, /selectionEnd !== target\.value\.length/);
   assert.match(modalFocus, /contains\(activeElement\)/);
   assert.match(modalFocus, /focus\(\{ preventScroll: true \}\)/);
-  assert.match(topCommandBar, /group-focus-within\/session:opacity-100/);
+  assert.match(modalFocus, /restoreFocusOnCloseRef\?\.current === false/);
+  assert.match(commandPalette, /restoreFocusOnCloseRef\.current = false;[\s\S]*close\(\);[\s\S]*command\.run\(\)/);
+  assert.doesNotMatch(topCommandBar, /group-focus-within\/session:opacity-100/);
+  assert.match(topCommandBar, /min-h-11 w-full/);
+  assert.match(projectFilesPane, /focus-visible:opacity-100/);
   assert.match(topCommandBar, /aria-current=\{activeSession\?\.id === session\.id \? 'page'/);
   assert.doesNotMatch(topCommandBar, /<span onClick=/);
   assert.match(topCommandBar, /aria-haspopup="menu"/);
   assert.match(topCommandBar, /aria-expanded=\{sessionMenuOpen\}/);
   assert.match(topCommandBar, /role="menu" aria-label="Sessions"/);
+  assert.match(topCommandBar, /drag-region relative z-40/);
   assert.match(topCommandBar, /closeOnOutsidePointer/);
-  assert.match(topCommandBar, /requestAnimationFrame\(\(\) => sessionMenuTriggerRef\.current\?\.focus\(\)\)/);
+  assert.match(topCommandBar, /focusWithPaintFallback/);
+  assert.match(projectFilesPane, /focusWithPaintFallback/);
+  assert.match(focusHelpers, /requestAnimationFrame/);
+  assert.match(focusHelpers, /setTimeout\(applyFocus, fallbackDelayMs\)/);
+  assert.match(focusHelpers, /preventScroll: true/);
   assert.match(topCommandBar, /ArrowDown/);
   assert.match(topCommandBar, /ArrowUp/);
   assert.doesNotMatch(topCommandBar, />\s*Close\s*</);
   assert.match(topCommandBar, /setConnectControlPlaneOpen/);
+  assert.match(topCommandBar, /const showTopConnectionStatus = !isWorkbench \|\| server\.status !== 'connected'/);
+  assert.match(topCommandBar, /showTopConnectionStatus && \(/);
   assert.match(topCommandBar, /Disconnected/);
   assert.match(topCommandBar, /CommandPalette/);
   assert.match(topCommandBar, /Open command palette/);
@@ -179,6 +234,12 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(topCommandBar, /title="Settings" aria-label="Settings"/);
   assert.match(topCommandBar, /flex h-7 w-7 items-center justify-center/);
   assert.match(statusBar, /h-6 cursor-pointer/);
+  assert.match(statusBar, /data-live-update-status/);
+  assert.match(statusBar, /liveUpdatePresentation/);
+  assert.doesNotMatch(statusBar, /const streamLabel/);
+  assert.match(runConsolePage, /data-run-live-update-status/);
+  assert.match(runConsolePage, /clearCurrentRunTransport\(\);\s*await loadSessionMessages\(\)/);
+  assert.match(runConsolePage, /activeRunTransport\?\.runId === runId/);
   assert.doesNotMatch(topCommandBar, /Command palette is coming soon/);
   assert.match(commandPalette, /role="dialog"/);
   assert.match(commandPalette, /aria-label="Search commands"/);

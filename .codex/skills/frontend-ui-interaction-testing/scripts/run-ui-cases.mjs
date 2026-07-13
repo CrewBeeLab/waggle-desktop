@@ -4,6 +4,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { readCaseFile, selectCases } from './lib/case-file.mjs';
 import { matchingNetworkRequests, safeNetworkRequest } from './lib/network-log.mjs';
+import { captureScreenshotWithRetry } from './lib/screenshot-retry.mjs';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const json = (value) => JSON.stringify(value);
@@ -189,10 +190,41 @@ async function waitForText(client, step, timeoutMs) {
   return client.evaluate(`(async () => { ${visibleFunction} const deadline = Date.now() + ${timeoutMs}; while (Date.now() < deadline) { const root = ${step.selector ? `Array.from(document.querySelectorAll(${json(step.selector)})).find(visible)` : 'document.body'}; const content = root?.innerText ?? root?.textContent ?? ''; const found = ${step.exact ? `content.trim() === ${json(step.text)}` : `content.includes(${json(step.text)})`}; if (${step.absent ? '!found' : 'found'}) return true; await new Promise((resolve) => setTimeout(resolve, 50)); } throw new Error(${json(`Timed out waiting for text: ${step.text}`)}); })()`, timeoutMs + 500);
 }
 
-async function screenshot(client, outputDir, name, fullPage = false) {
+async function readViewport(client) {
+  return client.evaluate(`({ width: window.innerWidth, height: window.innerHeight, deviceScaleFactor: window.devicePixelRatio || 1 })`);
+}
+
+async function waitForViewportPaint(client) {
+  await client.evaluate(`Promise.race([
+    new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    new Promise((resolve) => setTimeout(resolve, 500)),
+  ])`, 1_000);
+}
+
+async function restoreViewport(client, baseline) {
+  await client.send('Emulation.clearDeviceMetricsOverride');
+  await waitForViewportPaint(client);
+  let current = await readViewport(client);
+  if (current.width !== baseline.width || current.height !== baseline.height) {
+    await client.send('Emulation.setDeviceMetricsOverride', {
+      width: baseline.width,
+      height: baseline.height,
+      deviceScaleFactor: baseline.deviceScaleFactor,
+      mobile: false,
+    });
+    await waitForViewportPaint(client);
+    current = await readViewport(client);
+  }
+  if (current.width !== baseline.width || current.height !== baseline.height) {
+    throw new Error(`Unable to restore viewport to ${baseline.width}x${baseline.height}; received ${current.width}x${current.height}.`);
+  }
+}
+
+async function screenshot(client, outputDir, name, fullPage = false, requiredSelector, timeoutMs = 5_000) {
   // A DOM assertion can pass before Chromium has painted a large layout change.
   // Wait for a stable compositor opportunity so screenshots are visual evidence,
   // rather than a partially black frame captured between React and paint.
+  await client.send('Page.bringToFront');
   await client.evaluate(`(async () => {
     if (document.fonts?.ready) {
       await Promise.race([
@@ -206,7 +238,25 @@ async function screenshot(client, outputDir, name, fullPage = false) {
     ]);
     await new Promise((resolve) => setTimeout(resolve, 50));
   })()`, 5_000);
-  const result = await client.send('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: Boolean(fullPage) }, 30_000);
+  // Capture Chromium's rendered surface instead of the OS-visible window.
+  // Electron windows may be covered or backgrounded while an Agent runs; the
+  // OS-visible path can then produce a mostly black or partially occluded PNG.
+  const fromSurface = true;
+  if (requiredSelector) await waitForSelector(client, requiredSelector, 'visible', timeoutMs);
+  const capture = () => client.send('Page.captureScreenshot', {
+    format: 'png',
+    fromSurface,
+    captureBeyondViewport: Boolean(fullPage),
+  }, 30_000);
+  const onRetry = async () => {
+    await client.send('Page.bringToFront');
+    if (requiredSelector) await waitForSelector(client, requiredSelector, 'visible', Math.min(timeoutMs, 2_000));
+    await client.evaluate(`Promise.race([
+      new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      new Promise((resolve) => setTimeout(resolve, 500)),
+    ])`, 1_000);
+  };
+  const result = await captureScreenshotWithRetry(capture, { attempts: 2, retryDelayMs: 250, onRetry });
   const outputPath = path.join(outputDir, `${safeName(name)}.png`);
   await writeFile(outputPath, Buffer.from(result.data, 'base64'));
   return outputPath;
@@ -339,6 +389,12 @@ async function executeStep(client, step, context) {
       if (!result || result.left < 0 || result.top < 0 || result.right > result.width || result.bottom > result.height) throw new Error(`Expected ${step.selector} inside viewport, received ${json(result)}.`);
       return;
     }
+    case 'assertUnoccluded': {
+      await waitForSelector(client, step.selector, 'visible', timeoutMs);
+      const result = await client.evaluate(`(() => { ${visibleFunction} const matches = Array.from(document.querySelectorAll(${json(step.selector)})).filter(visible); if (matches.length !== 1) throw new Error('Expected one visible occlusion target, found ' + matches.length); const target = matches[0]; const rect = target.getBoundingClientRect(); const x = Math.min(innerWidth - 1, Math.max(0, rect.left + rect.width / 2)); const y = Math.min(innerHeight - 1, Math.max(0, rect.top + rect.height / 2)); const hit = document.elementFromPoint(x, y); const describe = (element) => element ? { tag: element.tagName, id: element.id, role: element.getAttribute('role'), ariaLabel: element.getAttribute('aria-label'), text: element.textContent?.trim().replace(/\\s+/g, ' ').slice(0, 80) } : null; return { clear: Boolean(hit && (hit === target || target.contains(hit))), point: { x, y }, target: describe(target), hit: describe(hit) }; })()`);
+      if (!result?.clear) throw new Error(`Expected ${step.selector} to be topmost at its center, received ${json(result)}.`);
+      return;
+    }
     case 'assertNoHorizontalOverflow': {
       const overflow = await client.evaluate(`(() => { ${visibleFunction} const element = ${step.selector ? `Array.from(document.querySelectorAll(${json(step.selector)})).find(visible)` : 'document.documentElement'}; if (!element) return null; return element.scrollWidth - element.clientWidth; })()`);
       const tolerance = step.tolerance ?? 0;
@@ -355,6 +411,42 @@ async function executeStep(client, step, context) {
       const value = await client.evaluate(step.expression, timeoutMs);
       if ('equals' in step ? JSON.stringify(value) !== JSON.stringify(step.equals) : !value) throw new Error(step.message ?? `Expression assertion failed: ${step.expression}. Received ${json(value)}.`);
       return;
+    }
+    case 'waitForExpression': {
+      const expected = 'equals' in step ? json(step.equals) : undefined;
+      const result = await client.evaluate(`(async () => {
+        const deadline = performance.now() + ${timeoutMs};
+        let samples = 0;
+        let lastValue;
+        while (performance.now() <= deadline) {
+          lastValue = (${step.expression});
+          samples += 1;
+          const matched = ${expected === undefined ? 'Boolean(lastValue)' : `JSON.stringify(lastValue) === JSON.stringify(${expected})`};
+          if (matched) return { matched: true, samples, lastValue };
+          await new Promise((resolve) => setTimeout(resolve, ${step.intervalMs ?? 50}));
+        }
+        return { matched: false, samples, lastValue };
+      })()`, timeoutMs + 2_000);
+      if (!result?.matched) throw new Error(step.message ?? `Expression did not match after ${result?.samples ?? 0} sample(s): ${step.expression}. Received ${json(result?.lastValue)}.`);
+      return result;
+    }
+    case 'assertStableExpression': {
+      const expected = 'equals' in step ? json(step.equals) : undefined;
+      const result = await client.evaluate(`(async () => {
+        const deadline = performance.now() + ${step.durationMs};
+        let samples = 0;
+        let lastValue;
+        while (performance.now() <= deadline) {
+          lastValue = (${step.expression});
+          samples += 1;
+          const matched = ${expected === undefined ? 'Boolean(lastValue)' : `JSON.stringify(lastValue) === JSON.stringify(${expected})`};
+          if (!matched) return { matched: false, samples, lastValue };
+          await new Promise((resolve) => setTimeout(resolve, ${step.intervalMs ?? 50}));
+        }
+        return { matched: true, samples, lastValue };
+      })()`, Math.max(timeoutMs, step.durationMs + 2_000));
+      if (!result?.matched) throw new Error(step.message ?? `Stable expression failed after ${result?.samples ?? 0} sample(s): ${step.expression}. Received ${json(result?.lastValue)}.`);
+      return result;
     }
     case 'assertNetworkCount': {
       let pattern;
@@ -375,11 +467,11 @@ async function executeStep(client, step, context) {
       context.viewportOverridden = true;
       return;
     case 'resetViewport':
-      await client.send('Emulation.clearDeviceMetricsOverride');
+      await restoreViewport(client, context.baselineViewport);
       context.viewportOverridden = false;
       return;
     case 'screenshot':
-      if (context.screenshots) context.artifacts.push(await screenshot(client, context.outputDir, `${context.caseId}-${step.name}`, step.fullPage));
+      if (context.screenshots) context.artifacts.push(await screenshot(client, context.outputDir, `${context.caseId}-${step.name}`, step.fullPage, step.selector, timeoutMs));
       return;
     default:
       throw new Error(`Unsupported action: ${step.action}.`);
@@ -416,6 +508,15 @@ const client = await CdpClient.connect(page.webSocketDebuggerUrl, defaultTimeout
 await client.send('Page.enable');
 await client.send('Runtime.enable');
 await client.send('Network.enable');
+const nativeViewport = await readViewport(client);
+const baselineViewport = caseFile.defaults?.viewport
+  ? {
+      width: caseFile.defaults.viewport.width,
+      height: caseFile.defaults.viewport.height,
+      deviceScaleFactor: caseFile.defaults.viewport.deviceScaleFactor ?? 1,
+    }
+  : nativeViewport;
+await restoreViewport(client, baselineViewport);
 const networkRequests = [];
 client.on('Network.requestWillBeSent', (params) => networkRequests.push(safeNetworkRequest(params)));
 
@@ -433,7 +534,7 @@ try {
     const startedAt = Date.now();
     const result = { id: testCase.id, title: testCase.title, status: 'running', steps: [], artifacts: [] };
     report.cases.push(result);
-    const context = { caseId: testCase.id, timeoutMs: testCase.timeoutMs ?? defaultTimeoutMs, screenshots: options.screenshots, outputDir, artifacts: result.artifacts, viewportOverridden: false, networkRequests };
+    const context = { caseId: testCase.id, timeoutMs: testCase.timeoutMs ?? defaultTimeoutMs, screenshots: options.screenshots, outputDir, artifacts: result.artifacts, viewportOverridden: false, baselineViewport, networkRequests };
     console.log(`[ui-test] ${testCase.id}: ${testCase.title}`);
     try {
       for (const [index, step] of testCase.steps.entries()) {
@@ -464,12 +565,13 @@ try {
       }
       console.error(`[ui-test] ${testCase.id} failed: ${result.error}`);
     } finally {
-      if (context.viewportOverridden) await client.send('Emulation.clearDeviceMetricsOverride').catch(() => undefined);
+      await restoreViewport(client, baselineViewport).catch(() => undefined);
       result.durationMs = Date.now() - startedAt;
     }
     if (failed && caseFile.defaults?.continueOnFailure !== true) break;
   }
 } finally {
+  await client.send('Emulation.clearDeviceMetricsOverride').catch(() => undefined);
   report.finishedAt = new Date().toISOString();
   report.status = failed ? 'failed' : 'passed';
   await writeFile(path.join(outputDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');

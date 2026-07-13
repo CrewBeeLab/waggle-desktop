@@ -3,7 +3,7 @@ import type { RunEvent as SdkRunEvent, ToolCallPublicView } from '@crewbeelab/wa
 import type { ParsedRunEvent } from '@crewbeelab/waggle-sdk/events';
 import { type ClientRunEvent, type RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { ArrowDown, Send, StopCircle } from 'lucide-react';
+import { ArrowDown, LoaderCircle, Send, StopCircle } from 'lucide-react';
 import { useUIStore, type ToolInspectorSnapshot } from '@/app/state/ui-store';
 import { useSelectedModelLabel } from '@/features/models/components/ModelProviderControls';
 import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors';
@@ -18,9 +18,12 @@ import { ToolCallCard } from '@/features/runs/components/ToolCallCard';
 import { describeComposerSendError, describeLiveRunError, type RunErrorNotice } from '@/features/runs/run-error-view-model';
 import { confirmationId, deriveRunLoopSummary, hasAssistantMessageEvents } from '@/features/runs/run-view-model';
 import { resolvedConfirmationDecisionsFromEvents, type TimelineToolCallRecord } from '@/features/runs/timeline-segments';
+import { sessionStatusDetail, sessionStatusDotClass, sessionStatusLabel } from '@/features/workbench/session-view-model';
 import { demoRunContext } from '@/shared/fixtures/demo-workspace';
 import { extractLatestRunId } from '@/shared/waggle/runtime-projections';
+import { liveUpdatePresentation } from '@/shared/waggle/live-update-view-model';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
+import { focusWithPaintFallback } from '@/shared/lib/focus';
 
 const toClientRunEvent = (event: ParsedRunEvent): ClientRunEvent => {
   if ('raw' in event) return { kind: 'unknown', raw: event.raw };
@@ -117,7 +120,9 @@ export function RunConsolePage() {
   const lastLiveRunStateFlushAtRef = useRef(0);
   const conversationScrollRef = useRef<HTMLDivElement | null>(null);
   const conversationContentRef = useRef<HTMLDivElement | null>(null);
+  const composerContainerRef = useRef<HTMLDivElement | null>(null);
   const shouldStickToBottomRef = useRef(true);
+  const pendingSubmissionSequenceRef = useRef(0);
   const activeSessionIdRef = useRef(sessionId);
   activeSessionIdRef.current = sessionId;
   const [sessionMessages, setSessionMessages] = useState<ChatMessage[]>([]);
@@ -144,26 +149,34 @@ export function RunConsolePage() {
   const pendingActionRunId = pendingActions.find((action) => action.runId && action.runId !== 'run')?.runId;
   const runId = firstNonEmpty(localRunId, routeRunId, selectedObjectRunId, selectedStoreRunId, activeSession?.runId, recoveredRunId, pendingActionRunId);
   const displayEvents = liveTimelineEvents.length > 0 ? liveTimelineEvents : liveRunState?.events ?? [];
+  const hasTerminalRunEvent = Boolean(displayEvents.some((event) => event.kind === 'run_event' && ['run.succeeded', 'run.completed', 'run.failed', 'run.cancelled', 'run.expired'].includes(event.type)));
+  const sessionReportsTerminalRun = activeSession?.status === 'done' || activeSession?.status === 'failed' || activeSession?.status === 'cancelled' || activeSession?.status === 'expired';
+  const replayingHistoricalTerminalRun = Boolean(sessionReportsTerminalRun && liveRunState && !hasTerminalRunEvent);
   const effectiveResolvedConfirmationDecisions = useMemo(() => ({
     ...resolvedConfirmationDecisionsFromEvents(displayEvents),
     ...resolvedConfirmationDecisions,
   }), [displayEvents, resolvedConfirmationDecisions]);
   const timelinePendingConfirmations = useMemo(() => {
-    const reducerConfirmations = liveRunState?.pendingConfirmations ?? [];
+    const reducerConfirmations = replayingHistoricalTerminalRun ? [] : liveRunState?.pendingConfirmations ?? [];
     const existingIds = new Set(reducerConfirmations.map((confirmation, index) => confirmationId(confirmation, index)));
-    const recoveredConfirmations = pendingActions.filter((action) => action.runId === runId && !existingIds.has(action.id));
+    const recoveredConfirmations = sessionReportsTerminalRun ? [] : pendingActions.filter((action) => action.runId === runId && !existingIds.has(action.id));
     return [...reducerConfirmations, ...recoveredConfirmations];
-  }, [liveRunState?.pendingConfirmations, pendingActions, runId]);
+  }, [liveRunState?.pendingConfirmations, pendingActions, replayingHistoricalTerminalRun, runId, sessionReportsTerminalRun]);
   const unresolvedConfirmationCount = timelinePendingConfirmations.filter((confirmation, index) => !effectiveResolvedConfirmationDecisions[confirmationId(confirmation, index)]).length;
-  const needsApproval = unresolvedConfirmationCount > 0
-    || (Object.keys(effectiveResolvedConfirmationDecisions).length === 0 && String(liveRunState?.status ?? '').includes('confirmation'));
+  const needsApproval = !replayingHistoricalTerminalRun && (unresolvedConfirmationCount > 0
+    || (Object.keys(effectiveResolvedConfirmationDecisions).length === 0 && String(liveRunState?.status ?? '').includes('confirmation')));
   const routeSessionUnavailable = Boolean(sessionId && sessionId !== 'sdk' && sessions.length > 0 && !activeSession);
   const currentRunTransport = activeRunTransport?.runId === runId ? activeRunTransport : undefined;
+  const liveUpdates = liveUpdatePresentation({
+    activeRunTransport: currentRunTransport,
+    eventPreference,
+    serverEventStream: server.eventStream,
+    developerMode,
+  });
 
   const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel);
-  const hasTerminalRunEvent = Boolean(liveRunState?.events.some((event) => event.kind === 'run_event' && ['run.succeeded', 'run.completed', 'run.failed', 'run.cancelled', 'run.expired'].includes(event.type)));
   const sessionReportsActiveRun = activeSession?.status === 'running' || activeSession?.status === 'waiting_approval';
-  const runIsActive = Boolean(server.mode === 'live' && (sessionReportsActiveRun || (liveRunState && !liveRunState.completed && !liveRunState.failed && !hasTerminalRunEvent)));
+  const runIsActive = Boolean(server.mode === 'live' && !sessionReportsTerminalRun && (sessionReportsActiveRun || (liveRunState && !liveRunState.completed && !liveRunState.failed && !hasTerminalRunEvent)));
   const canSubmitFollowUp = (isOffline || Boolean(composerText.trim())) && !creatingRun && !runIsActive;
   const runLoopSummary = deriveRunLoopSummary(liveRunState, { disconnected: isOffline, fixture: isFixture, streamError: Boolean(liveRunError) });
   const terminalRunEvent = [...(liveRunState?.events ?? [])].reverse().find((event) => event.kind === 'run_event' && event.type.startsWith('run.'));
@@ -172,15 +185,38 @@ export function RunConsolePage() {
   const liveRunUpdatedAt = latestRunEvent?.kind === 'run_event' ? latestRunEvent.timestamp : undefined;
   const liveSessionStatus = needsApproval
     ? 'waiting_approval'
-    : liveRunState?.failed || terminalRunEventType === 'run.failed'
-      ? 'failed'
-      : terminalRunEventType === 'run.cancelled' || terminalRunEventType === 'run.expired'
+    : terminalRunEventType === 'run.expired'
+      ? 'expired'
+      : terminalRunEventType === 'run.cancelled'
         ? 'cancelled'
+        : liveRunState?.failed || terminalRunEventType === 'run.failed'
+      ? 'failed'
         : liveRunState?.completed || terminalRunEventType === 'run.succeeded' || terminalRunEventType === 'run.completed'
           ? 'done'
           : runIsActive
             ? 'running'
             : undefined;
+  const headerSessionProjection = {
+    status: creatingRun ? 'running' : liveSessionStatus ?? activeSession?.status ?? 'ready',
+    pendingActions: unresolvedConfirmationCount || activeSession?.pendingActions || 0,
+  };
+  const useLiveRunSummary = Boolean(liveRunState && !replayingHistoricalTerminalRun && !creatingRun);
+  const headerStatusLabel = creatingRun
+    ? 'Starting'
+    : useLiveRunSummary
+    ? runLoopSummary.label
+    : isOffline
+      ? 'Offline draft'
+      : sessionStatusLabel(headerSessionProjection);
+  const headerStatusDetail = creatingRun
+    ? 'Creating a governed task…'
+    : useLiveRunSummary
+    ? runLoopSummary.detail
+    : isOffline
+      ? 'Connect Control Plane before sending tasks.'
+      : isFixture
+        ? packageLabel
+        : sessionStatusDetail(headerSessionProjection);
   const liveRunHasAssistantEvents = hasAssistantMessageEvents(displayEvents, runId);
   const stableSessionMessages = sessionMessages.filter((message) => {
     if (message.role !== 'assistant') return true;
@@ -442,6 +478,12 @@ export function RunConsolePage() {
     lastLiveRunStateFlushAtRef.current = 0;
     lastPendingActionsSequenceRef.current = 0;
 
+    const clearCurrentRunTransport = () => {
+      if (useWaggleRuntimeStore.getState().activeRunTransport?.runId === runId) {
+        setActiveRunTransport(undefined);
+      }
+    };
+
     void (async () => {
       try {
         let state: RunViewState = {
@@ -456,11 +498,13 @@ export function RunConsolePage() {
 
         const applyEvent = (event: ClientRunEvent) => {
           appendLiveTimelineEvent(event);
+          const previousPendingConfirmationCount = state.pendingConfirmations.length;
           state = reduceRunViewStateWithoutHistory(state, event);
           scheduleLiveRunStateFlush(state);
           setLiveRunError(null);
 
-          if (state.pendingConfirmations.length > 0) {
+          const confirmationStateChanged = state.pendingConfirmations.length !== previousPendingConfirmationCount;
+          if (confirmationStateChanged) {
             schedulePendingActionsRefresh(runId, event.kind === 'run_event' ? event.sequence : state.lastSequence);
           }
           scheduleLiveToolCallsRefresh(runId);
@@ -482,10 +526,11 @@ export function RunConsolePage() {
 
           if (state.completed) break;
         }
+        clearCurrentRunTransport();
         await loadSessionMessages();
         await loadLiveToolCalls(runId);
-        setActiveRunTransport(undefined);
       } catch (error) {
+        clearCurrentRunTransport();
         if (!controller.signal.aborted) {
           setLiveRunError(describeLiveRunError(error));
         }
@@ -494,7 +539,7 @@ export function RunConsolePage() {
 
     return () => {
       controller.abort();
-      setActiveRunTransport(undefined);
+      clearCurrentRunTransport();
       if (liveRunStateFrameRef.current !== null) {
         window.cancelAnimationFrame(liveRunStateFrameRef.current);
         liveRunStateFrameRef.current = null;
@@ -624,7 +669,11 @@ export function RunConsolePage() {
     setCreatingRun(true);
     setRunActionError(null);
     const task = composerText.trim();
+    const pendingRunId = `pending:${Date.now()}:${pendingSubmissionSequenceRef.current++}`;
+    setComposerText('');
+    setOptimisticMessages((current) => [...current, { role: 'user', content: task, runId: pendingRunId, pending: true }]);
     try {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
       const nextRunId = await createWorkbenchRun(projectId, createComposerRunOptions({
         selectedAgent,
         selectedModel,
@@ -634,14 +683,18 @@ export function RunConsolePage() {
         task,
       }));
       setLocalRunId(nextRunId.runId);
-      setComposerText('');
-      setOptimisticMessages((current) => [...current, { role: 'user', content: task, runId: nextRunId.runId }]);
+      setOptimisticMessages((current) => current.map((message) => message.runId === pendingRunId
+        ? { ...message, runId: nextRunId.runId, pending: false }
+        : message));
       navigate(`/workbench/${encodeURIComponent(projectId)}/session/${encodeURIComponent(sessionId ?? 'sdk')}?runId=${encodeURIComponent(nextRunId.runId)}`, {
         replace: true,
         state: { optimisticUserMessage: task, runId: nextRunId.runId },
       });
     } catch (error) {
+      setOptimisticMessages((current) => current.filter((message) => message.runId !== pendingRunId));
+      setComposerText(task);
       setRunActionError(describeComposerSendError(error, 'follow-up'));
+      focusWithPaintFallback(() => composerContainerRef.current?.querySelector('textarea'));
     } finally {
       setCreatingRun(false);
     }
@@ -694,16 +747,15 @@ export function RunConsolePage() {
         <div>
           <div className="flex items-center gap-3">
             <span className="font-medium text-wg-text-primary">{sessionTitle}</span>
-            <span className={needsApproval ? 'flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-honey' : 'flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-text-muted'}>
-              <span className={needsApproval ? 'h-1.5 w-1.5 rounded-full bg-wg-honey' : 'h-1.5 w-1.5 rounded-full bg-wg-text-faint'} />
-              {liveRunState ? runLoopSummary.label : isOffline ? 'Offline draft' : 'Ready'}
+            <span data-run-header-status-label={headerStatusLabel} className={needsApproval ? 'flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-honey' : headerSessionProjection.status === 'failed' ? 'flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-danger' : 'flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-text-muted'}>
+              <span className={`h-1.5 w-1.5 rounded-full ${sessionStatusDotClass(headerSessionProjection)}`} />
+              {headerStatusLabel}
             </span>
           </div>
           <div className="mt-0.5 text-xs text-wg-text-muted">
             {modelLabel}
-            <span className="ml-2 text-wg-text-faint">{liveRunState ? runLoopSummary.detail : isFixture ? packageLabel : 'Ready'}</span>
-            {currentRunTransport?.mode === 'polling' && <span className={eventPreference === 'polling' ? 'ml-2 text-wg-text-muted' : 'ml-2 text-wg-honey'} title={currentRunTransport.detail}>{eventPreference === 'polling' ? 'Polling live' : 'Polling fallback'}</span>}
-            {currentRunTransport?.mode === 'reconnecting' && <span className="ml-2 text-wg-honey" title={currentRunTransport.lastError ?? currentRunTransport.detail}>Reconnecting events</span>}
+            <span className="ml-2 text-wg-text-faint">{headerStatusDetail}</span>
+            {liveUpdates.showInRunHeader && <span data-run-live-update-status={liveUpdates.label} className={liveUpdates.tone === 'warning' ? 'ml-2 text-wg-honey' : 'ml-2 text-wg-text-muted'} title={developerMode ? currentRunTransport?.lastError ?? currentRunTransport?.detail : 'Open Diagnostics for live update details.'}>{liveUpdates.label}</span>}
             {developerMode && <span className="ml-2 font-mono text-wg-text-faint">run {runId}</span>}
           </div>
         </div>
@@ -820,7 +872,7 @@ export function RunConsolePage() {
       )}
 
       <div className="z-10 flex-shrink-0 border-t border-wg-border-subtle bg-wg-bg-app p-4 pb-6" onClick={(event) => event.stopPropagation()}>
-        <div className="relative mx-auto w-full max-w-4xl rounded-md border border-wg-border-default bg-wg-bg-surface shadow-sm focus-within:border-wg-border-strong focus-within:ring-1 focus-within:ring-wg-border-strong transition-all">
+        <div ref={composerContainerRef} className="relative mx-auto w-full max-w-4xl rounded-md border border-wg-border-default bg-wg-bg-surface shadow-sm focus-within:border-wg-border-strong focus-within:ring-1 focus-within:ring-wg-border-strong transition-all">
           {runActionError && <RunErrorNoticePanel notice={runActionError} onOpenDiagnostics={() => setDiagnosticsOpen(true)} className="m-2 mb-0" />}
           <WorkbenchComposerInput
             value={composerText}
@@ -829,11 +881,11 @@ export function RunConsolePage() {
             submitBlocked={runIsActive}
             projectId={projectId}
             className="h-[70px] w-full resize-none rounded-t-md border-0 bg-transparent py-3 pl-3 pr-12 text-[13px] text-wg-text-primary transition-all focus:outline-none placeholder:text-wg-text-muted"
-            placeholder={isOffline ? 'Draft a task. Connect to send it.' : runIsActive ? 'Current task is running. Keep your next message as a draft.' : 'Ask Waggle to…  Use @ to reference files or / for commands.'}
+            placeholder={isOffline ? 'Draft a task. Connect to send it.' : creatingRun ? 'Starting task…' : runIsActive ? 'Current task is running. Keep your next message as a draft.' : 'Ask Waggle to…  Use @ to reference files or / for commands.'}
             disabled={creatingRun}
           />
-          <button type="button" onClick={handleComposerAction} disabled={cancellingRun || routeSessionUnavailable || (!runIsActive && !canSubmitFollowUp)} aria-busy={cancellingRun || undefined} className={runIsActive ? 'absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-md border border-wg-danger/40 bg-wg-danger/5 text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-wait disabled:opacity-60' : isOffline ? 'absolute right-3 top-3 flex h-8 items-center justify-center rounded-md border border-wg-danger/40 bg-wg-danger/5 px-3 text-[11px] font-medium text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-50' : 'absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-md border border-wg-border-subtle bg-wg-bg-panel text-wg-text-primary transition-colors hover:bg-wg-border-default disabled:cursor-not-allowed disabled:opacity-50 disabled:text-wg-text-muted'} title={routeSessionUnavailable ? 'Choose an active session' : runIsActive ? cancellingRun ? 'Stopping current response' : 'Stop current response' : isOffline ? 'Connect Control Plane' : modelNeedsConnection ? 'Choose or connect a model' : 'Send message'}>
-            {runIsActive ? <StopCircle size={14} /> : isOffline ? 'Connect' : <Send size={14} />}
+          <button type="button" onClick={handleComposerAction} disabled={cancellingRun || routeSessionUnavailable || (!runIsActive && !canSubmitFollowUp)} aria-busy={creatingRun || cancellingRun || undefined} className={runIsActive ? 'absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-md border border-wg-danger/40 bg-wg-danger/5 text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-wait disabled:opacity-60' : isOffline ? 'absolute right-3 top-3 flex h-8 items-center justify-center rounded-md border border-wg-danger/40 bg-wg-danger/5 px-3 text-[11px] font-medium text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-50' : 'absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-md border border-wg-border-subtle bg-wg-bg-panel text-wg-text-primary transition-colors hover:bg-wg-border-default disabled:cursor-not-allowed disabled:opacity-50 disabled:text-wg-text-muted'} title={routeSessionUnavailable ? 'Choose an active session' : creatingRun ? 'Starting task' : runIsActive ? cancellingRun ? 'Stopping current response' : 'Stop current response' : isOffline ? 'Connect Control Plane' : modelNeedsConnection ? 'Choose or connect a model' : 'Send message'}>
+            {creatingRun ? <LoaderCircle size={14} className="animate-spin" /> : runIsActive ? <StopCircle size={14} /> : isOffline ? 'Connect' : <Send size={14} />}
           </button>
           <ComposerSelectors />
         </div>

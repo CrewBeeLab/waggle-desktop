@@ -8,6 +8,7 @@ This directory is the routing table for build, integration, testing, packaging, 
 | --- | --- | --- |
 | Run the app quickly from the current source tree | [`build-install-implementation.md`](./build-install-implementation.md#1-fast-development-start-current-source) | First-principles local loop: build current code, write a fixed local profile, launch Electron directly. |
 | Decide which checks prove a code change | [`agent-harness-testing.md`](./agent-harness-testing.md) | Static smoke, Electron harness, live Control Plane acceptance. |
+| Design and execute UI interaction acceptance | [`agent-harness-testing.md`](./agent-harness-testing.md#31-reusable-ui-interaction-skill) | Reusable Agent Skill, CDP runner, project-owned declarative cases, screenshots, and reports. |
 | Map frontend features to required tests | [`frontend-feature-test-matrix.md`](./frontend-feature-test-matrix.md) | Current frontend feature projection, MVP alignment, test-case matrix, and known gaps. |
 | Validate CI, package, release, and artifact behavior | [`cicd.md`](./cicd.md) | GitHub workflows, package scripts, development artifacts, release installers. |
 | Reason about Windows installers and local install scripts | [`build-install-implementation.md`](./build-install-implementation.md) | Build/install/start flows, channel differences, Smart App Control constraints. |
