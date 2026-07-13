@@ -289,7 +289,10 @@ async function executeStep(client, step, context) {
           block: ${json(step.block ?? 'center')},
           inline: ${json(step.inline ?? 'nearest')}
         });
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        await Promise.race([
+          new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+          new Promise((resolve) => setTimeout(resolve, 500)),
+        ]);
         const rect = matches[0].getBoundingClientRect();
         return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
       })()`, timeoutMs);
