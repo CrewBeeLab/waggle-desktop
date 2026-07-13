@@ -12,21 +12,56 @@ const debugPort = Number(process.env.WAGGLE_DESKTOP_DEBUG_PORT ?? 19223);
 let baseUrl = 'http://127.0.0.1:0';
 
 const now = () => new Date().toISOString();
+const historicalRunActivityAt = new Date(Date.now() - 2 * 60 * 60 * 1_000).toISOString();
 const projectId = 'project_harness_1';
 const sessionId = 'desktop_session_harness_1';
 const runId = 'run_harness_1';
 const confirmationId = 'confirmation_harness_patch';
+const diffId = 'diff_harness_patch';
 const changedPath = 'src/middleware/auth.ts';
+const changedFiles = [
+  { path: changedPath, status: 'modified', additions: 2, deletions: 1 },
+  ...Array.from({ length: 99 }, (_, index) => ({ path: `src/generated/module-${String(index + 1).padStart(3, '0')}.ts`, status: 'modified', additions: 1, deletions: 0 })),
+];
 
 const state = {
-  projects: [{ projectId, displayName: 'Harness Project', status: 'active' }],
+  projects: [{
+    projectId,
+    displayName: 'Harness Project',
+    status: 'active',
+    workspaceSummary: { classification: 'local_folder', displayPath: root },
+    metadata: { labels: ['desktop', 'local-filesystem', 'process-local'] },
+    createdAt: '2026-07-01T08:00:00.000Z',
+    updatedAt: '2026-07-01T09:00:00.000Z',
+  }],
   sessions: [],
   runs: new Map(),
   decisions: [],
+  decisionAttempts: 0,
   sessionRunRequests: [],
   projectRunRequests: [],
   currentSessionId: sessionId,
   eventRequests: [],
+  eventReplayAttempts: 0,
+  diffSummaryRequests: 0,
+  diffFileRequests: [],
+  denyDiffFile: true,
+  failedDiffFileRequests: 0,
+  confirmationListRequests: 0,
+  rendererReloads: 0,
+  toolPublicViewRequests: [],
+  cancelRequests: 0,
+  failNextCancel: false,
+  archiveRequests: 0,
+  projectArchiveRequests: 0,
+  projectFilesystemRequests: 0,
+  projectFileListRequests: 0,
+  denyProjectFiles: false,
+  failNextSessionRun: false,
+  failedSessionRunRequests: 0,
+  failBootstrapRequests: false,
+  bootstrapFailureRequests: 0,
+  requestLog: [],
 };
 
 function json(response, status, body) {
@@ -60,10 +95,11 @@ const sessionView = (id = state.currentSessionId, title = 'Harness task session'
   id,
   sessionId: id,
   projectId,
+  actorUserId: 'desktop:user',
   status: 'active',
   packageRef: { id: 'pkg_harness_default', version: '1.0.0' },
-  metadata: { title, lastMessagePreview: 'OpenCode-style harness task is waiting for approval.' },
-  updatedAt: now(),
+  metadata: { title },
+  updatedAt: historicalRunActivityAt,
 });
 
 const confirmation = () => ({
@@ -77,8 +113,10 @@ const confirmation = () => ({
   requestedAction: 'Apply a minimal patch to the authentication middleware.',
   path: changedPath,
   target: changedPath,
+  requiredReview: 'diff',
+  diffRef: { diffId, path: changedPath },
   runPermissionBoundaryId: 'boundary_harness_1',
-  createdAt: now(),
+  createdAt: historicalRunActivityAt,
   ...(state.decisions.at(-1) ? { decision: state.decisions.at(-1) } : {}),
 });
 
@@ -89,7 +127,7 @@ const runEvents = () => [
     sessionId: state.currentSessionId,
     sequence: 1,
     type: 'run.context_packed',
-    timestamp: now(),
+    timestamp: historicalRunActivityAt,
     visibility: 'dev_console',
     payload: { summary: 'Collected project context for Agent Harness smoke test.' },
   },
@@ -99,13 +137,16 @@ const runEvents = () => [
     sessionId: state.currentSessionId,
     sequence: 2,
     type: 'message.delta',
-    timestamp: now(),
+    timestamp: historicalRunActivityAt,
     visibility: 'product',
     payload: {
-      role: 'assistant',
-      message: { role: 'assistant', content: [{ type: 'text', text: 'I will inspect the project' }] },
-      assistantMessageEvent: { type: 'text_delta', delta: 'I will inspect the project', partial: { content: [{ type: 'text', text: 'I will inspect the project' }] } },
+      messageId: 'message_harness_answer',
+      messagePartId: 'message_part_harness_answer',
+      kind: 'text',
+      delta: 'I will inspect the project',
+      renderHint: 'plain_streaming',
     },
+    correlation: { messageId: 'message_harness_answer', messagePartId: 'message_part_harness_answer' },
   },
   {
     id: 'event_harness_message_delta_2',
@@ -113,13 +154,16 @@ const runEvents = () => [
     sessionId: state.currentSessionId,
     sequence: 3,
     type: 'message.delta',
-    timestamp: now(),
+    timestamp: historicalRunActivityAt,
     visibility: 'product',
     payload: {
-      role: 'assistant',
-      message: { role: 'assistant', content: [{ type: 'text', text: 'I will inspect the project and use the governed workspace tools' }] },
-      assistantMessageEvent: { type: 'text_delta', delta: ' and use the governed workspace tools', partial: { content: [{ type: 'text', text: 'I will inspect the project and use the governed workspace tools' }] } },
+      messageId: 'message_harness_answer',
+      messagePartId: 'message_part_harness_answer',
+      kind: 'text',
+      delta: ' and use the governed workspace tools',
+      renderHint: 'plain_streaming',
     },
+    correlation: { messageId: 'message_harness_answer', messagePartId: 'message_part_harness_answer' },
   },
   {
     id: 'event_harness_message_delta_3',
@@ -127,34 +171,152 @@ const runEvents = () => [
     sessionId: state.currentSessionId,
     sequence: 4,
     type: 'message.delta',
-    timestamp: now(),
+    timestamp: historicalRunActivityAt,
     visibility: 'product',
     payload: {
-      role: 'assistant',
-      message: { role: 'assistant', content: [{ type: 'text', text: 'I will inspect the project and use the governed workspace tools before proposing changes.' }] },
-      assistantMessageEvent: { type: 'text_delta', delta: ' before proposing changes.', partial: { content: [{ type: 'text', text: 'I will inspect the project and use the governed workspace tools before proposing changes.' }] } },
+      messageId: 'message_harness_answer',
+      messagePartId: 'message_part_harness_answer',
+      kind: 'text',
+      delta: ' before proposing changes.\n\n```ts\nconst harnessCopy = true;\n```\n\n[Harness docs](https://example.com/harness) [Local secret](file:///C:/secret.txt)',
+      renderHint: 'plain_streaming',
     },
+    correlation: { messageId: 'message_harness_answer', messagePartId: 'message_part_harness_answer' },
+  },
+  {
+    id: 'event_harness_message_completed',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 5,
+    type: 'message.completed',
+    timestamp: historicalRunActivityAt,
+    visibility: 'product',
+    payload: {
+      messageId: 'message_harness_answer',
+      messagePartId: 'message_part_harness_answer',
+      kind: 'text',
+      finalText: 'I will inspect the project and use the governed workspace tools before proposing changes.\n\n| Surface | Status | Governed capability | Evidence | Recovery | Notes |\n| --- | --- | --- | --- | --- | --- |\n| Conversation | Ready | `message.part.delta` | Ordered public events | Replay from sequence | Low-noise timeline rendering |\n| Workspace changes | Review required | `workspace.patch` | Immutable diff snapshot | Deny without mutation | Review before approval |\n\n```ts\nconst harnessCopy = true;\n```\n\n[Harness docs](https://example.com/harness) [Local secret](file:///C:/secret.txt)',
+      status: 'completed',
+      renderHint: 'markdown',
+    },
+    correlation: { messageId: 'message_harness_answer', messagePartId: 'message_part_harness_answer' },
   },
   {
     id: 'event_harness_tool_read',
     runId,
     sessionId: state.currentSessionId,
-    sequence: 5,
+    sequence: 6,
     type: 'tool.started',
-    timestamp: now(),
+    timestamp: historicalRunActivityAt,
     visibility: 'dev_console',
     payload: { toolName: 'workspace.read', path: changedPath, text: `Read ${changedPath}` },
+  },
+  {
+    id: 'event_harness_tool_denied_started',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 7,
+    type: 'tool.call.started',
+    timestamp: historicalRunActivityAt,
+    visibility: 'product',
+    correlation: { toolCallId: 'tool_harness_denied' },
+    payload: {
+      toolCallId: 'tool_harness_denied',
+      publicView: {
+        toolCallId: 'tool_harness_denied',
+        toolName: 'shell.exec',
+        displayName: 'Shell',
+        title: 'Run command',
+        summary: 'Running python3 long-running-example.py',
+        target: 'python3 long-running-example.py',
+        status: 'running',
+        effect: 'execute',
+        riskLevel: 'medium',
+        inputPreview: { kind: 'terminal', label: 'Input', content: 'python3 long-running-example.py' },
+      },
+    },
+  },
+  {
+    id: 'event_harness_diff',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 8,
+    type: 'diff.created',
+    timestamp: historicalRunActivityAt,
+    visibility: 'product',
+    correlation: { toolCallId: 'tool_harness_patch', diffId },
+    payload: {
+      diffId,
+      toolCallId: 'tool_harness_patch',
+      changedFiles,
+      diffSummary: '100 files changed',
+    },
+  },
+  {
+    id: 'event_harness_tool_denied',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 9,
+    type: 'tool.call.denied',
+    timestamp: historicalRunActivityAt,
+    visibility: 'product',
+    correlation: { toolCallId: 'tool_harness_denied' },
+    payload: {
+      toolCallId: 'tool_harness_denied',
+      publicView: {
+        toolCallId: 'tool_harness_denied',
+        toolName: 'shell.exec',
+        displayName: 'Shell',
+        title: 'Run command',
+        summary: 'Denied: shell_policy_default_deny',
+        target: 'python3 long-running-example.py',
+        status: 'denied',
+        effect: 'execute',
+        riskLevel: 'medium',
+        inputPreview: { kind: 'terminal', label: 'Input', content: 'python3 long-running-example.py' },
+        outputPreview: { kind: 'terminal', label: 'Output', content: 'Denied: shell_policy_default_deny' },
+      },
+    },
   },
   {
     id: 'event_harness_confirmation',
     runId,
     sessionId: state.currentSessionId,
-    sequence: 6,
+    sequence: 10,
     type: 'run.waiting_for_confirmation',
-    timestamp: now(),
+    timestamp: historicalRunActivityAt,
     visibility: 'product',
     payload: { text: 'Patch approval is required before the run continues.', businessEffectProposal: confirmation() },
   },
+  ...(state.decisions.length > 0 ? [{
+    id: 'event_harness_confirmation_resolved',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 11,
+    type: 'confirmation.resolved',
+    timestamp: new Date().toISOString(),
+    visibility: 'product',
+    correlation: { confirmationId, toolCallId: 'tool_harness_patch' },
+    payload: {
+      confirmationId,
+      toolCallId: 'tool_harness_patch',
+      decision: state.decisions.at(-1)?.decision === 'deny' ? 'rejected' : 'approved',
+      confirmedBy: 'harness:user',
+    },
+  }] : []),
+];
+
+const evidenceEvents = () => [
+  ...runEvents(),
+  ...Array.from({ length: 1_000 - runEvents().length }, (_, index) => ({
+    id: `event_harness_evidence_${index + 9}`,
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: index + 11,
+    type: 'message.part.delta',
+    timestamp: historicalRunActivityAt,
+    visibility: 'developer',
+    payload: { delta: `developer evidence event ${index + 8} ${'x'.repeat(400)}` },
+  })),
 ];
 
 const runView = () => ({
@@ -164,7 +326,8 @@ const runView = () => ({
   sessionId: state.currentSessionId,
   status: state.decisions.length > 0 ? 'running' : 'waiting_for_confirmation',
   input: { task: 'Explain this project and identify the key entry points.' },
-  createdAt: now(),
+  createdAt: historicalRunActivityAt,
+  updatedAt: historicalRunActivityAt,
 });
 
 const boundaryView = () => ({
@@ -222,6 +385,24 @@ async function writeHarnessWaggleModelConfig(configHome, dataHome) {
   }, null, 2), 'utf8');
 }
 
+async function writeHarnessMissingCredentialModelConfig(configHome) {
+  const configDir = path.join(configHome, 'waggle');
+  await mkdir(configDir, { recursive: true });
+  await writeFile(path.join(configDir, 'config.json'), JSON.stringify({
+    $schema: 'https://waggle.dev/config.json',
+    model: 'missing/no-key-model',
+    small_model: 'missing/no-key-model',
+    provider: {
+      missing: {
+        name: 'Missing Credentials',
+        kind: 'openai-compatible',
+        options: { baseURL: 'https://models.invalid.example/v1', apiKey: '{waggle_auth:missing}' },
+        models: { 'no-key-model': { name: 'No-key model' } },
+      },
+    },
+  }, null, 2), 'utf8');
+}
+
 const modelSurface = () => ({
   runModelSurface: {
     id: 'model_surface_harness_1',
@@ -237,6 +418,8 @@ function createMockControlPlane() {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? '/', baseUrl);
     const pathname = url.pathname;
+    state.requestLog.push({ method: request.method, pathname, at: Date.now() });
+    if (state.requestLog.length > 200) state.requestLog.shift();
 
     if (request.method === 'OPTIONS') {
       json(response, 204, {});
@@ -246,6 +429,10 @@ function createMockControlPlane() {
     try {
       if (request.method === 'GET' && pathname === '/waggle/v1/health') return json(response, 200, { ok: true });
       if (request.method === 'GET' && pathname === '/waggle/v1/client/bootstrap') {
+        if (state.failBootstrapRequests) {
+          state.bootstrapFailureRequests += 1;
+          return json(response, 401, { error: 'HARNESS_CONTROL_PLANE_UNAUTHORIZED', message: 'Harness token expired.' });
+        }
         return json(response, 200, {
           server: { version: 'harness-1.0.0', protocolVersion: 'v1.3' },
           capabilities: { eventStream: 'sse', confirmation: true, permissionExplain: true },
@@ -255,13 +442,42 @@ function createMockControlPlane() {
         return json(response, 200, { status: 'compatible', warnings: [], compatibility: { runProviderSurface: true }, storage: {}, runtime: {} });
       }
       if (request.method === 'GET' && pathname === '/waggle/v1/doctor') {
-        return json(response, 200, { template: 'desktop-default', filesystem: 'process_local', placement: 'desktop_local', capabilityBinding: true, runProviderSurface: true, businessEffectProposal: true });
+        return json(response, 200, { template: 'desktop-default', filesystem: 'process_local', placement: 'desktop_local', capabilityBinding: true, runProviderSurface: true, businessEffectProposal: true, authToken: 'HARNESS_DIAGNOSTIC_SECRET', nested: { authorization: 'Bearer HARNESS_BEARER_SECRET' } });
       }
       if (request.method === 'GET' && pathname === '/waggle/v1/projects') return json(response, 200, { projects: state.projects });
       if (request.method === 'POST' && pathname === '/waggle/v1/projects') return json(response, 200, { project: state.projects[0] });
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}`) return json(response, 200, { project: state.projects[0] });
-      if (request.method === 'POST' && pathname === `/waggle/v1/projects/${projectId}/archive`) return json(response, 200, { archived: true });
-      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/filesystem`) return json(response, 200, { projectId, filesystem: { driver: 'process_local', placement: 'desktop_local', rootRef: root, displayPath: root, accessMode: 'staged_write', shellMode: 'ask' } });
+      if (request.method === 'POST' && pathname === `/waggle/v1/projects/${projectId}/archive`) {
+        state.projectArchiveRequests += 1;
+        return json(response, 200, { archived: true });
+      }
+      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/filesystem`) {
+        state.projectFilesystemRequests += 1;
+        return json(response, 200, { projectId, filesystem: { id: 'fs_harness_1', projectId, capabilityProviderId: 'waggle.filesystem', driver: 'process_local', placement: 'desktop_local', rootRef: root, displayPath: root, stateRootRef: 'waggle://projects/project_harness_1/state', accessMode: 'staged_write', shellMode: 'ask', secretPolicyRef: 'default', retentionPolicyRef: 'default', status: 'active', createdAt: '2026-07-01T08:00:00.000Z', updatedAt: '2026-07-01T09:00:00.000Z' } });
+      }
+      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/files`) {
+        state.projectFileListRequests += 1;
+        if (state.denyProjectFiles) {
+          return json(response, 403, { error: 'HARNESS_WORKSPACE_FILES_DENIED', message: 'Harness project file access denied by policy.' });
+        }
+        return json(response, 200, {
+          projectId,
+          path: url.searchParams.get('path') ?? '.',
+          entries: [
+            { path: 'README.md', name: 'README.md', kind: 'file', size: 72, modifiedAt: now() },
+            { path: 'src', name: 'src', kind: 'directory', modifiedAt: now() },
+            { path: 'src/middleware', name: 'middleware', kind: 'directory', modifiedAt: now() },
+            { path: changedPath, name: 'auth.ts', kind: 'file', size: 96, modifiedAt: now() },
+          ],
+          truncated: false,
+        });
+      }
+      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/files/content`) {
+        const path = url.searchParams.get('path');
+        if (path !== 'README.md') return json(response, 404, { error: 'not_found' });
+        const content = '# Harness Project\n\nGoverned file preview from Waggle SDK 0.8.7.\n';
+        return json(response, 200, { projectId, path, content, encoding: 'utf-8', contentHash: 'sha256:harness-readme', startLine: 1, endLine: 3, totalLines: 3, truncated: false });
+      }
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/artifacts`) {
         return json(response, 200, { projectId, artifacts: [{ artifactId: 'artifact_harness_auth', path: changedPath, runId, toolCallId: 'tool_harness_patch' }] });
       }
@@ -277,12 +493,28 @@ function createMockControlPlane() {
         return json(response, 200, { session: created });
       }
       if (request.method === 'GET' && pathname.match(new RegExp(`^/waggle/v1/projects/${projectId}/sessions/[^/]+$`))) return json(response, 200, { session: state.sessions[0] ?? sessionView() });
-      if (request.method === 'POST' && pathname.match(new RegExp(`^/waggle/v1/projects/${projectId}/sessions/[^/]+/archive$`))) return json(response, 200, { archived: true });
+      if (request.method === 'POST' && pathname.match(new RegExp(`^/waggle/v1/projects/${projectId}/sessions/[^/]+/archive$`))) {
+        state.archiveRequests += 1;
+        return json(response, 200, { archived: true });
+      }
       if (request.method === 'POST' && pathname.match(new RegExp(`^/waggle/v1/projects/${projectId}/sessions/[^/]+/close$`))) return json(response, 200, { archived: true, deprecated: 'Use /archive.' });
-      if (request.method === 'PATCH' && pathname.match(/^\/waggle\/v1\/sessions\/[^/]+$/)) return json(response, 200, { session: state.sessions[0] ?? sessionView() });
+      if (request.method === 'PATCH' && pathname.match(/^\/waggle\/v1\/sessions\/[^/]+$/)) {
+        const body = await readJson(request);
+        const nextTitle = body?.metadata?.title;
+        if (typeof nextTitle === 'string' && state.sessions[0]) {
+          state.sessions = [{ ...state.sessions[0], metadata: { ...state.sessions[0].metadata, ...body.metadata, title: nextTitle }, updatedAt: now() }];
+        }
+        return json(response, 200, { session: state.sessions[0] ?? sessionView() });
+      }
       if (request.method === 'GET' && pathname.match(/^\/waggle\/v1\/sessions\/[^/]+\/runs$/)) return json(response, 200, { runs: state.runs.has(runId) ? [runView()] : [] });
       if (request.method === 'POST' && pathname.match(/^\/waggle\/v1\/sessions\/[^/]+\/runs$/)) {
-        state.sessionRunRequests.push(await readJson(request));
+        const body = await readJson(request);
+        state.sessionRunRequests.push(body);
+        if (state.failNextSessionRun || body?.input?.task === 'Trigger a transparent run setup failure') {
+          state.failNextSessionRun = false;
+          state.failedSessionRunRequests += 1;
+          return json(response, 500, { error: 'HARNESS_RUN_SETUP_FAILURE', message: 'Harness run setup rejected.' });
+        }
         state.runs.set(runId, runView());
         return json(response, 200, { id: runId, runId, sessionId: state.currentSessionId, status: 'created' });
       }
@@ -293,10 +525,20 @@ function createMockControlPlane() {
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}`) return json(response, 200, runView());
       if (request.method === 'POST' && pathname === `/waggle/v1/runs/${runId}/execute`) return json(response, 200, { runId, accepted: true });
-      if (request.method === 'POST' && pathname === `/waggle/v1/runs/${runId}/cancel`) return json(response, 200, { runId, status: 'cancelled' });
+      if (request.method === 'POST' && pathname === `/waggle/v1/runs/${runId}/cancel`) {
+        state.cancelRequests += 1;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        if (state.failNextCancel) {
+          state.failNextCancel = false;
+          return json(response, 500, { error: 'HARNESS_CANCEL_REJECTED', message: 'Harness kept the task running.' });
+        }
+        return json(response, 200, { runId, status: 'cancelled' });
+      }
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/events`) {
         state.eventRequests.push({ method: request.method, pathname, search: url.search, at: now() });
-        return json(response, 200, { events: runEvents() });
+        state.eventReplayAttempts += 1;
+        if (state.eventReplayAttempts <= 1) return json(response, 503, { error: 'harness_transient_event_replay_failure' });
+        return json(response, 200, { events: url.searchParams.get('includeDeveloperEvents') === 'true' ? evidenceEvents() : runEvents() });
       }
       if (request.method === 'GET' && (pathname === `/waggle/v1/runs/${runId}/events:stream` || pathname === `/waggle/v1/runs/${runId}/events/stream`)) {
         state.eventRequests.push({ method: request.method, pathname, search: url.search, at: now() });
@@ -306,7 +548,9 @@ function createMockControlPlane() {
           connection: 'keep-alive',
           'content-type': 'text/event-stream; charset=utf-8',
         });
-        for (const event of runEvents()) {
+        // Deliver only the beginning of the timeline, then close SSE. The
+        // remaining text/tool/diff/approval events must arrive via replay.
+        for (const event of runEvents().slice(0, 2)) {
           response.write(`id: ${event.sequence}\n`);
           response.write(`event: ${event.type}\n`);
           response.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -314,14 +558,65 @@ function createMockControlPlane() {
         response.end();
         return;
       }
-      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/confirmations`) return json(response, 200, { confirmations: [confirmation()] });
+      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/confirmations`) {
+        state.confirmationListRequests += 1;
+        return json(response, 200, { confirmations: [confirmation()] });
+      }
       if (request.method === 'POST' && pathname === `/waggle/v1/runs/${runId}/confirmations/${confirmationId}/decide`) {
         const body = await readJson(request);
+        state.decisionAttempts += 1;
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        if (state.decisionAttempts === 1) {
+          return json(response, 500, { error: 'harness_transient_confirmation_failure' });
+        }
         state.decisions.push({ ...body, confirmationId, decidedAt: now() });
         return json(response, 200, { confirmationId, decision: body.decision, accepted: true });
       }
-      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/tool-calls`) return json(response, 200, { toolCalls: [{ id: 'tool_harness_patch', toolName: 'workspace.patch', path: changedPath }] });
-      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/evidence`) return json(response, 200, { events: runEvents(), confirmations: [confirmation()] });
+      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/tool-calls`) return json(response, 200, { toolCalls: [{ id: 'tool_harness_patch' }, { id: 'tool_harness_denied' }] });
+      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/tool-calls/tool_harness_patch`) {
+        state.toolPublicViewRequests.push('tool_harness_patch');
+        return json(response, 200, {
+          toolCallId: 'tool_harness_patch', toolName: 'workspace.patch', displayName: 'Prepare file change', title: 'Prepare file change',
+          summary: 'Prepared a governed file change', target: changedPath, status: 'needs_approval', effect: 'write', riskLevel: 'medium',
+          diffRef: { diffId, path: changedPath },
+        });
+      }
+      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/tool-calls/tool_harness_denied`) {
+        state.toolPublicViewRequests.push('tool_harness_denied');
+        return json(response, 200, {
+          toolCallId: 'tool_harness_denied', toolName: 'shell.exec', displayName: 'Run command', title: 'Run command',
+          summary: 'Run command denied', target: 'python3 long-running-example.py', status: 'denied', effect: 'execute', riskLevel: 'medium',
+          inputPreview: { kind: 'terminal', label: 'Input', content: 'python3 long-running-example.py' },
+          outputPreview: { kind: 'terminal', label: 'Output', content: 'shell_policy_default_deny' },
+        });
+      }
+      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/diffs/${diffId}`) {
+        state.diffSummaryRequests += 1;
+        return json(response, 200, {
+          diffId,
+          toolCallId: 'tool_harness_patch',
+          changedFiles,
+          diffSummary: '100 files changed',
+        });
+      }
+      if (request.method === 'GET' && pathname.startsWith(`/waggle/v1/runs/${runId}/diffs/${diffId}/files/`)) {
+        state.diffFileRequests.push(pathname);
+      }
+      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/diffs/${diffId}/files/${encodeURIComponent(changedPath)}` && state.denyDiffFile) {
+        state.failedDiffFileRequests += 1;
+        return json(response, 503, { error: 'HARNESS_DIFF_TEMPORARILY_UNAVAILABLE', message: 'Harness governed diff is temporarily unavailable.' });
+      }
+      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/diffs/${diffId}/files/${encodeURIComponent(changedPath)}`) return json(response, 200, {
+        diffId,
+        file: {
+          path: changedPath,
+          status: 'modified',
+          additions: 2,
+          deletions: 1,
+          patch: "@@ -1,2 +1,3 @@\n-import fetch from 'node-fetch';\n+const response = await fetch(requestUrl);\n+return response;",
+        },
+      });
+      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/evidence`) return json(response, 200, { events: evidenceEvents(), confirmations: [confirmation()] });
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/permission-decisions`) return json(response, 200, { decisions: state.decisions });
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/permissions`) return json(response, 200, { permissionDecisions: state.decisions, effective: boundaryView() });
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/run-permission-boundary`) return json(response, 200, boundaryView());
@@ -383,11 +678,19 @@ class CdpClient {
     this.socket.addEventListener('message', (event) => {
       const message = JSON.parse(event.data);
       if (message.id && this.pending.has(message.id)) {
-        const { resolve, reject } = this.pending.get(message.id);
+        const { resolve, reject, timer } = this.pending.get(message.id);
         this.pending.delete(message.id);
+        clearTimeout(timer);
         if (message.error) reject(new Error(message.error.message));
         else resolve(message.result);
       }
+    });
+    this.socket.addEventListener('close', () => {
+      for (const [id, { reject, timer, method }] of this.pending) {
+        clearTimeout(timer);
+        reject(new Error(`CDP websocket closed while waiting for ${method} (request ${id}).`));
+      }
+      this.pending.clear();
     });
   }
 
@@ -399,19 +702,25 @@ class CdpClient {
     });
   }
 
-  send(method, params = {}) {
+  send(method, params = {}, timeoutMs = 30000) {
     const id = this.nextId++;
-    this.socket.send(JSON.stringify({ id, method, params }));
-    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`CDP ${method} timed out after ${timeoutMs}ms (request ${id}).`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer, method });
+      this.socket.send(JSON.stringify({ id, method, params }));
+    });
   }
 
-  async eval(expression, timeoutMs = 10000) {
+  async eval(expression, timeoutMs = 30000) {
     const result = await this.send('Runtime.evaluate', {
       expression,
       awaitPromise: true,
       returnByValue: true,
       timeout: timeoutMs,
-    });
+    }, Math.max(timeoutMs + 5000, 15000));
     if (result.exceptionDetails) {
       const details = result.exceptionDetails;
       throw new Error(details.exception?.description ?? details.text ?? 'Runtime.evaluate failed');
@@ -440,7 +749,8 @@ const pageHelpers = String.raw`
       if (textOf().includes(text)) return true;
       await sleep(100);
     }
-    throw new Error('Text not found: ' + text + '\nVisible text:\n' + textOf().slice(0, 2000));
+    const titled = Array.from(document.querySelectorAll('[title]')).map((element) => element.getAttribute('title')).filter(Boolean);
+    throw new Error('Text not found: ' + text + '\nVisible text:\n' + textOf().slice(0, 2000) + '\nTitles:\n' + titled.slice(-20).join('\n'));
   };
   const clickText = async (text) => {
     await waitText(text);
@@ -469,11 +779,31 @@ const pageHelpers = String.raw`
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
     if (!setter) throw new Error('Textarea value setter is unavailable');
     setter.call(textarea, value);
+    textarea.setSelectionRange(value.length, value.length);
     textarea.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
     textarea.dispatchEvent(new Event('change', { bubbles: true }));
+    textarea.dispatchEvent(new Event('select', { bubbles: true }));
     await sleep(120);
   };
-  return { waitText, clickText, clickSelector, setTextarea, textOf };
+  const setInput = async (selector, value) => {
+    const input = document.querySelector(selector);
+    if (!input) throw new Error('Input not found: ' + selector);
+    input.focus();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    if (!setter) throw new Error('Input value setter is unavailable');
+    setter.call(input, value);
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await sleep(120);
+  };
+  const pressKey = async (selector, key, options = {}) => {
+    const element = document.querySelector(selector);
+    if (!element) throw new Error('Key target not found: ' + selector);
+    element.focus();
+    element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
+    await sleep(120);
+  };
+  return { waitText, clickText, clickSelector, setTextarea, setInput, pressKey, textOf };
 })()
 `;
 
@@ -482,42 +812,464 @@ async function runUserFlowStep(ids, name, action) {
   await action();
 }
 
-async function driveHarness(cdp) {
+async function driveHarness(cdp, configHome, dataHome) {
   await cdp.send('Runtime.enable');
   await cdp.send('Page.enable');
 
   const call = (body) => cdp.eval(`(async () => { const h = ${pageHelpers}; ${body} })()`);
 
-  await runUserFlowStep(['FE-CON-02', 'FE-CON-04'], 'Open Desktop and project', async () => {
-    await call(`await h.waitText('Connected', 20000); await h.waitText('Harness Project', 20000); return true;`);
-    await call(`if (!h.textOf().includes('Waggle Agent Workbench')) await h.clickText('Harness Project'); await h.waitText('Waggle Agent Workbench', 20000); await h.waitText('Sessions'); await h.waitText('Files'); await h.waitText('Changes'); return true;`);
+  await runUserFlowStep(['FE-CON-02', 'FE-CON-04', 'FE-PRJ-03', 'FE-A11Y-01'], 'Search Projects and guard archive before opening one', async () => {
+    const projectArchiveRequestsBefore = state.projectArchiveRequests;
+    await call(`
+      await h.waitText('Connected', 20000);
+      location.hash = '#/start';
+      await h.waitText('Recent Projects', 20000);
+      await h.waitText('Harness Project', 20000);
+      const gateway = document.querySelector('[data-testid="gateway-scroll-container"]');
+      if (!gateway) throw new Error('Start window project surface is missing');
+      if (gateway.querySelector('#gateway-server-url')) throw new Error('Connected Start window repeated the connection form');
+      if (gateway.textContent?.includes('Default Agent')) throw new Error('Connected Start window exposed redundant default-agent explanation');
+      if (gateway.querySelector('button button, button [role="button"]')) throw new Error('Start window contains nested interactive controls');
+      const search = gateway.querySelector('input[aria-label="Search projects"]');
+      if (!search) throw new Error('Project search is unavailable');
+      await h.waitText(${JSON.stringify(root)}, 20000);
+      await h.setInput('input[aria-label="Search projects"]', 'waggle-desktop');
+      await h.waitText('Harness Project', 12000);
+      await h.setInput('input[aria-label="Search projects"]', 'does-not-exist');
+      await h.waitText('No projects match', 12000);
+      await h.pressKey('input[aria-label="Search projects"]', 'Escape');
+      await h.waitText('Harness Project', 12000);
+      const archive = gateway.querySelector('button[aria-label="Archive project Harness Project"]');
+      if (!archive) throw new Error('Independent project archive action is unavailable');
+      archive.focus();
+      archive.click();
+      await h.waitText('The project will leave your active list', 12000);
+      const dialog = document.querySelector('[role="dialog"][aria-labelledby="project-archive-dialog-title"]');
+      const cancel = Array.from(dialog?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Cancel');
+      if (!dialog || document.activeElement !== cancel) throw new Error('Project archive dialog did not place safe focus on Cancel');
+      cancel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      if (document.querySelector('[role="dialog"][aria-labelledby="project-archive-dialog-title"]') || document.activeElement !== archive) throw new Error('Project archive Escape did not close and restore focus');
+      return true;
+    `);
+    if (state.projectArchiveRequests !== projectArchiveRequestsBefore) throw new Error(`Cancelling Project archive sent a request. before=${projectArchiveRequestsBefore} after=${state.projectArchiveRequests}`);
+    if (state.projectFilesystemRequests !== 0) throw new Error(`Project list loaded the full filesystem instead of using workspaceSummary. requests=${state.projectFilesystemRequests}`);
+    await call(`if (!h.textOf().includes('Waggle Agent Workbench')) await h.clickText('Harness Project'); await h.waitText('Waggle Agent Workbench', 20000); const rail = document.querySelector('nav[aria-label="Workbench activities"]'); if (!rail) throw new Error('Workbench activity rail not found'); for (const label of ['Sessions', 'Files', 'Changes', 'Doctor']) { if (!rail.querySelector('button[aria-label="' + label + '"]')) throw new Error('Workbench activity missing: ' + label); } return true;`);
+    if (state.projectFilesystemRequests !== 0) throw new Error(`Opening a Project bypassed the public workspace summary/files surface. requests=${state.projectFilesystemRequests}`);
   });
-  await runUserFlowStep(['FE-RUN-01', 'FE-RUN-05', 'FE-RUN-06'], 'Start task from Workbench composer', async () => {
-    await call(`await h.setTextarea('Explain this project and identify the key entry points. Then propose a minimal safe patch.'); await h.clickSelector('button[title="Start task"]'); return true;`);
-    await call(`await h.waitText('Explain this project and identify the key entry points', 12000); if (!location.href.includes('runId=')) throw new Error('Run route did not include runId: ' + location.href); return true;`);
+  await runUserFlowStep(['FE-VIS-05'], 'Keep the empty Inspector out of the default workspace', async () => {
+    await call(`if (document.querySelector('[data-workbench-inspector-mode]')) throw new Error('Empty Inspector occupied the default Workbench'); const show = document.querySelector('button[aria-label="Show Inspector"]'); if (!show || show.getAttribute('aria-pressed') !== 'false') throw new Error('Stable Show Inspector control is missing'); show.click(); await new Promise((resolve) => setTimeout(resolve, 100)); const inspector = document.querySelector('[data-workbench-inspector-mode="docked"]'); const hide = document.querySelector('button[aria-label="Hide Inspector"]'); if (!inspector || !hide || hide.getAttribute('aria-pressed') !== 'true') throw new Error('Inspector did not open from the top bar'); hide.click(); await new Promise((resolve) => setTimeout(resolve, 100)); if (document.querySelector('[data-workbench-inspector-mode]') || !document.querySelector('button[aria-label="Show Inspector"]')) throw new Error('Inspector did not return to the low-noise collapsed state'); return true;`);
   });
-  await runUserFlowStep(['FE-CHAT-01', 'FE-CHAT-05', 'FE-APP-01'], 'Watch stream and approval request', async () => {
-    await call(`await h.waitText('I will inspect the project and use the governed workspace tools', 20000); await h.waitText('Action required', 20000); await h.waitText('${changedPath}', 20000); return true;`);
+  await runUserFlowStep(['FE-RUN-01', 'FE-RUN-05', 'FE-RUN-06', 'FE-RUN-11'], 'Reference a governed file and start task', async () => {
+    await call(`await h.setTextarea('Review @auth'); await h.waitText('Governed Project view', 12000); await h.waitText('${changedPath}', 12000); await h.pressKey('textarea', 'Enter'); const selectedValue = document.querySelector('textarea')?.value ?? ''; if (!selectedValue.includes('@${changedPath} ')) throw new Error('File mention was not inserted with the keyboard: ' + selectedValue); await h.setTextarea('Review @${changedPath} and identify the key entry points. Then propose a minimal safe patch.'); window.__waggleHarnessOriginalRaf = window.requestAnimationFrame; window.requestAnimationFrame = () => 424242; await h.clickSelector('button[title="Start task"]'); return true;`);
+    await call(`await h.waitText('Review @${changedPath} and identify the key entry points', 12000); if (!location.href.includes('runId=')) throw new Error('Run route did not include runId: ' + location.href); return true;`);
+  });
+  await runUserFlowStep(['FE-CHAT-01', 'FE-CHAT-05', 'FE-CHAT-09', 'FE-APP-01', 'FE-SES-07'], 'Recover an interrupted SSE stream through ordered polling', async () => {
+    await call(`const transientText = h.textOf(); if (transientText.includes('harness_transient_event_replay_failure')) throw new Error('An initial replay failure produced a high-noise error banner'); await h.waitText('Polling fallback', 20000); await h.waitText('I will inspect the project and use the governed workspace tools', 20000); await h.waitText('Approve file modification', 20000); const originalRaf = window.__waggleHarnessOriginalRaf; if (typeof originalRaf !== 'function') throw new Error('Harness rAF pause was not installed'); window.requestAnimationFrame = originalRaf; delete window.__waggleHarnessOriginalRaf; await h.waitText('Review diff', 20000); await h.waitText('${changedPath}', 20000); await h.waitText('+95 more files', 12000); const deadline = Date.now() + 12000; let selectedSession; while (Date.now() < deadline) { selectedSession = document.querySelector('[aria-current="page"]'); if (selectedSession?.textContent?.includes('1 action required')) return true; await new Promise((resolve) => setTimeout(resolve, 100)); } throw new Error('Sidebar Session status did not follow the latest Run approval state: ' + selectedSession?.textContent);`);
     await call(`const text = h.textOf(); const phrase = 'I will inspect the project and use the governed workspace tools'; const count = text.split(phrase).length - 1; if (count !== 1) throw new Error('Assistant streaming text repeated full partial content: ' + count + ' -- ' + text.slice(0, 2000)); return true;`);
     await call(`for (let i = 0; i < 12; i += 1) { const text = h.textOf(); if (text.includes('Composing')) throw new Error('Synthetic Composing bubble appeared in conversation: ' + text.slice(0, 2000)); const thinkingIndex = text.indexOf('Thinking'); const answerIndex = text.indexOf('I will inspect the project'); if (thinkingIndex >= 0 && answerIndex >= 0 && thinkingIndex > answerIndex) throw new Error('Thinking appeared after assistant answer: ' + text.slice(0, 2000)); await new Promise((resolve) => setTimeout(resolve, 100)); } return true;`);
   });
+  await runUserFlowStep(['FE-CHAT-05', 'FE-CHAT-06', 'FE-SEC-08', 'FE-A11Y-01'], 'Keep denied tool details compact and developer events out of Conversation', async () => {
+    await call(`await h.waitText('shell_policy_default_deny', 12000); const conversation = document.querySelector('[data-conversation-content]'); if (conversation?.textContent?.includes('developer evidence event')) throw new Error('Developer event leaked into normal Conversation'); const tool = document.querySelector('button[data-tool-call-id="tool_harness_denied"]'); if (!tool) throw new Error('Denied tool row not found'); const card = tool.parentElement; if (tool.getAttribute('aria-expanded') !== 'false' || card?.querySelectorAll('pre').length !== 0 || !card?.textContent?.includes('shell_policy_default_deny') || !tool.textContent?.includes('denied')) throw new Error('Denied tool did not start as a compact, understandable row: ' + card?.textContent); tool.click(); await new Promise((resolve) => setTimeout(resolve, 120)); if (tool.getAttribute('aria-expanded') !== 'true' || card?.querySelectorAll('pre').length !== 2) throw new Error('Denied tool details did not expand on demand'); tool.click(); await new Promise((resolve) => setTimeout(resolve, 120)); if (tool.getAttribute('aria-expanded') !== 'false' || card?.querySelectorAll('pre').length !== 0) throw new Error('Denied tool details did not collapse again'); document.querySelector('button[aria-label="Close Inspector"]')?.click(); return true;`);
+  });
+  await runUserFlowStep(['FE-RUN-13'], 'Keep active-Run drafts without creating or cancelling another Run', async () => {
+    const runRequestsBefore = state.sessionRunRequests.length;
+    const cancelRequestsBefore = state.cancelRequests;
+    await call(`const draft = 'Keep this follow-up as a draft while the current task runs'; await h.setTextarea(draft); const textarea = document.querySelector('textarea'); if (!textarea?.placeholder.includes('Current task is running')) throw new Error('Active Run did not expose draft-safe Composer state: ' + textarea?.placeholder); await h.pressKey('textarea', 'Enter'); if (textarea.value !== draft) throw new Error('Enter discarded the active-Run draft: ' + textarea.value); return true;`);
+    if (state.sessionRunRequests.length !== runRequestsBefore) throw new Error(`Enter created a concurrent Session Run. before=${runRequestsBefore} after=${state.sessionRunRequests.length}`);
+    if (state.cancelRequests !== cancelRequestsBefore) throw new Error(`Enter implicitly cancelled the active Run. before=${cancelRequestsBefore} after=${state.cancelRequests}`);
+    await call(`await h.setTextarea(''); return true;`);
+  });
+  await runUserFlowStep(['FE-SES-09'], 'Keep historical Session activity time honest through replay', async () => {
+    await call(`const assertHistorical = () => { const selected = document.querySelector('[aria-current="page"]'); const text = selected?.textContent ?? ''; if (!text.includes('2h ago')) throw new Error('Historical Run replay was shown as recent Session activity: ' + text); }; assertHistorical(); await new Promise((resolve) => setTimeout(resolve, 1800)); assertHistorical(); return true;`);
+  });
+  await runUserFlowStep(['FE-CHAT-04', 'FE-CHAT-10', 'FE-A11Y-01', 'FE-SEC-07'], 'Render accessible tables, copy code, and enforce safe Markdown links', async () => {
+    await call(`await h.waitText('const harnessCopy = true;', 12000); const tableDeadline = Date.now() + 2000; let tableRegion; while (Date.now() < tableDeadline) { tableRegion = document.querySelector('[data-markdown-table-scroll][data-scrollable="true"]'); if (tableRegion) break; await new Promise((resolve) => setTimeout(resolve, 25)); } const table = tableRegion?.querySelector('table'); const headers = table?.querySelectorAll('th') ?? []; if (!tableRegion || !table || tableRegion.getAttribute('role') !== 'region' || tableRegion.getAttribute('aria-label') !== 'Scrollable table' || tableRegion.tabIndex !== 0 || headers.length !== 6) throw new Error('Wide GFM table did not become an accessible scroll region'); if (tableRegion.scrollWidth <= tableRegion.clientWidth) throw new Error('Wide Markdown table did not establish local horizontal overflow'); tableRegion.focus(); if (document.activeElement !== tableRegion) throw new Error('Markdown table scroll region could not receive keyboard focus'); if (document.documentElement.scrollWidth > document.documentElement.clientWidth + 1) throw new Error('Markdown table leaked horizontal overflow into the Workbench'); let copied = ''; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (value) => { copied = value; } } }); const copy = document.querySelector('button[data-code-block-copy]'); if (!copy || copy.getAttribute('aria-label') !== 'Copy code') throw new Error('Markdown code copy action is unavailable'); copy.focus(); copy.click(); await new Promise((resolve) => setTimeout(resolve, 100)); if (copied !== 'const harnessCopy = true;' || copy.getAttribute('aria-label') !== 'Copied') throw new Error('Markdown code was not copied with feedback: ' + JSON.stringify({ copied, label: copy.getAttribute('aria-label') })); const external = document.querySelector('a[href="https://example.com/harness"]'); if (!external || external.target !== '_blank' || external.rel !== 'noreferrer noopener') throw new Error('Allowed Markdown URL is not marked for safe external navigation'); const blocked = Array.from(document.querySelectorAll('[title="Unsupported external link"]')).find((element) => element.textContent?.includes('Local secret')); if (!blocked || blocked.closest('a')) throw new Error('Disallowed file URL remained clickable'); return true;`);
+  });
+  await runUserFlowStep(['FE-APP-05', 'FE-VIS-02', 'FE-A11Y-01'], 'Keep Actions Required task-focused and fail-closed before review', async () => {
+    await call(`const trigger = document.querySelector('button[title="Open actions required"]'); if (!trigger) throw new Error('Actions Required trigger is unavailable'); trigger.focus(); trigger.click(); await h.waitText('Actions Required', 12000); const dialog = document.querySelector('[role="dialog"][aria-labelledby="drawer-actions-required"]'); const deadline = Date.now() + 3000; while (Date.now() < deadline && dialog && !dialog.contains(document.activeElement)) await new Promise((resolve) => setTimeout(resolve, 50)); if (!dialog || !dialog.contains(document.activeElement)) throw new Error('Actions Required did not acquire modal focus'); const text = dialog.textContent ?? ''; if (!text.includes('Approve file modification') || !text.includes('${changedPath}')) throw new Error('Pending action summary or target is missing: ' + text); if (text.includes('${runId}') || text.includes('boundary_harness_1') || text.includes('RunPermissionBoundary')) throw new Error('Raw governance identifiers leaked into normal Actions Required: ' + text); const approve = Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Approve Once'); const deny = Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Deny'); const review = Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Review'); if (!approve?.disabled || !deny || deny.disabled || !review) throw new Error('Actions Required did not keep approve locked while preserving safe actions'); dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 140)); if (document.querySelector('[role="dialog"][aria-labelledby="drawer-actions-required"]') || document.activeElement !== trigger) throw new Error('Actions Required Escape did not close and restore trigger focus'); return true;`);
+  });
   await runUserFlowStep(['FE-APP-02', 'FE-FILE-04', 'FE-CHG-02'], 'Review requested change', async () => {
-    await call(`await h.clickText('Review diff'); await h.waitText('Changes', 12000); await h.waitText('${changedPath}', 12000); return true;`);
+    await call(`await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Changes"]'); await h.waitText('100 changes', 12000); const change = document.querySelector('button[aria-label="Change ${changedPath}"]'); if (!change) throw new Error('Governed changed file is missing from Changes'); change.click(); const deadline = Date.now() + 12000; let inspector; let error; while (Date.now() < deadline) { inspector = document.querySelector('[data-workbench-inspector-mode]'); error = inspector?.querySelector('[role="alert"]'); if (error?.textContent?.includes('Could not load governed diff')) break; await new Promise((resolve) => setTimeout(resolve, 100)); } const retry = Array.from(inspector?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Retry diff'); if (!error?.textContent?.includes('Could not load governed diff') || !error.textContent.includes('503 HARNESS_DIFF_TEMPORARILY_UNAVAILABLE') || !retry) throw new Error('Transient diff failure did not expose an understandable retry state: ' + JSON.stringify({ inspector: inspector?.textContent, alerts: Array.from(inspector?.querySelectorAll('[role="alert"]') ?? []).map((item) => item.textContent), currentChange: change.getAttribute('aria-current') })); const reviewApproval = Array.from(inspector.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Review approval'); if (!reviewApproval) throw new Error('Diff failure did not preserve the related approval'); reviewApproval.click(); await h.waitText('The governed diff could not be reviewed', 5000); const approve = Array.from(inspector.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Approve once'); if (!approve?.disabled) throw new Error('Diff-required approval was enabled before a reviewable diff loaded'); const changesTab = Array.from(inspector.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Changes'); if (!changesTab) throw new Error('Inspector Changes tab is unavailable'); changesTab.click(); await new Promise((resolve) => setTimeout(resolve, 100)); if (!Array.from(inspector.querySelectorAll('button')).some((button) => button.textContent?.trim() === 'Retry diff')) throw new Error('Retry diff action disappeared after returning to Changes'); return true;`);
+    if (state.failedDiffFileRequests < 1) throw new Error('Desktop did not request the governed diff while the failure fixture was active.');
+    state.denyDiffFile = false;
+    await call(`const inspector = document.querySelector('[data-workbench-inspector-mode]'); const retry = Array.from(inspector?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Retry diff'); if (!retry) throw new Error('Retry diff action is unavailable after service recovery'); retry.click(); await h.waitText("-import fetch from 'node-fetch';", 12000); await h.waitText('+const response = await fetch(requestUrl);', 12000); await h.waitText('Copy path', 12000); const trigger = document.querySelector('button[title="Open actions required"]'); trigger?.click(); await h.waitText('Actions Required', 5000); const dialog = document.querySelector('[role="dialog"][aria-labelledby="drawer-actions-required"]'); const approve = Array.from(dialog?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Approve Once'); if (!approve || approve.disabled) throw new Error('Actions Required approval did not unlock after governed diff review: ' + JSON.stringify({ dialog: dialog?.textContent, approveFound: Boolean(approve), disabled: approve?.disabled })); const close = dialog?.querySelector('button[aria-label="Close Actions Required"]'); close?.click(); await new Promise((resolve) => setTimeout(resolve, 120)); await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Sessions"]'); return true;`);
   });
-  await runUserFlowStep(['FE-APP-03'], 'Approve once', async () => {
-    await call(`await h.clickText('Approve'); return true;`);
+  await runUserFlowStep(['FE-APP-03', 'FE-APP-07'], 'Deduplicate approval and recover from a transient failure', async () => {
+    await call(`const approve = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Approve once' && !button.disabled); if (!approve) throw new Error('Enabled inline Approve once button not found'); approve.click(); approve.click(); await h.waitText('Approving…', 2000); const busyCard = approve.closest('[aria-busy="true"]'); if (!busyCard) throw new Error('Approval card did not expose aria-busy while submitting'); return true;`);
+    await call(`await h.waitText('harness_transient_confirmation_failure', 5000); const retry = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Approve once' && !button.disabled); if (!retry) throw new Error('Approval did not become retryable after failure'); retry.click(); await h.waitText('Approving…', 2000); return true;`);
+    const decisionDeadline = Date.now() + 5000;
+    while (state.decisions.length === 0 && Date.now() < decisionDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (state.decisions.length !== 1) throw new Error(`Successful approval retry was not recorded before continuing. attempts=${state.decisionAttempts} decisions=${state.decisions.length}`);
+    await call(`await h.waitText('Permission approved', 12000); const resolved = document.querySelector('[data-confirmation-status="approved"]'); if (!resolved) throw new Error('Resolved approval summary did not replace the action card'); const conversation = document.querySelector('[data-conversation-content]'); const remainingApprove = Array.from(conversation?.querySelectorAll('button') ?? []).some((button) => button.textContent?.trim() === 'Approve once'); if (remainingApprove) throw new Error('Resolved approval still exposed an Approve once action'); return true;`);
   });
-  await runUserFlowStep(['FE-CHG-01', 'FE-FILE-01', 'FE-CHG-04'], 'Open Changes and select affected path', async () => {
-    await call(`await h.clickText('Changes'); await h.waitText('${changedPath}', 12000); await h.clickText('${changedPath}'); await h.waitText('Copy path', 12000); return true;`);
+  await runUserFlowStep(['FE-SES-05', 'FE-CHAT-03'], 'Reload Session route without losing selection or conversation', async () => {
+    const assertSessionSelection = `const switcher = document.querySelector('button[title="Switch session"]'); const label = switcher?.querySelector('span')?.textContent?.trim(); if (!label || label === 'No session') throw new Error('Top bar did not resolve the routed Session: ' + label); const selectedRow = document.querySelector('[aria-current="page"]'); if (!selectedRow || !selectedRow.textContent?.includes(label)) throw new Error('Sidebar and top bar Session selection disagree: label=' + label + ' row=' + selectedRow?.textContent); if (!location.href.includes('/session/') || !location.href.includes('runId=')) throw new Error('Session-first route was not preserved: ' + location.href); return label;`;
+    const beforeReload = await call(assertSessionSelection);
+    const beforeSnapshot = await call(`return { href: location.href, selection: localStorage.getItem('waggle.desktop.lastWorkbenchSelection') };`);
+    state.rendererReloads += 1;
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    const afterSnapshot = await call(`return { href: location.href, selection: localStorage.getItem('waggle.desktop.lastWorkbenchSelection'), text: h.textOf().slice(0, 500) };`);
+    console.log(`[harness:reload] ${JSON.stringify({ beforeSnapshot, afterSnapshot })}`);
+    if (!afterSnapshot.href.includes('/session/')) throw new Error(`Session route redirected during reload: ${JSON.stringify({ beforeSnapshot, afterSnapshot, recentRequests: state.requestLog.slice(-40) })}`);
+    await call(`await h.waitText('Connected', 20000); await h.waitText('I will inspect the project and use the governed workspace tools', 20000); return true;`);
+    const afterReload = await call(assertSessionSelection);
+    if (beforeReload !== afterReload) throw new Error(`Session label changed across reload: before=${beforeReload} after=${afterReload}`);
   });
-  await runUserFlowStep(['FE-DEV-02', 'FE-DEV-03', 'FE-DEV-04', 'FE-DEV-05'], 'Enable Developer Mode and inspect governance records', async () => {
-    await call(`await h.clickSelector('button[title="Developer Mode"]'); await h.waitText('Permissions & Scope', 12000); await h.clickText('Permissions & Scope'); await h.waitText('RunPermissionBoundary', 12000); return true;`);
+  await runUserFlowStep(['FE-SES-03', 'FE-SES-08', 'FE-A11Y-01'], 'Rename safely and cancel Session archive', async () => {
+    const archiveRequestsBefore = state.archiveRequests;
+    await call(`const row = document.querySelector('[aria-current="page"]')?.closest('.group'); const rename = row?.querySelector('button[title="Rename Session"]'); if (!rename) throw new Error('Selected Session rename action not found'); rename.focus(); rename.click(); const deadline = Date.now() + 3000; let dialog; let input; let save; while (Date.now() < deadline) { dialog = document.querySelector('[role="dialog"][aria-labelledby="session-action-dialog-title"]'); input = document.querySelector('#session-title-input'); save = Array.from(dialog?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Save title'); if (dialog && document.activeElement === input && input.selectionStart === 0 && input.selectionEnd === input.value.length && save?.disabled) break; await new Promise((resolve) => setTimeout(resolve, 50)); } if (!dialog || document.activeElement !== input || input.selectionStart !== 0 || input.selectionEnd !== input.value.length || !save?.disabled) throw new Error('Rename dialog did not select the current title or guard unchanged save: ' + JSON.stringify({ dialog: Boolean(dialog), active: document.activeElement?.id || document.activeElement?.getAttribute?.('aria-label'), value: input?.value, selectionStart: input?.selectionStart, selectionEnd: input?.selectionEnd, saveDisabled: save?.disabled })); await h.setInput('#session-title-input', 'Harness renamed session'); save.click(); await h.waitText('Harness renamed session', 12000); return true;`);
+    await call(`const row = document.querySelector('[aria-current="page"]')?.closest('.group'); const archive = row?.querySelector('button[title="Archive Session"]'); if (!archive) throw new Error('Selected Session archive action not found'); archive.focus(); archive.click(); await h.waitText('This session will be removed from the active list', 12000); const dialog = document.querySelector('[role="dialog"][aria-labelledby="session-action-dialog-title"]'); const cancel = Array.from(dialog?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Cancel'); if (!dialog || document.activeElement !== cancel) throw new Error('Archive dialog did not place safe focus on Cancel'); cancel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 140)); if (document.querySelector('[role="dialog"][aria-labelledby="session-action-dialog-title"]') || document.activeElement !== archive) throw new Error('Archive Escape did not close and restore action focus'); return true;`);
+    if (state.archiveRequests !== archiveRequestsBefore) throw new Error(`Cancelling archive sent a request. before=${archiveRequestsBefore} after=${state.archiveRequests}`);
+  });
+  await runUserFlowStep(['FE-SES-10', 'FE-A11Y-01'], 'Search and clear grouped Session history', async () => {
+    await call(`const group = document.querySelector('section[aria-labelledby="session-group-today"]'); if (!group || !document.querySelector('#session-group-today')) throw new Error('Today Session group is not semantically labelled'); const search = document.querySelector('input[aria-label="Search sessions"]'); if (!search) throw new Error('Session search has no accessible name'); await h.setInput('input[aria-label="Search sessions"]', 'does-not-exist'); await h.waitText('No sessions match your search.', 12000); await h.pressKey('input[aria-label="Search sessions"]', 'Escape'); await h.waitText('Harness renamed session', 12000); await h.setInput('input[aria-label="Search sessions"]', 'Harness'); const clear = document.querySelector('button[aria-label="Clear search"]'); if (!clear) throw new Error('Clear Session search action is unavailable'); clear.click(); await new Promise((resolve) => setTimeout(resolve, 100)); if (search.value !== '') throw new Error('Clear Session search did not reset the query: ' + search.value); return true;`);
+  });
+  await runUserFlowStep(['FE-CHAT-11', 'FE-A11Y-01'], 'Preserve reading position and jump to latest', async () => {
+    await call(`const scroll = document.querySelector('[data-conversation-scroll]'); const content = document.querySelector('[data-conversation-content]'); if (!scroll || !content || scroll.scrollHeight <= scroll.clientHeight) throw new Error('Long Conversation fixture is not scrollable'); const previousScrollBehavior = scroll.style.scrollBehavior; scroll.style.scrollBehavior = 'auto'; scroll.scrollTop = 0; await new Promise((resolve) => requestAnimationFrame(resolve)); scroll.style.scrollBehavior = previousScrollBehavior; scroll.dispatchEvent(new Event('scroll', { bubbles: true })); const revealDeadline = Date.now() + 3000; let jump; while (Date.now() < revealDeadline && !jump) { jump = document.querySelector('button[aria-label="Jump to latest"]'); if (!jump) await new Promise((resolve) => setTimeout(resolve, 50)); } if (!jump) throw new Error('Jump to latest did not appear after leaving the bottom: ' + JSON.stringify({ scrollTop: scroll.scrollTop, scrollHeight: scroll.scrollHeight, clientHeight: scroll.clientHeight })); const marker = document.createElement('div'); marker.style.height = '240px'; marker.dataset.harnessResize = 'true'; content.appendChild(marker); await new Promise((resolve) => setTimeout(resolve, 180)); if (scroll.scrollTop > 8) throw new Error('New content forced the user away from their reading position: ' + scroll.scrollTop); marker.remove(); jump.click(); const deadline = Date.now() + 5000; let distance = Infinity; while (Date.now() < deadline) { distance = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight; if (distance < 96 && !document.querySelector('button[aria-label="Jump to latest"]')) return true; await new Promise((resolve) => setTimeout(resolve, 100)); } throw new Error('Jump to latest did not restore bottom tracking: ' + distance);`);
+  });
+  await runUserFlowStep(['FE-RUN-03', 'FE-RUN-10', 'FE-A11Y-01'], 'Use Composer slash command with the keyboard', async () => {
+    const runRequestsBeforeKeyboard = state.sessionRunRequests.length;
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    await call(`const unnamedButtons = Array.from(document.querySelectorAll('button')).filter((button) => button.getBoundingClientRect().width > 0 && button.getBoundingClientRect().height > 0 && !button.textContent?.trim() && !button.getAttribute('aria-label') && !button.getAttribute('title')); if (unnamedButtons.length > 0) throw new Error('Visible icon buttons lack accessible names: ' + unnamedButtons.map((button) => button.outerHTML.slice(0, 160)).join(' | ')); await h.setTextarea('/fil'); const textarea = document.querySelector('textarea'); const focusStyle = textarea ? getComputedStyle(textarea) : undefined; if (!textarea?.matches(':focus-visible') || !focusStyle || focusStyle.outlineStyle === 'none' || Number.parseFloat(focusStyle.outlineWidth) < 1.5) throw new Error('Composer keyboard focus is not visibly outlined: ' + JSON.stringify({ matches: textarea?.matches(':focus-visible'), style: focusStyle?.outlineStyle, width: focusStyle?.outlineWidth })); await h.waitText('Browse known project files', 12000); const menu = document.querySelector('[role="listbox"][aria-label="Composer commands"]'); if (!menu) throw new Error('Composer command menu did not open'); await h.pressKey('textarea', 'Escape'); if (document.querySelector('[role="listbox"][aria-label="Composer commands"]')) throw new Error('Escape did not close the Composer menu'); if (document.querySelector('textarea')?.value !== '/fil') throw new Error('Escape unexpectedly changed the draft'); await h.setTextarea('first line\\nsecond line'); await h.pressKey('textarea', 'Enter', { shiftKey: true }); return true;`);
+    if (state.cancelRequests !== 0) throw new Error(`Escape closed a menu but also cancelled the active run. requests=${state.cancelRequests}`);
+    if (state.sessionRunRequests.length !== runRequestsBeforeKeyboard) throw new Error('Shift+Enter submitted a new Run instead of keeping the draft.');
+    await call(`await h.setTextarea('/fil'); await h.waitText('Browse known project files', 12000); await h.pressKey('textarea', 'Enter'); await h.waitText('README.md', 12000); const filesButton = document.querySelector('nav[aria-label="Workbench activities"] button[aria-label="Files"]'); if (filesButton?.getAttribute('aria-pressed') !== 'true') throw new Error('Files activity was not selected by the slash command'); if (document.querySelector('textarea')?.value) throw new Error('Slash command was sent as a message instead of being cleared'); return true;`);
+  });
+  await runUserFlowStep(['FE-FILE-02', 'FE-FILE-03', 'FE-SEC-04'], 'Read governed file content in Inspector', async () => {
+    await call(`await h.clickText('README.md'); await h.waitText('Governed file preview from Waggle SDK 0.8.7.', 12000); await h.waitText('Lines 1-3 of 3', 12000); const fileButton = (kind, path) => document.querySelector('button[aria-label="' + kind + ' ' + path + '"]'); const selected = fileButton('File', 'README.md'); if (selected?.getAttribute('aria-current') !== 'true') throw new Error('Selected file has no semantic selected state'); if (!fileButton('File', '${changedPath}')) throw new Error('Mock file descendant was not rendered before collapse'); fileButton('Folder', 'src')?.click(); await new Promise((resolve) => setTimeout(resolve, 250)); if (fileButton('File', '${changedPath}')) throw new Error('Collapsed directory still shows descendants'); fileButton('Folder', 'src')?.click(); await new Promise((resolve) => setTimeout(resolve, 250)); const srcState = fileButton('Folder', 'src')?.getAttribute('aria-expanded'); if (!fileButton('File', '${changedPath}')) throw new Error('Expanded directory did not restore descendants; src aria-expanded=' + srcState); return true;`);
+  });
+  await runUserFlowStep(['FE-FILE-05'], 'Search governed files with a clear empty state', async () => {
+    await call(`await h.setInput('input[placeholder="Search files"]', 'does-not-exist'); await h.waitText('No project files match "does-not-exist".', 12000); await h.setInput('input[placeholder="Search files"]', 'auth.ts'); await h.waitText('${changedPath}', 12000); const visibleFiles = Array.from(document.querySelectorAll('button[aria-label^="File "]')).filter((button) => button.getBoundingClientRect().height > 0); if (visibleFiles.length !== 1 || visibleFiles[0].getAttribute('aria-label') !== 'File ${changedPath}') throw new Error('File search did not produce one exact governed match'); await h.setInput('input[placeholder="Search files"]', ''); return true;`);
+  });
+  await runUserFlowStep(['FE-RUN-12', 'FE-A11Y-04'], 'Operate Composer selectors with the keyboard', async () => {
+    await call(`const agent = document.querySelector('button[aria-label="Agent package"]'); if (!agent) throw new Error('Agent picker trigger not found'); agent.focus(); agent.click(); await new Promise((resolve) => setTimeout(resolve, 100)); const agentList = document.querySelector('[role="listbox"][aria-label="Agent package"]'); if (!agentList || agentList.getBoundingClientRect().bottom > agent.getBoundingClientRect().top + 2) throw new Error('Agent picker did not open above Composer'); const initialAgentOptionId = agent.getAttribute('aria-activedescendant'); agent.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 50)); const nextAgentOptionId = agent.getAttribute('aria-activedescendant'); const nextAgentOption = nextAgentOptionId ? document.getElementById(nextAgentOptionId) : null; const nextAgentLabel = nextAgentOption?.querySelector('span.block.truncate')?.textContent?.trim(); if (!nextAgentOptionId || nextAgentOptionId === initialAgentOptionId || !nextAgentLabel) throw new Error('Agent ArrowDown did not change active option: ' + JSON.stringify({ initialAgentOptionId, nextAgentOptionId, options: Array.from(agentList.querySelectorAll('[role="option"]')).map((item) => ({ text: item.textContent, disabled: item.hasAttribute('disabled') })) })); agent.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 100)); if (!agent.textContent?.includes(nextAgentLabel)) throw new Error('Agent keyboard selection did not apply: expected=' + nextAgentLabel + ' actual=' + agent.textContent); agent.click(); await new Promise((resolve) => setTimeout(resolve, 60)); const originalAgentOption = initialAgentOptionId ? document.getElementById(initialAgentOptionId) : null; if (!originalAgentOption) throw new Error('Original Agent option was not restored in listbox'); originalAgentOption.click(); await new Promise((resolve) => setTimeout(resolve, 80)); const reasoning = document.querySelector('button[aria-label="Reasoning effort"]'); if (!reasoning) throw new Error('Reasoning picker trigger not found'); reasoning.focus(); reasoning.click(); await new Promise((resolve) => setTimeout(resolve, 50)); reasoning.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 50)); reasoning.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 80)); if (!reasoning.textContent?.includes('Low')) throw new Error('Reasoning keyboard selection did not apply'); reasoning.click(); await new Promise((resolve) => setTimeout(resolve, 50)); reasoning.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 80)); if (document.querySelector('[role="listbox"][aria-label="Reasoning effort"]')) throw new Error('Reasoning Escape did not close picker'); reasoning.click(); await new Promise((resolve) => setTimeout(resolve, 50)); reasoning.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 50)); reasoning.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 80)); const model = document.querySelector('button[title="Choose model"]'); if (!model) throw new Error('Model picker trigger not found'); model.focus(); model.click(); await new Promise((resolve) => setTimeout(resolve, 120)); const modelDialog = document.querySelector('[role="dialog"][aria-label="Choose model"]'); const search = document.querySelector('input[aria-label="Search models"]'); if (!modelDialog || document.activeElement !== search) throw new Error('Model picker did not focus search'); if (modelDialog.getBoundingClientRect().bottom > model.getBoundingClientRect().top + 2) throw new Error('Compact model picker did not open above Composer'); search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 50)); if (!document.activeElement?.matches('button[data-model-option]')) throw new Error('ArrowDown did not enter model results'); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 100)); if (document.querySelector('[role="dialog"][aria-label="Choose model"]') || document.activeElement !== model) throw new Error('Model Escape did not close and restore focus'); model.click(); await new Promise((resolve) => setTimeout(resolve, 100)); document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); await new Promise((resolve) => setTimeout(resolve, 80)); if (document.querySelector('[role="dialog"][aria-label="Choose model"]')) throw new Error('Outside pointer did not close model picker'); return true;`);
+    if (state.cancelRequests !== 0) throw new Error(`Closing a Composer selector cancelled the active Run. requests=${state.cancelRequests}`);
+  });
+  await runUserFlowStep(['FE-RUN-12', 'FE-A11Y-04'], 'Recover Model search and return focus from settings', async () => {
+    await call(`const model = document.querySelector('button[title="Choose model"]'); if (!model) throw new Error('Model picker trigger not found'); model.focus(); model.click(); await new Promise((resolve) => setTimeout(resolve, 120)); await h.setInput('input[aria-label="Search models"]', 'does-not-exist'); await h.waitText('No models match "does-not-exist".', 12000); const modelDialog = document.querySelector('[role="dialog"][aria-label="Choose model"]'); const clear = Array.from(modelDialog?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Clear search'); if (!clear) throw new Error('Model no-results state did not offer Clear search'); clear.click(); await new Promise((resolve) => setTimeout(resolve, 120)); const search = document.querySelector('input[aria-label="Search models"]'); if (search?.value !== '' || document.activeElement !== search || !document.querySelector('button[data-model-option]')) throw new Error('Clear search did not restore model results and search focus'); const settings = document.querySelector('button[title="Model settings"]'); if (!settings) throw new Error('Model settings action not found'); settings.click(); await new Promise((resolve) => setTimeout(resolve, 160)); if (document.querySelector('[role="dialog"][aria-label="Choose model"]')) throw new Error('Model picker remained behind Model settings'); const settingsDialog = document.querySelector('[role="dialog"][aria-labelledby="model-settings-dialog-title"]'); const close = settingsDialog?.querySelector('button[aria-label="Close model settings"]'); if (!settingsDialog || !close || document.activeElement !== close) throw new Error('Model settings did not open with close-button focus'); close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 140)); if (document.querySelector('[role="dialog"][aria-labelledby="model-settings-dialog-title"]') || document.activeElement !== model) throw new Error('Model settings Escape did not close and restore Model trigger focus'); return true;`);
+    if (state.cancelRequests !== 0) throw new Error(`Model settings interaction cancelled the active Run. requests=${state.cancelRequests}`);
+  });
+  await runUserFlowStep(['FE-A11Y-03'], 'Navigate and dismiss the Session menu with the keyboard', async () => {
+    await call(`const trigger = document.querySelector('button[title="Switch session"]'); if (!trigger) throw new Error('Session menu trigger not found'); trigger.focus(); trigger.click(); await new Promise((resolve) => setTimeout(resolve, 120)); const menu = document.querySelector('[role="menu"][aria-label="Sessions"]'); if (!menu) throw new Error('Session menu did not open'); const first = menu.querySelector('button:not([disabled])'); if (!first || document.activeElement !== first) throw new Error('Session menu did not focus its first item'); first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 50)); if (document.activeElement === first || document.activeElement?.getAttribute('role') !== 'menuitem') throw new Error('ArrowDown did not move Session menu focus'); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 120)); if (document.querySelector('[role="menu"][aria-label="Sessions"]')) throw new Error('Escape did not close Session menu'); if (document.activeElement !== trigger) throw new Error('Session menu did not restore trigger focus'); trigger.click(); await new Promise((resolve) => setTimeout(resolve, 100)); if (!document.querySelector('[role="menu"][aria-label="Sessions"]')) throw new Error('Session menu did not reopen'); document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); await new Promise((resolve) => setTimeout(resolve, 100)); if (document.querySelector('[role="menu"][aria-label="Sessions"]')) throw new Error('Outside pointer did not close Session menu'); return true;`);
+    if (state.cancelRequests !== 0) throw new Error(`Closing Session menu cancelled the active Run. requests=${state.cancelRequests}`);
+  });
+  await runUserFlowStep(['FE-VIS-01', 'FE-A11Y-01'], 'Use searchable Command Palette with modal focus management', async () => {
+    await call(`const trigger = document.querySelector('button[title="Open command palette"]'); if (!trigger) throw new Error('Command Palette trigger not found'); trigger.focus(); trigger.click(); await h.waitText('Open Doctor', 12000); const dialog = document.querySelector('[role="dialog"][aria-label="Command Palette"]'); const search = document.querySelector('input[aria-label="Search commands"]'); if (!dialog || document.activeElement !== search) throw new Error('Command Palette did not move focus to search'); const focusable = Array.from(dialog.querySelectorAll('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')); const first = focusable[0]; const last = focusable[focusable.length - 1]; last.focus(); last.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 80)); if (document.activeElement !== first) throw new Error('Command Palette did not trap Tab at its boundary'); search.focus(); search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 120)); if (document.querySelector('[role="dialog"][aria-label="Command Palette"]')) throw new Error('Escape did not close Command Palette'); if (document.activeElement !== trigger) throw new Error('Command Palette did not restore trigger focus'); trigger.click(); await h.waitText('Open Doctor', 12000); await h.setInput('input[aria-label="Search commands"]', 'doctor'); await h.clickText('Open Doctor'); await h.waitText('Runtime checks', 12000); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })); await h.waitText('Show Sessions', 12000); await h.setInput('input[aria-label="Search commands"]', 'sessions'); await h.clickText('Show Sessions'); await h.waitText('New Session', 12000); return true;`);
+  });
+  await runUserFlowStep(['FE-VIS-06', 'FE-A11Y-01'], 'Collapse and restore the left sidebar without losing Conversation space', async () => {
+    await call(`const nav = document.querySelector('nav[aria-label="Workbench activities"]'); const sidebar = nav?.parentElement; const workbenchContent = sidebar?.nextElementSibling; const toggle = document.querySelector('button[aria-label="Hide left sidebar"]'); if (!nav || !sidebar || !workbenchContent || !toggle) throw new Error('Visible left-sidebar control was not available'); const sidebarWidth = sidebar.getBoundingClientRect().width; const widthBefore = workbenchContent.getBoundingClientRect().width; if (sidebarWidth < 250 || toggle.getAttribute('aria-pressed') !== 'true') throw new Error('Initial sidebar state was not reflected semantically: ' + JSON.stringify({ sidebarWidth, pressed: toggle.getAttribute('aria-pressed') })); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 120)); if (document.querySelector('nav[aria-label="Workbench activities"]')) throw new Error('Ctrl+B did not collapse the left sidebar'); const show = document.querySelector('button[aria-label="Show left sidebar"]'); const widthAfter = workbenchContent.getBoundingClientRect().width; if (!show || show.getAttribute('aria-pressed') !== 'false' || widthAfter < widthBefore + sidebarWidth - 2 || localStorage.getItem('waggle.desktop.sidebarCollapsed') !== '1') throw new Error('Collapsed sidebar did not persist or return its width to Conversation: ' + JSON.stringify({ widthBefore, widthAfter, sidebarWidth, pressed: show?.getAttribute('aria-pressed'), stored: localStorage.getItem('waggle.desktop.sidebarCollapsed') })); return true;`);
+    state.rendererReloads += 1;
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await call(`await h.waitText('Connected', 20000); const show = document.querySelector('button[aria-label="Show left sidebar"]'); if (document.querySelector('nav[aria-label="Workbench activities"]') || !show || show.getAttribute('aria-pressed') !== 'false' || localStorage.getItem('waggle.desktop.sidebarCollapsed') !== '1') throw new Error('Collapsed sidebar preference did not survive reload'); show.click(); await new Promise((resolve) => setTimeout(resolve, 120)); const restored = document.querySelector('nav[aria-label="Workbench activities"]'); const hide = document.querySelector('button[aria-label="Hide left sidebar"]'); if (!restored || !hide || hide.getAttribute('aria-pressed') !== 'true' || localStorage.getItem('waggle.desktop.sidebarCollapsed') !== '0') throw new Error('Left sidebar did not restore or clear its collapsed preference'); return true;`);
+  });
+  await runUserFlowStep(['FE-A11Y-05'], 'Keep dense toolbar and status actions easy to target', async () => {
+    await call(`const toolbarSelectors = ['button[title="Connection & Runtime"]', 'button[aria-label="Developer Mode"]', 'button[aria-label="Diagnostics"]', 'button[aria-label="Hide left sidebar"]', 'button[aria-label="Show Inspector"]', 'a[aria-label="Settings"]', 'a[aria-label="Project settings"]', 'button[aria-label="Refresh workbench"]']; for (const selector of toolbarSelectors) { const element = document.querySelector(selector); const rect = element?.getBoundingClientRect(); if (!element || !rect || rect.width < 28 || rect.height < 28) throw new Error('Dense action target is smaller than 28px: ' + JSON.stringify({ selector, width: rect?.width, height: rect?.height })); } for (const title of ['Connection & Runtime diagnostics', 'Event transport diagnostics']) { const element = document.querySelector('button[title="' + title + '"]'); const rect = element?.getBoundingClientRect(); if (!element || !rect || rect.height < 24) throw new Error('Status action target is smaller than 24px: ' + JSON.stringify({ title, height: rect?.height })); } return true;`);
+  });
+  await runUserFlowStep(['FE-A11Y-06'], 'Keep visible small text readable across Workbench surfaces', async () => {
+    await call(`const parseColor = (value) => { const parts = value.match(/[0-9.]+/g)?.map(Number) ?? []; return parts.length >= 3 ? { r: parts[0], g: parts[1], b: parts[2], a: parts[3] ?? 1 } : null; }; const luminance = (color) => { const convert = (channel) => { const value = channel / 255; return value <= 0.03928 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4); }; return 0.2126 * convert(color.r) + 0.7152 * convert(color.g) + 0.0722 * convert(color.b); }; const contrast = (foreground, background) => { const first = luminance(foreground); const second = luminance(background); return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05); }; const opaqueBackground = (element) => { for (let current = element; current; current = current.parentElement) { const color = parseColor(getComputedStyle(current).backgroundColor); if (color && color.a >= 0.95) return color; } return { r: 0, g: 0, b: 0, a: 1 }; }; const violations = []; for (const element of document.querySelectorAll('body *')) { const text = element.childElementCount === 0 ? element.textContent?.trim() : ''; const rect = element.getBoundingClientRect(); const style = getComputedStyle(element); if (!text || text.length > 120 || rect.width < 1 || rect.height < 1 || style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) < 0.9 || element.closest('[disabled],[aria-disabled="true"]')) continue; const foreground = parseColor(style.color); if (!foreground || foreground.a < 0.95) continue; const fontSize = Number.parseFloat(style.fontSize); const fontWeight = Number.parseInt(style.fontWeight, 10) || 400; const required = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700) ? 3 : 4.5; const ratio = contrast(foreground, opaqueBackground(element)); if (ratio + 0.01 < required) violations.push({ text: text.slice(0, 60), ratio: Number(ratio.toFixed(2)), required, color: style.color, background: getComputedStyle(element.parentElement ?? document.body).backgroundColor }); } if (violations.length > 0) throw new Error('Visible Workbench text failed contrast: ' + JSON.stringify(violations.slice(0, 12))); return true;`);
+  });
+  await runUserFlowStep(['FE-A11Y-07'], 'Keep high-frequency task controls comfortably targetable', async () => {
+    await call(`await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Sessions"]'); const selectors = ['a[title="Open start window"]', 'input[aria-label="Search sessions"]', 'button[aria-label="Agent package"]', 'button[aria-label="Choose model"]', 'button[aria-label="Reasoning effort"]']; for (const selector of selectors) { const element = document.querySelector(selector); const rect = element?.getBoundingClientRect(); const minimum = selector.includes('Open start window') || selector.includes('Search sessions') ? 32 : 28; if (!element || !rect || rect.height < minimum) throw new Error('High-frequency control is too short: ' + JSON.stringify({ selector, minimum, width: rect?.width, height: rect?.height })); } const composerAction = document.querySelector('button[title="Stop current response"], button[title="Send message"], button[title="Start task"]'); const composerRect = composerAction?.getBoundingClientRect(); if (!composerAction || !composerRect || composerRect.width < 32 || composerRect.height < 32) throw new Error('Composer action target is smaller than 32px: ' + JSON.stringify({ width: composerRect?.width, height: composerRect?.height })); await h.setInput('input[aria-label="Search sessions"]', 'Harness'); const clear = document.querySelector('button[aria-label="Clear search"]'); const clearRect = clear?.getBoundingClientRect(); if (!clear || !clearRect || clearRect.width < 28 || clearRect.height < 28) throw new Error('Search clear target is smaller than 28px: ' + JSON.stringify({ width: clearRect?.width, height: clearRect?.height })); clear.click(); return true;`);
+  });
+  await runUserFlowStep(['FE-VIS-03', 'FE-VIS-07'], 'Keep context and Conversation usable at the minimum window width', async () => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1027, height: 638, deviceScaleFactor: 1, mobile: false });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await call(`const inspector = document.querySelector('[data-workbench-inspector-mode]'); if (inspector) throw new Error('Compact Workbench did not initially collapse Inspector'); const command = document.querySelector('button[aria-label="Open command palette"]'); const projectLabel = document.querySelector('a[href="#/start"] span.truncate'); if (!command || command.getBoundingClientRect().width > 40) throw new Error('Compact command entry did not reduce to an icon: ' + command?.getBoundingClientRect().width); if (!projectLabel || projectLabel.textContent?.trim() !== 'Harness Project' || projectLabel.scrollWidth > projectLabel.clientWidth + 1) throw new Error('Compact top bar obscured Project context: ' + JSON.stringify({ text: projectLabel?.textContent, clientWidth: projectLabel?.clientWidth, scrollWidth: projectLabel?.scrollWidth })); const textarea = document.querySelector('textarea'); const widthBefore = textarea?.getBoundingClientRect().width ?? 0; if (widthBefore < 500) throw new Error('Compact Conversation remained too narrow: ' + widthBefore); await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Changes"]'); await h.waitText('100 changes', 12000); const change = document.querySelector('button[aria-label="Change ${changedPath}"]'); if (!change) throw new Error('Compact Changes row not found'); change.click(); await new Promise((resolve) => setTimeout(resolve, 150)); const overlay = document.querySelector('[data-workbench-inspector-mode="overlay"]'); if (!overlay) throw new Error('Explicit compact detail action did not open overlay Inspector'); const widthAfter = document.querySelector('textarea')?.getBoundingClientRect().width ?? 0; if (Math.abs(widthAfter - widthBefore) > 2) throw new Error('Overlay Inspector reflowed Conversation: ' + JSON.stringify({ widthBefore, widthAfter })); const close = overlay.querySelector('button[aria-label="Close Inspector"]'); if (!close) throw new Error('Compact Inspector close button not found'); close.click(); await new Promise((resolve) => setTimeout(resolve, 100)); if (document.querySelector('[data-workbench-inspector-mode]')) throw new Error('Compact Inspector did not close'); return true;`);
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  });
+  await runUserFlowStep(['FE-CHG-01', 'FE-FILE-01', 'FE-CHG-04', 'FE-PERF-02'], 'Search and select within 100 changed files', async () => {
+    await call(`await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Changes"]'); await h.waitText('100 changes', 12000); await h.setInput('input[placeholder="Search changes"]', 'module-099.ts'); await h.waitText('src/generated/module-099.ts', 12000); const visibleChangeButtons = Array.from(document.querySelectorAll('button[aria-label^="Change "]')).filter((button) => button.getBoundingClientRect().height > 0); if (visibleChangeButtons.length !== 1) throw new Error('Expected one filtered changed file, found ' + visibleChangeButtons.length); visibleChangeButtons[0].click(); await h.waitText('Copy path', 12000); if (visibleChangeButtons[0].getAttribute('aria-current') !== 'true') throw new Error('Selected changed file has no semantic selected state'); return true;`);
+  });
+  if (state.requestLog.some((entry) => entry.method === 'GET' && entry.pathname === `/waggle/v1/runs/${runId}/tool-calls`)) {
+    throw new Error('Normal Conversation or Changes requested the raw ToolCall list before Developer Mode.');
+  }
+  await runUserFlowStep(['FE-DEV-02', 'FE-DEV-03', 'FE-DEV-04', 'FE-DEV-05', 'FE-SEC-08'], 'Enable Developer Mode without turning Conversation into an event log', async () => {
+    await call(`await h.clickSelector('button[title="Developer Mode"]'); await h.waitText('Permissions & Scope', 12000); const conversation = document.querySelector('[data-conversation-content]'); if (conversation?.textContent?.includes('developer evidence event')) throw new Error('Developer event leaked into Conversation after enabling Developer Mode'); let copied = ''; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (value) => { copied = value; } } }); const copyIds = document.querySelector('button[title="Copy selected identifiers"]'); if (!copyIds) throw new Error('Developer identifier copy action is unavailable'); copyIds.click(); await new Promise((resolve) => setTimeout(resolve, 100)); if (!copied.includes('projectId=project_harness_1') || !copied.includes('runId=run_harness_1') || !copied.includes('diffId=diff_harness_patch')) throw new Error('Developer identifiers were incomplete or unlabeled: ' + copied); if (copyIds.getAttribute('aria-label') !== 'Identifiers copied') throw new Error('Identifier copy did not expose feedback'); await h.clickText('Permissions & Scope'); await h.waitText('RUNPERMISSIONBOUNDARY', 12000); return true;`);
+  });
+  await runUserFlowStep(['FE-PERF-03'], 'Keep large Activity and Raw developer payloads bounded', async () => {
+    await call(`await h.clickText('Activity Log'); const deadline = Date.now() + 12000; let reveal; while (Date.now() < deadline) { reveal = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.startsWith('Show 100 earlier events')); if (reveal) break; await new Promise((resolve) => setTimeout(resolve, 80)); } const hidden = Number.parseInt(reveal?.textContent?.match(/([0-9]+) hidden/)?.[1] ?? '0', 10); if (!reveal || hidden < 899) throw new Error('Large Activity fixture was not bounded as expected: ' + reveal?.textContent); const activityRows = document.querySelectorAll('div[style*="content-visibility"]'); if (activityRows.length > 100) throw new Error('Activity Log mounted too many rows: ' + activityRows.length); await h.clickText('Raw'); await h.waitText('Screen preview is bounded for responsiveness', 12000); const rawPreview = document.querySelector('pre[aria-label="Bounded raw developer preview"]'); if (!rawPreview) throw new Error('Bounded raw preview not found'); if ((rawPreview.textContent?.length ?? 0) > 120100) throw new Error('Raw preview exceeded display budget: ' + rawPreview.textContent.length); return true;`);
+  });
+  await runUserFlowStep(['FE-RUN-04', 'FE-A11Y-01'], 'Recover when stopping the active Run is rejected', async () => {
+    state.failNextCancel = true;
+    await call(`
+      const draft = 'Keep this draft while Stop is retried';
+      await h.setTextarea(draft);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await h.waitText('HARNESS_CANCEL_REJECTED', 12000);
+      await h.waitText('The task may still be running.', 12000);
+      const alert = document.querySelector('[role="alert"]');
+      const stop = document.querySelector('button[title="Stop current response"]');
+      if (!alert?.textContent?.includes('Could not stop the current task.')) throw new Error('Stop rejection did not expose a structured error');
+      if (!alert.textContent?.includes('Retry Stop or open Diagnostics')) throw new Error('Stop rejection did not offer recovery guidance');
+      if (!stop || stop.disabled) throw new Error('Stop rejection did not restore the retry action');
+      if (document.querySelector('textarea')?.value !== draft) throw new Error('Stop rejection discarded the follow-up draft');
+      return true;
+    `);
+    if (state.cancelRequests !== 1) throw new Error(`Concurrent Escape presses sent duplicate cancel requests. requests=${state.cancelRequests}`);
+    await call(`
+      const stop = document.querySelector('button[title="Stop current response"]');
+      stop?.click();
+      stop?.click();
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      if (document.querySelector('[role="alert"]')?.textContent?.includes('HARNESS_CANCEL_REJECTED')) throw new Error('Successful Stop retry left the previous error visible');
+      if (document.querySelector('textarea')?.value !== 'Keep this draft while Stop is retried') throw new Error('Successful Stop retry discarded the follow-up draft');
+      return true;
+    `);
+    if (state.cancelRequests !== 2) throw new Error(`Stop retry was missing or duplicated. requests=${state.cancelRequests}`);
+  });
+  await runUserFlowStep(['FE-VIS-04'], 'Keep idle Status Bar states non-interactive', async () => {
+    await call(`const noAction = document.querySelector('[aria-label="No action required"]'); const noWarnings = document.querySelector('[aria-label="No warnings"]'); if (!noAction || noAction.tagName !== 'DIV' || noAction.closest('button')) throw new Error('Idle action state is still interactive'); if (!noWarnings || noWarnings.tagName !== 'DIV' || noWarnings.closest('button')) throw new Error('Idle warning state is still interactive'); const developerMode = document.querySelector('button[title="Exit Developer Mode"]'); if (!developerMode) throw new Error('Developer Mode status is not actionable'); developerMode.click(); await new Promise((resolve) => setTimeout(resolve, 100)); if (document.querySelector('button[title="Exit Developer Mode"]')) throw new Error('Developer Mode status did not exit the mode'); const transport = document.querySelector('button[title="Event transport diagnostics"]'); if (!transport) throw new Error('Event transport status has no action'); transport.click(); await h.waitText('Connection & Runtime', 12000); const dialog = document.querySelector('[role="dialog"][aria-labelledby="drawer-connection-runtime"]'); if (!dialog) throw new Error('Transport status did not open diagnostics'); dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 120)); return true;`);
   });
   await runUserFlowStep(['FE-SET-02'], 'Open Connection and Runtime diagnostics', async () => {
-    await call(`await h.clickSelector('button[title="Diagnostics"]'); await h.waitText('Connection & Runtime', 12000); await h.waitText('Harness provider surface', 12000).catch(() => true); return true;`);
+    await call(`const trigger = document.querySelector('button[title="Diagnostics"]'); if (!trigger) throw new Error('Diagnostics trigger not found'); trigger.focus(); trigger.click(); await h.waitText('Connection & Runtime', 12000); await h.waitText('ProjectTemplate recipes', 12000); const dialog = document.querySelector('[role="dialog"][aria-labelledby="drawer-connection-runtime"]'); if (!dialog || !dialog.contains(document.activeElement)) throw new Error('Diagnostics drawer did not contain focus'); let copied = ''; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (value) => { copied = value; } } }); const copy = dialog.querySelector('button[title="Copy diagnostics"]'); if (!copy || copy.getAttribute('aria-label') !== 'Copy diagnostics') throw new Error('Safe diagnostics copy action is unavailable'); copy.click(); await h.waitText('Copied', 2000); const report = JSON.parse(copied); if (report.schemaVersion !== 'waggle.desktop.diagnostics.v1') throw new Error('Diagnostics report schema is missing'); if (report.connection?.url !== '${baseUrl}/') throw new Error('Diagnostics report did not preserve the safe Control Plane URL: ' + report.connection?.url); if (report.eventPreference !== 'auto') throw new Error('Diagnostics report did not include the live-update preference'); if (copied.includes('HARNESS_DIAGNOSTIC_SECRET') || copied.includes('HARNESS_BEARER_SECRET')) throw new Error('Diagnostics report leaked a secret'); if (!copied.includes('[redacted]')) throw new Error('Diagnostics report did not record redaction'); dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 120)); if (document.querySelector('[role="dialog"][aria-labelledby="drawer-connection-runtime"]')) throw new Error('Escape did not close Diagnostics drawer'); if (document.activeElement !== trigger) throw new Error('Diagnostics drawer did not restore trigger focus'); return true;`);
   });
-  await runUserFlowStep(['FE-SET-05', 'FE-SEC-03'], 'Open Settings and verify credential behavior', async () => {
-    await call(`await h.clickSelector('a[title="Settings"]'); await h.waitText('Reference Client Configuration', 12000); await h.waitText('MODELS & PROVIDERS', 12000); await h.waitText('run-scoped credentials', 12000); return true;`);
+  await runUserFlowStep(['FE-PRJ-03', 'FE-DEV-01', 'FE-DEV-02', 'FE-A11Y-01'], 'Keep Project settings task-oriented and archive-safe', async () => {
+    const projectArchiveRequestsBefore = state.projectArchiveRequests;
+    await call(`
+      location.hash = '#/workbench/${projectId}/settings';
+      await h.waitText('Project settings', 12000);
+      await h.waitText('Workspace access', 12000);
+      await h.waitText(${JSON.stringify(root)}, 12000);
+      const page = document.querySelector('[data-project-settings-page]');
+      if (!page) throw new Error('Project settings root is unavailable');
+      const ordinaryText = page.textContent ?? '';
+      for (const internalTerm of ['Typeless Project', 'RunProviderSurface', 'CapabilityBinding', 'process_local']) {
+        if (ordinaryText.includes(internalTerm)) throw new Error('Ordinary Project settings leaked an implementation term: ' + internalTerm);
+      }
+      const archive = Array.from(page.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Archive project');
+      if (!archive) throw new Error('Project archive action is unavailable in Project settings');
+      archive.focus();
+      archive.click();
+      await h.waitText('The project will leave your active list', 12000);
+      const dialog = document.querySelector('[role="dialog"][aria-labelledby="project-archive-dialog-title"]');
+      const cancel = Array.from(dialog?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Cancel');
+      if (!dialog || document.activeElement !== cancel) throw new Error('Project settings archive dialog did not focus Cancel');
+      cancel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      if (document.querySelector('[role="dialog"][aria-labelledby="project-archive-dialog-title"]') || document.activeElement !== archive) throw new Error('Project settings archive dialog did not restore focus');
+      const developerToggle = document.querySelector('button[title="Developer Mode"]');
+      if (!developerToggle) throw new Error('Developer Mode control is unavailable on Project settings');
+      developerToggle.click();
+      await h.waitText('Advanced project details', 12000);
+      if (!page.textContent?.includes('Run-scoped boundary with staged file writes')) throw new Error('Developer project details did not appear');
+      const exitDeveloperMode = document.querySelector('button[title="Exit Developer Mode"]');
+      if (!exitDeveloperMode) throw new Error('Developer Mode did not expose an exit action');
+      exitDeveloperMode.click();
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      if (page.textContent?.includes('Advanced project details')) throw new Error('Advanced project details remained visible after leaving Developer Mode');
+      return true;
+    `);
+    if (state.projectArchiveRequests !== projectArchiveRequestsBefore) throw new Error(`Cancelling Project settings archive sent a request. before=${projectArchiveRequestsBefore} after=${state.projectArchiveRequests}`);
+  });
+  await runUserFlowStep(['FE-SET-05', 'FE-SEC-03', 'FE-SEC-06', 'FE-PERF-04'], 'Open lazy Settings route and verify credential behavior', async () => {
+    await call(`
+      await h.clickSelector('a[title="Settings"]');
+      await h.waitText('Desktop settings', 12000);
+      await h.waitText('Selected for new runs', 12000);
+      const settings = document.querySelector('[data-settings-page]');
+      if (!settings) throw new Error('Settings page root is unavailable');
+      const ordinaryText = settings.textContent ?? '';
+      for (const internalTerm of ['SDK over HTTP/SSE', 'P1 / not implemented', 'ProviderAvailability', 'RunPermissionBoundary', 'process_local']) {
+        if (ordinaryText.includes(internalTerm)) throw new Error('Ordinary Settings leaked an implementation term: ' + internalTerm);
+      }
+      const developerSwitch = settings.querySelector('button[role="switch"][aria-label="Developer Mode"]');
+      if (!developerSwitch || developerSwitch.getAttribute('aria-checked') !== 'false') throw new Error('Developer Mode switch did not default off');
+      developerSwitch.click();
+      await h.waitText('Advanced runtime', 12000);
+      await h.waitText('Local folder boundary', 12000);
+      await h.waitText('Product integrations', 12000);
+      if (developerSwitch.getAttribute('aria-checked') !== 'true') throw new Error('Developer Mode switch did not expose its checked state');
+      developerSwitch.click();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (settings.textContent?.includes('Advanced runtime')) throw new Error('Advanced runtime remained visible after disabling Developer Mode');
+      const transport = document.querySelector('[role="group"][aria-label="Live update transport"]');
+      const polling = Array.from(transport?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Polling only');
+      const automatic = Array.from(transport?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Automatic');
+      if (!polling || !automatic || automatic.getAttribute('aria-pressed') !== 'true') throw new Error('Live-update preference did not default to Automatic');
+      polling.click();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (polling.getAttribute('aria-pressed') !== 'true' || localStorage.getItem('waggle.desktop.eventPreference') !== 'polling') throw new Error('Polling-only preference did not apply or persist');
+      automatic.click();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (automatic.getAttribute('aria-pressed') !== 'true' || localStorage.getItem('waggle.desktop.eventPreference') !== 'auto') throw new Error('Automatic live-update preference did not restore');
+      return true;
+    `);
+  });
+  await runUserFlowStep(['FE-CHAT-07', 'FE-A11Y-01'], 'Expose a failed task start and open Diagnostics without losing the draft', async () => {
+    await call(`
+      location.hash = '#/workbench/${projectId}/session/${state.currentSessionId}?runId=${runId}';
+      await h.waitText('Waiting for your approval', 12000);
+      await h.clickSelector('button[title="Open command palette"]');
+      await h.waitText('Open Doctor', 12000);
+      await h.clickText('New Session');
+      await h.waitText('New Session', 12000);
+      if (!location.href.includes('/workbench/${projectId}?draft=1')) throw new Error('New Session did not enter explicit draft mode: ' + location.href);
+      if (!document.querySelector('button[title="Start task"]') || document.querySelector('button[title="Stop current response"]')) throw new Error('New Session did not expose the empty task Composer');
+      const draft = 'Trigger a transparent run setup failure';
+      await h.setTextarea(draft);
+      await h.clickSelector('button[title="Start task"]');
+      await h.waitText('Control Plane request failed: 500 Internal Server Error', 12000);
+      await h.waitText('Run setup failed on the Control Plane.', 12000);
+      await h.waitText('Task was not started.', 12000);
+      await h.waitText('Open Diagnostics or check Control Plane logs.', 12000);
+      const alert = document.querySelector('[role="alert"]');
+      if (!alert || !alert.textContent?.includes('HARNESS_RUN_SETUP_FAILURE')) throw new Error('Run setup failure did not expose the real backend error: ' + alert?.textContent);
+      if (document.querySelectorAll('[role="alert"]').length !== 1) throw new Error('Run setup failure produced duplicate alerts');
+      const textarea = document.querySelector('textarea');
+      if (textarea?.value !== draft) throw new Error('Failed task start discarded the user draft: ' + textarea?.value);
+      if (document.querySelector('[data-conversation-content]')) throw new Error('Failed task start created a fake Conversation');
+      const diagnostics = Array.from(alert.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Diagnostics');
+      if (!diagnostics || diagnostics.disabled) throw new Error('Run setup failure did not offer Diagnostics');
+      diagnostics.focus();
+      diagnostics.click();
+      await h.waitText('Connection & Runtime', 12000);
+      const dialog = document.querySelector('[role="dialog"][aria-labelledby="drawer-connection-runtime"]');
+      if (!dialog || !dialog.contains(document.activeElement)) throw new Error('Error recovery Diagnostics did not contain focus');
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      if (document.querySelector('[role="dialog"][aria-labelledby="drawer-connection-runtime"]')) throw new Error('Escape did not close error recovery Diagnostics');
+      if (document.activeElement !== diagnostics) throw new Error('Error recovery Diagnostics did not restore trigger focus');
+      return true;
+    `);
+    if (state.failedSessionRunRequests < 1) throw new Error('Expected the injected failed Session Run request.');
+    const failedRequests = state.sessionRunRequests.filter((request) => request?.input?.task === 'Trigger a transparent run setup failure');
+    const idempotencyKeys = new Set(failedRequests.map((request) => request?.runOptions?.idempotencyKey).filter(Boolean));
+    if (failedRequests.length !== state.failedSessionRunRequests || idempotencyKeys.size !== 1) {
+      throw new Error(`Run setup retries did not preserve one idempotency key. failed=${state.failedSessionRunRequests} matching=${failedRequests.length} keys=${idempotencyKeys.size}`);
+    }
+  });
+  await runUserFlowStep(['FE-RUN-07', 'FE-A11Y-01', 'FE-SEC-03'], 'Block a task when the configured model credential is missing', async () => {
+    const runRequestsBefore = state.sessionRunRequests.length;
+    await writeHarnessMissingCredentialModelConfig(configHome);
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await call(`
+      await h.waitText('Connected', 20000);
+      await h.waitText('No-key model', 12000);
+      const draft = 'Keep this draft while I reconnect the configured model';
+      await h.setTextarea(draft);
+      const trigger = document.querySelector('button[title="Choose or connect a model"]');
+      if (!trigger || trigger.disabled) throw new Error('Missing credential did not expose a model recovery action');
+      trigger.focus();
+      trigger.click();
+      await h.waitText('Model provider settings', 12000);
+      await h.waitText('Choose or connect a model before starting this task.', 12000);
+      const alert = document.querySelector('[role="alert"]');
+      const dialog = document.querySelector('[role="dialog"][aria-labelledby="model-provider-dialog-title"]');
+      const providerInput = dialog?.querySelector('input');
+      if (!alert || !dialog || document.activeElement !== providerInput) throw new Error('Missing-model recovery did not expose an accessible alert and focused settings dialog');
+      if (document.querySelector('textarea')?.value !== draft) throw new Error('Missing-model recovery discarded the user draft');
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      if (document.querySelector('[role="dialog"][aria-labelledby="model-provider-dialog-title"]')) throw new Error('Escape did not close model provider settings');
+      if (document.activeElement !== trigger) throw new Error('Model provider settings did not restore the recovery trigger focus');
+      return true;
+    `);
+    if (state.sessionRunRequests.length !== runRequestsBefore) throw new Error('Missing model credential still submitted a Session Run request.');
+    await writeHarnessWaggleModelConfig(configHome, dataHome);
+  });
+  await runUserFlowStep(['FE-CON-03', 'FE-CON-05', 'FE-A11Y-01', 'FE-SEC-03'], 'Recover from an unauthorized Control Plane connection without fake success', async () => {
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await call(`
+      await h.waitText('Connected', 20000);
+      const connection = document.querySelector('button[title="Connection & Runtime"]');
+      if (!connection) throw new Error('Connected state did not expose Connection & Runtime');
+      connection.focus();
+      connection.click();
+      await h.waitText('Connection & Runtime', 12000);
+      const edit = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Edit connection');
+      if (!edit) throw new Error('Diagnostics did not expose Edit connection');
+      edit.click();
+      await h.waitText('Connect to Waggle Control Plane', 12000);
+      const dialog = document.querySelector('[role="dialog"][aria-labelledby="control-plane-dialog-title"]');
+      const urlInput = dialog?.querySelector('input:not([type="password"])');
+      if (!dialog || !urlInput || document.activeElement !== urlInput) throw new Error('Connection editor did not focus the server URL');
+      if (urlInput.value !== '${baseUrl}') throw new Error('Connection editor did not preserve the current URL: ' + urlInput.value);
+      return true;
+    `);
+    state.failBootstrapRequests = true;
+    await call(`
+      const dialog = document.querySelector('[role="dialog"][aria-labelledby="control-plane-dialog-title"]');
+      const connect = Array.from(dialog?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Save and Connect');
+      if (!connect) throw new Error('Connection editor did not expose Save and Connect');
+      connect.click();
+      await h.waitText('HARNESS_CONTROL_PLANE_UNAUTHORIZED', 20000);
+      const alert = dialog.querySelector('[role="alert"]');
+      const urlInput = dialog.querySelector('input:not([type="password"])');
+      if (!alert?.textContent?.includes('401') || !alert.textContent.includes('HARNESS_CONTROL_PLANE_UNAUTHORIZED')) throw new Error('Connection failure did not expose the real 401 response: ' + alert?.textContent);
+      if (urlInput?.value !== '${baseUrl}') throw new Error('Failed connection discarded the server URL: ' + urlInput?.value);
+      if (!Array.from(dialog.querySelectorAll('button')).some((button) => button.textContent?.trim() === 'Diagnostics')) throw new Error('Failed connection did not preserve the Diagnostics recovery path');
+      if (!Array.from(dialog.querySelectorAll('button')).some((button) => button.textContent?.trim() === 'Save and Connect')) throw new Error('Failed connection did not preserve the retry action');
+      const headerStatus = document.querySelector('button[title="Connect Control Plane"]');
+      if (!headerStatus || headerStatus.textContent?.includes('Connected')) throw new Error('Failed connection produced a fake connected state');
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      if (document.querySelector('[role="dialog"][aria-labelledby="control-plane-dialog-title"]')) throw new Error('Escape did not close the failed connection editor');
+      location.hash = '#/workbench/${projectId}/session/${state.currentSessionId}?runId=${runId}';
+      await h.waitText('Unable to connect to this Workbench', 12000);
+      if (!location.hash.includes('/workbench/${projectId}/session/${state.currentSessionId}')) throw new Error('Offline recovery displaced the deep Session route: ' + location.hash);
+      if (document.body.innerText.includes('Demo data')) throw new Error('A real connection failure was mislabeled as Demo data');
+      if (!document.body.innerText.includes('Control Plane unavailable')) throw new Error('Offline status did not identify the unavailable Control Plane');
+      const retry = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Retry connection');
+      const startWindow = Array.from(document.querySelectorAll('a')).find((link) => link.textContent?.trim() === 'Open Start Window');
+      if (!retry || !startWindow) throw new Error('Workbench recovery did not expose retry and Start Window actions');
+      retry.focus();
+      return true;
+    `);
+    state.failBootstrapRequests = false;
+    await call(`
+      const routeBeforeRetry = location.hash;
+      const retry = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Retry connection');
+      if (!retry || document.activeElement !== retry) throw new Error('Workbench recovery retry action was not focused');
+      retry.click();
+      await h.waitText('Connected', 20000);
+      await h.waitText('Waiting for your approval', 20000);
+      if (location.hash !== routeBeforeRetry) throw new Error('Successful retry changed the preserved Session route: ' + location.hash);
+      if (document.body.innerText.includes('Unable to connect to this Workbench')) throw new Error('Successful retry left the recovery page visible');
+      if (document.body.innerText.includes('Demo data')) throw new Error('Successful retry retained fixture labeling');
+      return true;
+    `);
+    if (state.bootstrapFailureRequests < 1) throw new Error('Expected at least one injected bootstrap authorization failure.');
+  });
+  await runUserFlowStep(['FE-FILE-03', 'FE-A11Y-01'], 'Recover governed Files after a policy denial', async () => {
+    const requestsBefore = state.projectFileListRequests;
+    state.denyProjectFiles = true;
+    await call(`
+      location.hash = '#/workbench/${projectId}/session/${state.currentSessionId}?runId=${runId}';
+      await h.waitText('Waiting for your approval', 12000);
+      const files = document.querySelector('nav[aria-label="Workbench activities"] button[aria-label="Files"]');
+      files?.click();
+      const refresh = document.querySelector('button[aria-label="Refresh workbench"]');
+      refresh?.click();
+      await h.waitText('HARNESS_WORKSPACE_FILES_DENIED', 12000);
+      const denied = Array.from(document.querySelectorAll('[role="status"]')).find((element) => element.textContent?.includes('HARNESS_WORKSPACE_FILES_DENIED'));
+      if (!denied?.textContent?.includes('File access denied')) throw new Error('Denied Files did not render an explicit policy state');
+      if (!Array.from(denied.querySelectorAll('button')).some((button) => button.textContent?.trim() === 'Retry files')) throw new Error('Denied Files did not expose an in-place retry');
+      if (!Array.from(denied.querySelectorAll('button')).some((button) => button.textContent?.trim() === 'Diagnostics')) throw new Error('Denied Files did not expose Diagnostics');
+      if (document.querySelector('button[aria-label="File README.md"]')) throw new Error('Denied Files retained a stale governed file list');
+      if (!location.href.includes('/session/${state.currentSessionId}')) throw new Error('File denial displaced the active Session route');
+      return true;
+    `);
+    if (state.projectFileListRequests <= requestsBefore) throw new Error('Denied Files flow did not call the governed file-list endpoint.');
+    state.denyProjectFiles = false;
+    await call(`
+      const denied = Array.from(document.querySelectorAll('[role="status"]')).find((element) => element.textContent?.includes('HARNESS_WORKSPACE_FILES_DENIED'));
+      const retry = Array.from(denied?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Retry files');
+      retry?.click();
+      await h.waitText('README.md', 12000);
+      if (Array.from(document.querySelectorAll('[role="status"]')).some((element) => element.textContent?.includes('File access denied'))) throw new Error('Successful file retry left the denial state visible');
+      if (!location.href.includes('/session/${state.currentSessionId}')) throw new Error('Successful file retry changed the active Session route');
+      return true;
+    `);
   });
 }
 
@@ -530,6 +1282,7 @@ async function main() {
   await writeHarnessWaggleModelConfig(configHome, dataHome);
   let electron;
   let cdp;
+  let electronDiagnostics = '';
 
   try {
     console.log(`[harness] mock Control Plane: ${baseUrl}`);
@@ -547,26 +1300,56 @@ async function main() {
       env: { ...process.env, VITE_WAGGLE_CONTROL_PLANE_URL: baseUrl, WAGGLE_DESKTOP_CONFIG_HOME: configHome, WAGGLE_DESKTOP_DATA_HOME: dataHome },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    electron.stdout.on('data', (chunk) => process.stdout.write(`[electron] ${chunk}`));
-    electron.stderr.on('data', (chunk) => process.stderr.write(`[electron] ${chunk}`));
+    electron.stdout.on('data', (chunk) => {
+      electronDiagnostics += chunk.toString();
+      process.stdout.write(`[electron] ${chunk}`);
+    });
+    electron.stderr.on('data', (chunk) => {
+      electronDiagnostics += chunk.toString();
+      process.stderr.write(`[electron] ${chunk}`);
+    });
 
     const targets = await waitForJson(`http://127.0.0.1:${debugPort}/json/list`);
     const page = targets.find((target) => target.type === 'page' && target.webSocketDebuggerUrl) ?? targets.find((target) => target.webSocketDebuggerUrl);
     if (!page) throw new Error('No debuggable Electron page target found.');
 
     cdp = await CdpClient.connect(page.webSocketDebuggerUrl);
-    await driveHarness(cdp);
+    await driveHarness(cdp, configHome, dataHome);
 
     if (!state.decisions.some((decision) => decision.decision === 'approve')) {
       throw new Error('Approval flow did not reach mock Control Plane.');
     }
-    if (state.sessionRunRequests.length !== 1 || state.projectRunRequests.length !== 0) {
-      throw new Error(`Expected one session-scoped run and no project-scoped runs. sessionRuns=${state.sessionRunRequests.length} projectRuns=${state.projectRunRequests.length}`);
+    if (state.decisionAttempts !== 2 || state.decisions.length !== 1) {
+      throw new Error(`Expected one deduplicated failed attempt followed by one successful retry. attempts=${state.decisionAttempts} decisions=${state.decisions.length}`);
+    }
+    const successfulRunRequests = state.sessionRunRequests.filter((request) => request?.input?.task !== 'Trigger a transparent run setup failure');
+    if (successfulRunRequests.length !== 1 || state.projectRunRequests.length !== 0) {
+      throw new Error(`Expected one successful session-scoped run plus idempotent failure retries and no project-scoped runs. successfulSessionRuns=${successfulRunRequests.length} failedSessionRuns=${state.failedSessionRunRequests} projectRuns=${state.projectRunRequests.length}`);
     }
     if (!state.eventRequests.some((entry) => String(entry.pathname).includes('events:stream') || String(entry.pathname).includes('events/stream'))) {
       throw new Error(`Expected Desktop to consume the public RunEvent stream. eventRequests=${JSON.stringify(state.eventRequests)}`);
     }
-    const modelRequest = state.sessionRunRequests[0]?.modelRequest;
+    if (!state.eventRequests.some((entry) => entry.pathname === `/waggle/v1/runs/${runId}/events`)) {
+      throw new Error(`Expected Desktop to recover the interrupted SSE stream through ordered event polling. eventRequests=${JSON.stringify(state.eventRequests)}`);
+    }
+    if (state.eventReplayAttempts < 2) throw new Error(`Expected a failed replay followed by a successful retry. attempts=${state.eventReplayAttempts}`);
+    if (!state.toolPublicViewRequests.includes('tool_harness_denied')) throw new Error(`Expected Desktop to hydrate tool details from ToolCallPublicView instead of raw list records. requests=${JSON.stringify(state.toolPublicViewRequests)}`);
+    const modelRequest = successfulRunRequests[0]?.modelRequest;
+    const runRequest = successfulRunRequests[0];
+    if (runRequest?.input?.fileReferences?.[0] !== changedPath) {
+      throw new Error(`Expected governed input.fileReferences to contain ${changedPath}. request=${JSON.stringify(runRequest).slice(0, 1200)}`);
+    }
+    if (state.diffSummaryRequests < 1
+      || !state.diffFileRequests.includes(`/waggle/v1/runs/${runId}/diffs/${diffId}/files/${encodeURIComponent(changedPath)}`)) {
+      throw new Error(`Expected Desktop to fetch governed diff summary and file content. summary=${state.diffSummaryRequests} files=${JSON.stringify(state.diffFileRequests)}`);
+    }
+    const uniqueDiffFileRequests = new Set(state.diffFileRequests);
+    if (uniqueDiffFileRequests.size > 2) throw new Error(`Expected lazy per-selection diff loading, not an eager 100-file fanout. unique=${uniqueDiffFileRequests.size} requests=${state.diffFileRequests.length}`);
+    const confirmationRefreshBudget = 18 + state.rendererReloads;
+    if (state.confirmationListRequests > confirmationRefreshBudget) throw new Error(`Expected replay-safe confirmation refresh coalescing. requests=${state.confirmationListRequests} reloads=${state.rendererReloads} budget=${confirmationRefreshBudget}`);
+    if (runRequest?.contextPatch?.fileReferences?.[0]?.path !== changedPath || runRequest.contextPatch.fileReferences[0].source !== 'waggle_desktop_project_files') {
+      throw new Error(`Expected structured governed contextPatch file reference. request=${JSON.stringify(runRequest).slice(0, 1200)}`);
+    }
     if (modelRequest?.providerId !== 'zai' || modelRequest?.modelId !== 'glm-5.1') {
       throw new Error(`Expected configured zai/glm-5.1 modelRequest. request=${JSON.stringify(state.sessionRunRequests[0]).slice(0, 1000)}`);
     }
@@ -579,6 +1362,9 @@ async function main() {
     }
     if (!configText.includes('{waggle_auth:zai}')) {
       throw new Error('Waggle config did not keep waggle_auth credential reference.');
+    }
+    if (/Electron Security Warning \(Insecure Content-Security-Policy\)|violates the following Content Security Policy directive/i.test(electronDiagnostics)) {
+      throw new Error(`Electron renderer reported an insecure or violated Content Security Policy: ${electronDiagnostics.slice(-2000)}`);
     }
 
     console.log('[harness] desktop Agent Harness smoke test passed');

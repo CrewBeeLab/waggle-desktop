@@ -1,7 +1,7 @@
-import { createWaggleInteractiveClient, type ClientRunEvent, type WaggleInteractiveClient } from '@crewbeelab/waggle-sdk/interactive';
+import { createWaggleInteractiveClient, type ClientRunEvent } from '@crewbeelab/waggle-sdk/interactive';
 import type { JsonObject } from '@crewbeelab/waggle-sdk/contracts';
 import { demoServer } from '@/shared/fixtures/demo-workspace';
-import type { RuntimeServer } from '@/shared/waggle/runtime-models';
+import type { RuntimeEventPreference, RuntimeRunEventTransportStatus, RuntimeServer, WaggleDesktopRuntimeClient } from '@/shared/waggle/runtime-models';
 
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 
@@ -13,9 +13,26 @@ const getDesktopApi = () => {
 const hasDesktopRuntime = () => getDesktopApi() !== undefined;
 
 export const controlPlaneUrlStorageKey = 'waggle.desktop.controlPlaneUrl';
+export const eventPreferenceStorageKey = 'waggle.desktop.eventPreference';
 export const defaultApiBaseUrl = hasDesktopRuntime() ? demoServer.url : env.VITE_WAGGLE_CONTROL_PLANE_URL || demoServer.url;
 export const defaultAuthToken = env.VITE_WAGGLE_AUTH_TOKEN || '';
 export const forceFixtureMode = env.VITE_WAGGLE_FIXTURE_MODE === '1';
+
+export const readEventPreference = (): RuntimeEventPreference => {
+  try {
+    return globalThis.localStorage?.getItem(eventPreferenceStorageKey) === 'polling' ? 'polling' : 'auto';
+  } catch {
+    return 'auto';
+  }
+};
+
+export const persistEventPreference = (preference: RuntimeEventPreference) => {
+  try {
+    globalThis.localStorage?.setItem(eventPreferenceStorageKey, preference);
+  } catch {
+    // Non-sensitive preference persistence is best effort.
+  }
+};
 
 const desktopDefaultProfileId = 'waggle-desktop-default';
 
@@ -137,6 +154,7 @@ async function* streamRunEventsFromSse(
   runId: string,
   afterSequence: number,
   signal?: AbortSignal,
+  onOpen?: () => void,
 ): AsyncIterable<ClientRunEvent> {
   let response: Response | undefined;
   for (const variant of ['colon', 'slash'] as const) {
@@ -153,6 +171,7 @@ async function* streamRunEventsFromSse(
   if (!response?.ok || !response.body) {
     throw new Error(`Run event stream is unavailable for ${runId}.`);
   }
+  onOpen?.();
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -189,6 +208,11 @@ async function* streamRunEventsFromSse(
 
 const eventSequence = (event: ClientRunEvent) => event.kind === 'run_event' ? event.sequence : undefined;
 const isTerminalEvent = (event: ClientRunEvent) => event.kind === 'run_event' && ['run.succeeded', 'run.completed', 'run.failed', 'run.cancelled', 'run.expired'].includes(event.type);
+const rendererDeliveryBatchSize = 32;
+
+const yieldToRenderer = () => new Promise<void>((resolve) => {
+  window.setTimeout(resolve, 0);
+});
 
 async function* replayRunEvents(
   apiBaseUrl: string,
@@ -211,27 +235,84 @@ async function* replayRunEvents(
 }
 
 async function* streamRunViaSdk(
-  client: WaggleInteractiveClient,
   apiBaseUrl: string,
   authToken: string,
   runId: string,
-  options?: { readonly afterSequence?: number; readonly signal?: AbortSignal },
+  eventPreference: RuntimeEventPreference,
+  options?: {
+    readonly afterSequence?: number;
+    readonly signal?: AbortSignal;
+    readonly onTransportStatus?: (status: RuntimeRunEventTransportStatus) => void;
+  },
 ): AsyncIterable<ClientRunEvent> {
   let lastSequence = options?.afterSequence ?? 0;
   let sawTerminal = false;
+  let consecutiveFailures = 0;
+  let deliveredSinceYield = 0;
+  const isAborted = () => options?.signal?.aborted === true;
+  const yieldEvent = async () => {
+    deliveredSinceYield += 1;
+    if (deliveredSinceYield < rendererDeliveryBatchSize) return;
+    deliveredSinceYield = 0;
+    await yieldToRenderer();
+  };
+  const report = (mode: RuntimeRunEventTransportStatus['mode'], detail: string, error?: unknown) => {
+    options?.onTransportStatus?.({
+      runId,
+      mode,
+      detail,
+      consecutiveFailures,
+      lastSequence,
+      ...(error === undefined ? {} : { lastError: error instanceof Error ? error.message : String(error) }),
+    });
+  };
+  report('connecting', 'Restoring ordered Run history before live updates.');
   try {
-    for await (const event of streamRunEventsFromSse(apiBaseUrl, authToken, runId, lastSequence, options?.signal)) {
-      const sequence = eventSequence(event);
-      if (sequence !== undefined) lastSequence = Math.max(lastSequence, sequence);
-      sawTerminal = sawTerminal || isTerminalEvent(event);
-      yield event;
-    }
+    let replayed = 0;
+    do {
+      replayed = 0;
+      for await (const event of replayRunEvents(apiBaseUrl, authToken, runId, lastSequence, options?.signal)) {
+        const sequence = eventSequence(event);
+        if (sequence !== undefined && sequence <= lastSequence) continue;
+        if (sequence !== undefined) lastSequence = sequence;
+        sawTerminal = sawTerminal || isTerminalEvent(event);
+        replayed += 1;
+        yield event;
+        await yieldEvent();
+      }
+    } while (!sawTerminal && replayed >= 500 && !isAborted());
   } catch (error) {
-    if (options?.signal?.aborted === true) return;
-    console.debug('Waggle run event stream stopped.', error);
+    if (isAborted()) return;
+    console.debug('Initial Waggle run event replay stopped.', error);
   }
 
-  while (!options?.signal?.aborted && !sawTerminal) {
+  if (sawTerminal || isAborted()) return;
+
+  if (eventPreference === 'auto') {
+    report('connecting', 'Connecting to the live SSE event stream.');
+    try {
+      for await (const event of streamRunEventsFromSse(apiBaseUrl, authToken, runId, lastSequence, options?.signal, () => report('sse', 'Receiving live updates over SSE.'))) {
+        const sequence = eventSequence(event);
+        if (sequence !== undefined && sequence <= lastSequence) continue;
+        if (sequence !== undefined) lastSequence = sequence;
+        sawTerminal = sawTerminal || isTerminalEvent(event);
+        consecutiveFailures = 0;
+        yield event;
+        await yieldEvent();
+      }
+    } catch (error) {
+      if (isAborted()) return;
+      console.debug('Waggle run event stream stopped.', error);
+      report('polling', 'SSE is unavailable. Continuing with ordered event replay.', error);
+    }
+
+    if (!sawTerminal && !isAborted()) {
+      report('polling', 'SSE ended before the run completed. Continuing with ordered event replay.');
+    }
+  } else {
+    report('polling', 'Polling-only live updates are active.');
+  }
+  while (!isAborted() && !sawTerminal) {
     try {
       let received = 0;
       for await (const event of replayRunEvents(apiBaseUrl, authToken, runId, lastSequence, options?.signal)) {
@@ -241,29 +322,35 @@ async function* streamRunViaSdk(
         sawTerminal = sawTerminal || isTerminalEvent(event);
         received += 1;
         yield event;
+        await yieldEvent();
       }
+      consecutiveFailures = 0;
+      report('polling', received > 0 ? 'Polling fallback received new ordered events.' : 'Polling fallback is active.');
       if (sawTerminal) break;
       await new Promise((resolve) => window.setTimeout(resolve, received > 0 ? 50 : 750));
     } catch (error) {
-      if (options?.signal?.aborted === true) return;
-      yield { kind: 'unknown', raw: error };
+      if (isAborted()) return;
+      consecutiveFailures += 1;
+      console.debug('Waggle run event replay stopped.', error);
+      report('reconnecting', 'Event replay is temporarily unavailable. Retrying without losing sequence position.', error);
       await new Promise((resolve) => window.setTimeout(resolve, 1000));
     }
   }
-
-  void client;
 }
 
-export const createRuntimeClient = (apiBaseUrl: string, authToken = defaultAuthToken): WaggleInteractiveClient => {
+export const createRuntimeClient = (apiBaseUrl: string, authToken = defaultAuthToken, eventPreference = readEventPreference()): WaggleDesktopRuntimeClient => {
   const client = createWaggleInteractiveClient({
     apiBaseUrl,
     auth: authToken ? { type: 'bearer', token: authToken } : { type: 'none' },
-    stream: { preferred: 'sse', pollingIntervalMs: 750 },
+    stream: { preferred: eventPreference === 'polling' ? 'polling' : 'sse', pollingIntervalMs: 750 },
   });
 
+  const stream = (runId: string, options?: { readonly afterSequence?: number; readonly signal?: AbortSignal; readonly onTransportStatus?: (status: RuntimeRunEventTransportStatus) => void }) =>
+    streamRunViaSdk(apiBaseUrl, authToken, runId, eventPreference, options);
   return {
     ...client,
-    streamRun: (runId, options) => streamRunViaSdk(client, apiBaseUrl, authToken, runId, options),
+    streamRun: (runId, options) => stream(runId, options),
+    streamRunWithStatus: stream,
   };
 };
 
@@ -271,7 +358,7 @@ export const resetRuntimeConnectionState = (apiBaseUrl: string): RuntimeServer =
   url: apiBaseUrl,
   status: forceFixtureMode ? 'degraded' : 'idle',
   mode: forceFixtureMode ? 'fixture' : 'live',
-  version: demoServer.version,
-  protocolVersion: demoServer.protocolVersion,
-  eventStream: 'sse',
+  version: forceFixtureMode ? demoServer.version : 'checking',
+  protocolVersion: forceFixtureMode ? demoServer.protocolVersion : 'checking',
+  eventStream: forceFixtureMode ? 'fixture' : 'unavailable',
 });

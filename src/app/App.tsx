@@ -1,15 +1,24 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from '@/app/layout/AppShell';
 import { readLastWorkbenchSelection } from '@/app/state/ui-store';
-import { CompatibilityPage } from '@/features/compatibility/pages/CompatibilityPage';
 import { GatewayPage } from '@/features/projects/pages/GatewayPage';
-import { RunConsolePage } from '@/features/runs/pages/RunConsolePage';
-import { SettingsPage } from '@/features/settings/pages/SettingsPage';
 import { EmptyWorkbenchPage } from '@/features/workbench/pages/EmptyWorkbenchPage';
-import { ProjectSettingsPage } from '@/features/workbench/pages/ProjectSettingsPage';
 import { WorkbenchPage } from '@/features/workbench/pages/WorkbenchPage';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
+
+const CompatibilityPage = lazy(() => import('@/features/compatibility/pages/CompatibilityPage').then((module) => ({ default: module.CompatibilityPage })));
+const RunConsolePage = lazy(() => import('@/features/runs/pages/RunConsolePage').then((module) => ({ default: module.RunConsolePage })));
+const SettingsPage = lazy(() => import('@/features/settings/pages/SettingsPage').then((module) => ({ default: module.SettingsPage })));
+const ProjectSettingsPage = lazy(() => import('@/features/workbench/pages/ProjectSettingsPage').then((module) => ({ default: module.ProjectSettingsPage })));
+
+function DeferredRoute({ children, label = 'Loading view…' }: { children: ReactNode; label?: string }) {
+  return (
+    <Suspense fallback={<div role="status" className="flex h-full items-center justify-center text-sm text-wg-text-muted">{label}</div>}>
+      {children}
+    </Suspense>
+  );
+}
 
 function InitialRedirect() {
   const client = useWaggleRuntimeStore((state) => state.client);
@@ -89,12 +98,12 @@ export default function App() {
         <Route path="/" element={<AppShell />}>
           <Route index element={<InitialRedirect />} />
           <Route path="start" element={<GatewayPage />} />
-          <Route path="settings" element={<SettingsPage />} />
-          <Route path="compatibility" element={<CompatibilityPage />} />
+          <Route path="settings" element={<DeferredRoute><SettingsPage /></DeferredRoute>} />
+          <Route path="compatibility" element={<DeferredRoute><CompatibilityPage /></DeferredRoute>} />
           <Route path="workbench/:projectId" element={<WorkbenchPage />}>
             <Route index element={<EmptyWorkbenchPage />} />
-            <Route path="settings" element={<ProjectSettingsPage />} />
-            <Route path="session/:sessionId" element={<RunConsolePage />} />
+            <Route path="settings" element={<DeferredRoute><ProjectSettingsPage /></DeferredRoute>} />
+            <Route path="session/:sessionId" element={<DeferredRoute label="Loading conversation…"><RunConsolePage /></DeferredRoute>} />
           </Route>
         </Route>
       </Routes>

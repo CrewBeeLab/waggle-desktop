@@ -84,6 +84,24 @@ const jsonRecord = (value: unknown): Record<string, unknown> | undefined => {
 
 const jsonString = (value: unknown, fallback = '') => (typeof value === 'string' ? value : fallback);
 
+export const hasAssistantMessageEvents = (events: RunViewState['events'], runId?: string) => events.some((event) => {
+  if (event.kind !== 'run_event' || (runId && event.runId !== runId)) return false;
+  const type = event.type.toLowerCase();
+  if (type !== 'message.delta' && type !== 'message.completed' && !type.startsWith('message.part.')) return false;
+  const payload = jsonRecord(event.payload);
+  const message = jsonRecord(payload?.message);
+  const role = jsonString(payload?.role, jsonString(message?.role)).toLowerCase();
+  if (role === 'user') return false;
+  const hasPublicAssistantIdentity = Boolean(
+    jsonString(payload?.messageId)
+    || jsonString(payload?.messagePartId),
+  );
+  return role === 'assistant'
+    || hasPublicAssistantIdentity
+    || Boolean(jsonRecord(payload?.assistantMessageEvent))
+    || type.startsWith('message.part.');
+});
+
 const firstText = (...values: unknown[]) => {
   for (const value of values) {
     if (typeof value === 'string' && value.trim()) return value.trim();
@@ -133,7 +151,7 @@ export const confirmationPath = (confirmation: unknown) => {
 
 export const confirmationSummary = (confirmation: unknown) => {
   const record = jsonRecord(confirmation);
-  return jsonString(record?.summary, jsonString(record?.requestedAction, 'The agent wants to perform an action that needs your approval.'));
+  return jsonString(record?.summary, jsonString(record?.requestedAction, jsonString(record?.description, 'The agent wants to perform an action that needs your approval.')));
 };
 
 export const confirmationId = (confirmation: unknown, index: number) => {

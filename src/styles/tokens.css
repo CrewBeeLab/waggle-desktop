@@ -7,8 +7,8 @@
 
   --color-wg-text-primary: #e6e1d5;
   --color-wg-text-secondary: #aaa397;
-  --color-wg-text-muted: #747b72;
-  --color-wg-text-faint: #565d55;
+  --color-wg-text-muted: #8d948c;
+  --color-wg-text-faint: #858c84;
 
   --color-wg-border-subtle: #272c27;
   --color-wg-border-default: #313731;
@@ -19,7 +19,7 @@
   --color-wg-amber: #8a642a;
   --color-wg-cyan: #6aa6a6;
   --color-wg-cyan-soft: #8fbcbc;
-  --color-wg-danger: #b65c50;
+  --color-wg-danger: #ca7063;
   --color-wg-success: #6f8f6a;
 
   --radius-sm: 6px;

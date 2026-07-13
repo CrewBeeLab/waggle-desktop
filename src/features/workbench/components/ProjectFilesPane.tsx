@@ -1,11 +1,48 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Activity, Braces, ChevronDown, ChevronRight, Code2, Download, FileText, Files, GitPullRequest, MessageSquare, Plus, RefreshCcw, Search, Settings, ShieldQuestion, Wrench } from 'lucide-react';
+import { memo, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { Activity, Braces, ChevronDown, ChevronRight, Code2, Download, FileText, Files, GitPullRequest, MessageSquare, Plus, RefreshCcw, Search, Settings, ShieldQuestion, Wrench, X } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useUIStore, type SidebarTab } from '@/app/state/ui-store';
-import { sessionStatusDotClass, sessionStatusLabel } from '@/features/workbench/session-view-model';
+import { sessionStatusDotClass, sessionStatusLabel, sessionTimeGroup, sessionTimeGroupLabel, type SessionTimeGroup } from '@/features/workbench/session-view-model';
 import { cn } from '@/shared/lib/cn';
 import { compareSessionsByRecentActivity } from '@/shared/waggle/runtime-projections';
-import { useWaggleRuntimeStore, type RuntimeSession } from '@/shared/waggle/runtime-store';
+import { useWaggleRuntimeStore, type RuntimeChange, type RuntimeSession } from '@/shared/waggle/runtime-store';
+
+type ChangeFilter = 'all' | 'review' | 'files';
+
+const changeMatchesFilter = (change: RuntimeChange, filter: ChangeFilter) => (
+  filter === 'all'
+    || (filter === 'review' && change.status === 'pending')
+    || (filter === 'files' && change.status !== 'pending' && change.status !== 'generated')
+);
+
+const changeSortRank = (change: RuntimeChange) => change.status === 'pending' ? 0 : change.status === 'generated' ? 2 : 1;
+
+const ChangeRow = memo(function ChangeRow({ change, selected, onSelect }: { change: RuntimeChange; selected: boolean; onSelect: (path: string) => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={`Change ${change.path}`}
+      aria-current={selected ? 'true' : undefined}
+      onClick={() => onSelect(change.path)}
+      className={cn('flex min-h-12 w-full items-start gap-2 rounded-md border-l-2 border-transparent px-2 py-2 text-left transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary', selected && 'border-l-wg-honey bg-wg-bg-surface text-wg-text-primary')}
+      style={{ contentVisibility: 'auto', containIntrinsicSize: '48px' }}
+    >
+      <GitPullRequest size={14} className="mt-0.5 flex-shrink-0 text-wg-honey" />
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 flex-1 truncate font-mono text-xs">{change.path}</span>
+          <span className="shrink-0 font-mono text-[9px] uppercase text-wg-text-faint">{change.status}</span>
+        </span>
+        <span className="mt-1 flex min-w-0 items-center gap-2 text-xs text-wg-text-muted">
+          <span className="min-w-0 flex-1 truncate">{change.summary}</span>
+          {(change.additions !== undefined || change.deletions !== undefined) && (
+            <span className="shrink-0 font-mono text-[10px]"><span className="text-wg-success">+{change.additions ?? 0}</span> <span className="text-wg-danger">-{change.deletions ?? 0}</span></span>
+          )}
+        </span>
+      </span>
+    </button>
+  );
+});
 
 const sidebarTabs: Array<{ id: SidebarTab; label: string; icon: typeof MessageSquare; developerOnly?: boolean }> = [
   { id: 'sessions', label: 'Sessions', icon: MessageSquare },
@@ -35,8 +72,11 @@ export function ProjectFilesPane() {
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const selectedSessionId = useUIStore((state) => state.selectedSessionId);
   const selectedRunId = useUIStore((state) => state.selectedRunId);
+  const selectedObject = useUIStore((state) => state.selectedObject);
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
   const setActiveInspectorTab = useUIStore((state) => state.setActiveInspectorTab);
+  const setInspectorCollapsed = useUIStore((state) => state.setInspectorCollapsed);
+  const setSessionAction = useUIStore((state) => state.setSessionAction);
   const server = useWaggleRuntimeStore((state) => state.server);
   const projects = useWaggleRuntimeStore((state) => state.projects);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
@@ -45,19 +85,18 @@ export function ProjectFilesPane() {
   const bootstrap = useWaggleRuntimeStore((state) => state.bootstrap);
   const capabilities = useWaggleRuntimeStore((state) => state.capabilities);
   const doctor = useWaggleRuntimeStore((state) => state.doctor);
-  const updateProjectSessionTitle = useWaggleRuntimeStore((state) => state.updateProjectSessionTitle);
-  const archiveProjectSession = useWaggleRuntimeStore((state) => state.archiveProjectSession);
   const refreshProjectSessions = useWaggleRuntimeStore((state) => state.refreshProjectSessions);
   const refreshProjectFiles = useWaggleRuntimeStore((state) => state.refreshProjectFiles);
   const refreshProjectChanges = useWaggleRuntimeStore((state) => state.refreshProjectChanges);
   const refreshDiagnostics = useWaggleRuntimeStore((state) => state.refreshDiagnostics);
   const [query, setQuery] = useState('');
-  const [sessionError, setSessionError] = useState<string | null>(null);
+  const deferredQuery = useDeferredValue(query);
+  const [changeFilter, setChangeFilter] = useState<ChangeFilter>('all');
+  const [collapsedDirectories, setCollapsedDirectories] = useState<Set<string>>(() => new Set());
   const project = projects.find((item) => item.id === projectId);
 
   useEffect(() => {
-    void refreshProjectSessions(projectId);
-    void refreshProjectFiles(projectId, selectedRunId);
+    void refreshProjectSessions(projectId).then(() => refreshProjectFiles(projectId, selectedRunId));
     void refreshProjectChanges(projectId, selectedRunId);
   }, [projectId, refreshProjectChanges, refreshProjectFiles, refreshProjectSessions, selectedRunId, server.mode]);
 
@@ -67,25 +106,54 @@ export function ProjectFilesPane() {
     }
   }, [activeSidebarTab, developerMode, setActiveSidebarTab]);
 
-  const normalizedQuery = query.trim().toLowerCase();
+  useEffect(() => setQuery(''), [activeSidebarTab]);
+
+  const normalizedQuery = deferredQuery.trim().toLowerCase();
   const visibleSidebarTabs = useMemo(() => sidebarTabs.filter((tab) => !tab.developerOnly || developerMode), [developerMode]);
   const activeActivity = sidebarTabs.find((tab) => tab.id === activeSidebarTab);
   const searchEnabled = activeSidebarTab === 'sessions' || activeSidebarTab === 'files' || activeSidebarTab === 'changes';
   const changedPaths = useMemo(() => new Set(projectChanges.changes.map((change) => change.path)), [projectChanges.changes]);
-  const visibleSessions = sessions
+  const visibleSessions = useMemo(() => sessions
     .filter((session) => !normalizedQuery || session.title.toLowerCase().includes(normalizedQuery) || session.lastMessagePreview?.toLowerCase().includes(normalizedQuery))
     .slice()
-    .sort(compareSessionsByRecentActivity);
-  const visibleFiles = projectFiles.nodes.filter((file) => !normalizedQuery || file.path.toLowerCase().includes(normalizedQuery) || file.label.toLowerCase().includes(normalizedQuery));
-  const visibleChanges = projectChanges.changes.filter((change) => !normalizedQuery || change.path.toLowerCase().includes(normalizedQuery) || change.summary.toLowerCase().includes(normalizedQuery));
+    .sort(compareSessionsByRecentActivity), [normalizedQuery, sessions]);
+  const sessionGroups = useMemo(() => {
+    const groups = new Map<SessionTimeGroup, RuntimeSession[]>();
+    for (const session of visibleSessions) {
+      const group = sessionTimeGroup(session.updatedAt);
+      const groupedSessions = groups.get(group);
+      if (groupedSessions) groupedSessions.push(session);
+      else groups.set(group, [session]);
+    }
+    return (['today', 'yesterday', 'previous_7_days', 'older'] as const)
+      .flatMap((group) => groups.has(group) ? [{ group, sessions: groups.get(group)! }] : []);
+  }, [visibleSessions]);
+  const visibleFiles = projectFiles.nodes.filter((file) => {
+    if (normalizedQuery) return file.path.toLowerCase().includes(normalizedQuery) || file.label.toLowerCase().includes(normalizedQuery);
+    const parts = file.path.split('/');
+    return !parts.slice(0, -1).some((_, index) => collapsedDirectories.has(parts.slice(0, index + 1).join('/')));
+  });
+  const changeCounts = useMemo(() => ({
+    all: projectChanges.changes.length,
+    review: projectChanges.changes.filter((change) => change.status === 'pending').length,
+    files: projectChanges.changes.filter((change) => change.status !== 'pending' && change.status !== 'generated').length,
+  }), [projectChanges.changes]);
+  const visibleChanges = useMemo(() => projectChanges.changes
+    .filter((change) => changeMatchesFilter(change, changeFilter))
+    .filter((change) => !normalizedQuery || change.path.toLowerCase().includes(normalizedQuery) || change.summary.toLowerCase().includes(normalizedQuery))
+    .slice()
+    .sort((left, right) => changeSortRank(left) - changeSortRank(right) || left.path.localeCompare(right.path)), [changeFilter, normalizedQuery, projectChanges.changes]);
 
   const refresh = () => {
-    void refreshProjectSessions(projectId);
-    void refreshProjectFiles(projectId, selectedRunId);
+    void refreshProjectSessions(projectId).then(() => refreshProjectFiles(projectId, selectedRunId));
     void refreshProjectChanges(projectId, selectedRunId);
     if (activeSidebarTab === 'doctor') {
       void refreshDiagnostics();
     }
+  };
+
+  const retryProjectFiles = () => {
+    void refreshProjectFiles(projectId, selectedRunId);
   };
 
   const openSidebarTab = (tab: SidebarTab) => {
@@ -98,6 +166,7 @@ export function ProjectFilesPane() {
     }
     if (tab === 'developer') {
       setActiveInspectorTab('developer.providerSurface');
+      setInspectorCollapsed(false);
     }
   };
 
@@ -108,40 +177,30 @@ export function ProjectFilesPane() {
 
   const newSession = async () => {
     if (!projectId) return;
-    setSessionError(null);
     setSelectedObject({ type: 'project', projectId });
     setActiveSidebarTab('sessions');
     navigate(`/workbench/${projectId}?draft=1`);
   };
 
-  const renameSession = async (session: RuntimeSession) => {
+  const openSessionAction = (kind: 'rename' | 'archive', session: RuntimeSession) => {
     if (!projectId) return;
-    const nextTitle = window.prompt('Rename session', session.title)?.trim();
-    if (!nextTitle || nextTitle === session.title) return;
-    setSessionError(null);
-    try {
-      await updateProjectSessionTitle(projectId, session.id, nextTitle);
-    } catch (error) {
-      setSessionError(error instanceof Error ? error.message : 'Unable to rename session.');
-    }
-  };
-
-  const archiveSession = async (session: RuntimeSession) => {
-    if (!projectId) return;
-    setSessionError(null);
-    try {
-      await archiveProjectSession(projectId, session.id);
-      setSelectedObject({ type: 'project', projectId });
-      navigate(`/workbench/${projectId}`);
-    } catch (error) {
-      setSessionError(error instanceof Error ? error.message : 'Unable to archive session.');
-    }
+    setSessionAction({ kind, projectId, sessionId: session.id, title: session.title });
   };
 
   const selectFile = (path: string, hasChange: boolean) => {
     if (!projectId) return;
     setSelectedObject({ type: 'file', projectId, path });
     setActiveInspectorTab(hasChange ? 'changes' : 'details');
+    setInspectorCollapsed(false);
+  };
+
+  const toggleDirectory = (path: string) => {
+    setCollapsedDirectories((current) => {
+      const next = new Set(current);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
   };
 
   const selectChange = (path: string) => {
@@ -149,6 +208,7 @@ export function ProjectFilesPane() {
     setActiveSidebarTab('changes');
     setSelectedObject({ type: 'file', projectId, path });
     setActiveInspectorTab('changes');
+    setInspectorCollapsed(false);
   };
 
   if (sidebarCollapsed) return null;
@@ -166,6 +226,7 @@ export function ProjectFilesPane() {
                 onClick={() => openSidebarTab(tab.id)}
                 title={tab.label}
                 aria-label={tab.label}
+                aria-pressed={activeSidebarTab === tab.id}
                 className={cn(
                   'flex h-9 w-9 items-center justify-center rounded-md border border-transparent text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary',
                   activeSidebarTab === tab.id && 'border-wg-border-default bg-wg-bg-surface text-wg-text-primary shadow-sm',
@@ -188,28 +249,21 @@ export function ProjectFilesPane() {
 
     <aside className="flex w-[300px] flex-shrink-0 flex-col bg-wg-bg-app">
       <div className="border-b border-wg-border-subtle px-3 py-3">
-        <div className="mb-3 flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-wg-text-faint">Project</div>
-            <div className="truncate text-sm font-medium text-wg-text-primary">{project?.name ?? 'Workbench'}</div>
+            <div className="truncate text-sm font-medium text-wg-text-primary" title={project?.name ?? 'Workbench'}>{project?.name ?? 'Workbench'}</div>
           </div>
           <div className="flex items-center gap-1">
             {projectId && (
-              <Link to={`/workbench/${projectId}/settings`} title="Project settings" className="rounded-md p-1.5 text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
+              <Link to={`/workbench/${projectId}/settings`} title="Project settings" aria-label="Project settings" className="flex h-7 w-7 items-center justify-center rounded-md text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
                 <Wrench size={13} />
               </Link>
             )}
-            <button type="button" onClick={refresh} title="Refresh workbench" className="rounded-md p-1.5 text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
+            <button type="button" onClick={refresh} title="Refresh workbench" aria-label="Refresh workbench" className="flex h-7 w-7 items-center justify-center rounded-md text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
               <RefreshCcw size={13} />
             </button>
           </div>
-        </div>
-        <div className="grid rounded-lg border border-wg-border-subtle bg-wg-bg-panel p-1 text-xs" style={{ gridTemplateColumns: `repeat(${visibleSidebarTabs.length}, minmax(0, 1fr))` }}>
-          {visibleSidebarTabs.map((tab) => (
-            <button key={tab.id} type="button" onClick={() => openSidebarTab(tab.id)} className={cn('truncate rounded-md px-2 py-1.5 font-medium transition-colors', activeSidebarTab === tab.id ? 'bg-wg-bg-surface text-wg-text-primary shadow-sm' : 'text-wg-text-muted hover:text-wg-text-secondary')}>
-              {tab.label}
-            </button>
-          ))}
         </div>
       </div>
 
@@ -220,45 +274,71 @@ export function ProjectFilesPane() {
           </button>
         )}
         {searchEnabled ? (
-          <label className="flex items-center gap-2 rounded-md border border-wg-border-default bg-wg-bg-surface px-2.5 py-1.5 text-xs text-wg-text-muted focus-within:border-wg-honey/50 focus-within:ring-1 focus-within:ring-wg-honey/20 transition-all">
+          <div className="flex h-9 items-center gap-2 rounded-md border border-wg-border-default bg-wg-bg-surface px-2.5 text-xs text-wg-text-muted focus-within:border-wg-honey/50 focus-within:ring-1 focus-within:ring-wg-honey/20 transition-all">
             <Search size={14} />
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={activeSidebarTab === 'sessions' ? 'Search sessions' : activeSidebarTab === 'changes' ? 'Search changes' : 'Search files'} className="min-w-0 flex-1 bg-transparent text-wg-text-primary outline-none placeholder:text-wg-text-faint" />
-          </label>
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && query) {
+                  event.preventDefault();
+                  setQuery('');
+                }
+              }}
+              aria-label={activeSidebarTab === 'sessions' ? 'Search sessions' : activeSidebarTab === 'changes' ? 'Search changes' : 'Search files'}
+              placeholder={activeSidebarTab === 'sessions' ? 'Search sessions' : activeSidebarTab === 'changes' ? 'Search changes' : 'Search files'}
+              className="h-full min-w-0 flex-1 bg-transparent text-wg-text-primary outline-none placeholder:text-wg-text-faint"
+            />
+            {query && (
+              <button type="button" onClick={() => setQuery('')} aria-label="Clear search" title="Clear search" className="-mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded text-wg-text-faint transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">
+                <X size={12} />
+              </button>
+            )}
+          </div>
         ) : (
           <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-2 text-xs leading-relaxed text-wg-text-muted">
             {activeActivity?.label ?? 'Activity'} is part of the Workbench rail. Detailed records stay in the Inspector when needed.
           </div>
         )}
-        {sessionError && <div className="rounded border border-wg-honey/30 bg-wg-honey/10 px-2 py-1.5 text-xs text-wg-honey">{sessionError}</div>}
       </div>
 
       <div className="flex-1 overflow-y-auto py-2 text-[13px] text-wg-text-secondary custom-scrollbar">
         {activeSidebarTab === 'sessions' && (
-          <div className="flex-1 overflow-y-auto outline-none" tabIndex={-1}>
+          <div className="outline-none" tabIndex={-1}>
             {visibleSessions.length === 0 ? (
               <div className="px-5 py-6 text-sm text-wg-text-muted">{normalizedQuery ? 'No sessions match your search.' : 'No sessions yet. Create a session and start typing.'}</div>
             ) : (
-              <div className="space-y-0.5 p-2">
-                {visibleSessions.map((session) => (
-                  <div key={session.id} className={cn('group flex w-full items-start justify-between gap-2 rounded-md px-3 py-2 text-left transition-colors cursor-pointer hover:bg-wg-bg-surface', selectedSessionId === session.id && 'bg-wg-bg-surface')} onClick={() => openSession(session)}>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', sessionStatusDotClass(session))} />
-                        <span className={cn('truncate text-[13px]', selectedSessionId === session.id ? 'font-medium text-wg-text-primary' : 'text-wg-text-secondary group-hover:text-wg-text-primary')}>{session.title}</span>
-                      </div>
-                      <div className="mt-1 truncate pl-3.5 text-[11px] text-wg-text-muted">
-                        {sessionStatusLabel(session)} · {session.lastMessagePreview || relativeSessionTime(session.updatedAt)}
-                      </div>
+              <div className="p-2">
+                {sessionGroups.map(({ group, sessions: groupedSessions }) => (
+                  <section key={group} aria-labelledby={`session-group-${group}`} className="pb-2 last:pb-0">
+                    <div id={`session-group-${group}`} className="sticky top-0 z-10 flex items-center justify-between bg-wg-bg-app/95 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-wg-text-faint backdrop-blur-sm">
+                      <span>{sessionTimeGroupLabel(group)}</span>
+                      <span className="font-mono font-normal tracking-normal">{groupedSessions.length}</span>
                     </div>
-                    <div className="flex shrink-0 items-center opacity-0 group-hover:opacity-100 transition-opacity gap-1">
-                      <button type="button" onClick={(event) => { event.stopPropagation(); void renameSession(session); }} className="rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint hover:text-wg-text-primary transition-colors" title="Rename Session">
-                        Rename
-                      </button>
-                      <button type="button" onClick={(event) => { event.stopPropagation(); void archiveSession(session); }} className="rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint hover:text-wg-danger transition-colors" title="Archive Session">
-                        Archive
-                      </button>
+                    <div className="space-y-0.5">
+                      {groupedSessions.map((session) => (
+                        <div key={session.id} className={cn('group flex w-full items-start justify-between gap-1 rounded-md px-2 py-1 transition-colors hover:bg-wg-bg-surface focus-within:bg-wg-bg-surface', selectedSessionId === session.id && 'bg-wg-bg-surface')} style={{ contentVisibility: 'auto', containIntrinsicSize: '52px' }}>
+                          <button type="button" aria-current={selectedSessionId === session.id ? 'page' : undefined} onClick={() => openSession(session)} className="min-w-0 flex-1 rounded px-1 py-1 text-left" title={session.title}>
+                            <span className="flex min-w-0 items-center gap-2">
+                              <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', sessionStatusDotClass(session))} />
+                              <span className={cn('truncate text-[13px]', selectedSessionId === session.id ? 'font-medium text-wg-text-primary' : 'text-wg-text-secondary group-hover:text-wg-text-primary')}>{session.title}</span>
+                            </span>
+                            <span className="mt-1 block truncate pl-3.5 text-[11px] text-wg-text-muted">
+                              {sessionStatusLabel(session)} · {session.lastMessagePreview || relativeSessionTime(session.updatedAt)}
+                            </span>
+                          </button>
+                          <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                            <button type="button" onClick={(event) => { event.stopPropagation(); openSessionAction('rename', session); }} className="rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint hover:text-wg-text-primary transition-colors" title="Rename Session">
+                              Rename
+                            </button>
+                            <button type="button" onClick={(event) => { event.stopPropagation(); openSessionAction('archive', session); }} className="rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-text-faint hover:text-wg-danger transition-colors" title="Archive Session">
+                              Archive
+                            </button>
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  </div>
+                  </section>
                 ))}
               </div>
             )}
@@ -268,35 +348,64 @@ export function ProjectFilesPane() {
         {activeSidebarTab === 'files' && (
           <div>
             {projectFiles.status === 'loading' && <div className="mx-3 rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">Loading project files...</div>}
+            {projectFiles.status === 'empty' && <div className="mx-3 rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">{projectFiles.message ?? 'This governed workspace has no visible files.'}</div>}
             {projectFiles.status === 'unavailable' && <div className="mx-3 rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">{projectFiles.message}</div>}
-            {projectFiles.status === 'denied' && <div className="mx-3 rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">File listing is not available for the current session scope.</div>}
-            {projectFiles.status === 'error' && <div className="mx-3 rounded border border-wg-danger/30 bg-wg-danger/10 p-3 text-xs text-wg-danger">{projectFiles.message ?? 'Could not load project files.'}</div>}
+            {projectFiles.status === 'denied' && (
+              <div role="status" className="mx-3 rounded border border-wg-border-default bg-wg-bg-surface p-3 text-xs text-wg-text-muted">
+                <div className="font-medium text-wg-text-primary">File access denied</div>
+                <div className="mt-1 break-words leading-relaxed">{projectFiles.message ?? 'File listing is not available for the current session scope.'}</div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" onClick={retryProjectFiles} className="rounded border border-wg-border-default px-2 py-1 font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">Retry files</button>
+                  <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded border border-wg-border-subtle px-2 py-1 text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">Diagnostics</button>
+                </div>
+              </div>
+            )}
+            {projectFiles.status === 'error' && (
+              <div role="alert" className="mx-3 rounded border border-wg-danger/30 bg-wg-danger/10 p-3 text-xs text-wg-danger">
+                <div className="font-medium">Could not load project files</div>
+                <div className="mt-1 break-words leading-relaxed">{projectFiles.message ?? 'The governed file list request failed.'}</div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" onClick={retryProjectFiles} className="rounded border border-wg-danger/40 bg-wg-danger/5 px-2 py-1 font-medium transition-colors hover:bg-wg-danger/20">Retry files</button>
+                  <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded border border-wg-border-subtle px-2 py-1 text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">Diagnostics</button>
+                </div>
+              </div>
+            )}
+            {projectFiles.status === 'ready' && projectFiles.message && <div className="mx-3 mb-2 rounded border border-wg-border-subtle bg-wg-bg-surface p-2 text-[11px] text-wg-text-muted">{projectFiles.message}</div>}
             {(projectFiles.status === 'ready' || projectFiles.status === 'fixture') && visibleFiles.map((file) => {
               const change = projectChanges.changes.find((item) => item.path === file.path);
               const status = file.status ?? (change ? 'M' : undefined);
+              const selected = selectedObject.type === 'file' && selectedObject.path === file.path;
+              const expanded = file.kind === 'directory' && !collapsedDirectories.has(file.path);
               return (
-                <button key={file.id} type="button" onClick={() => file.kind === 'file' && selectFile(file.path, Boolean(change))} className={cn('group flex w-full cursor-pointer items-center gap-2 px-3 py-1 text-left transition-colors', status === 'M' ? 'text-wg-honey hover:bg-wg-honey/10' : 'hover:bg-wg-bg-surface hover:text-wg-text-primary', file.kind === 'directory' && 'cursor-default hover:bg-transparent font-medium text-wg-text-primary')} style={{ paddingLeft: `${12 + file.depth * 16}px` }}>
-                  {file.kind === 'directory' ? (file.expanded ? <ChevronDown size={14} className="text-wg-text-faint" /> : <ChevronRight size={14} className="text-wg-text-faint" />) : <FileText size={14} className="text-wg-text-faint" />}
+                <button key={file.id} type="button" onClick={() => file.kind === 'directory' ? toggleDirectory(file.path) : selectFile(file.path, Boolean(change))} aria-label={`${file.kind === 'directory' ? 'Folder' : 'File'} ${file.path}`} aria-expanded={file.kind === 'directory' ? expanded : undefined} aria-current={selected ? 'true' : undefined} className={cn('group flex w-full cursor-pointer items-center gap-2 border-l-2 border-transparent px-3 py-1 text-left transition-colors', status === 'M' ? 'text-wg-honey hover:bg-wg-honey/10' : 'hover:bg-wg-bg-surface hover:text-wg-text-primary', file.kind === 'directory' && 'font-medium text-wg-text-primary', selected && 'border-l-wg-honey bg-wg-bg-surface text-wg-text-primary')} style={{ paddingLeft: `${10 + file.depth * 16}px` }}>
+                  {file.kind === 'directory' ? (expanded ? <ChevronDown size={14} className="text-wg-text-faint" /> : <ChevronRight size={14} className="text-wg-text-faint" />) : <FileText size={14} className={selected ? 'text-wg-honey' : 'text-wg-text-faint'} />}
                   <span className="truncate">{file.label}</span>
                   {status && <span className="ml-auto rounded-full bg-wg-honey/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-wg-honey">{status}</span>}
                 </button>
               );
             })}
+            {(projectFiles.status === 'ready' || projectFiles.status === 'fixture') && normalizedQuery && visibleFiles.length === 0 && (
+              <div className="mx-3 rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">
+                No project files match "{deferredQuery.trim()}".
+              </div>
+            )}
           </div>
         )}
 
         {activeSidebarTab === 'changes' && (
           <div className="space-y-1 px-2">
+            <div className="mb-2 flex items-center justify-between gap-2 px-1 text-[10px] text-wg-text-faint">
+              <span>{visibleChanges.length === changeCounts.all ? `${changeCounts.all} changes` : `${visibleChanges.length} of ${changeCounts.all}`}</span>
+              <div className="flex rounded border border-wg-border-subtle bg-wg-bg-surface p-0.5" role="group" aria-label="Filter changes">
+                {([['all', 'All'], ['review', 'Review'], ['files', 'Files']] as const).map(([filter, label]) => (
+                  <button key={filter} type="button" aria-pressed={changeFilter === filter} onClick={() => setChangeFilter(filter)} className={cn('rounded px-1.5 py-0.5 text-[9px] transition-colors', changeFilter === filter ? 'bg-wg-bg-elevated text-wg-text-primary' : 'text-wg-text-faint hover:text-wg-text-secondary')}>{label} {changeCounts[filter]}</button>
+                ))}
+              </div>
+            </div>
             {visibleChanges.map((change) => (
-              <button key={change.id} type="button" onClick={() => selectChange(change.path)} className="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
-                <GitPullRequest size={14} className="mt-0.5 flex-shrink-0 text-wg-honey" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-mono text-xs">{change.path}</span>
-                  <span className="mt-1 block truncate text-xs text-wg-text-muted">{change.summary}</span>
-                </span>
-              </button>
+              <ChangeRow key={change.id} change={change} selected={selectedObject.type === 'file' && selectedObject.path === change.path} onSelect={selectChange} />
             ))}
-            {visibleChanges.length === 0 && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">No changes reported yet. Proposed edits will appear here for review.</div>}
+            {visibleChanges.length === 0 && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">{projectChanges.changes.length === 0 ? 'No changes reported yet. Proposed edits will appear here for review.' : 'No changes match this filter and search.'}</div>}
           </div>
         )}
 
@@ -349,7 +458,7 @@ export function ProjectFilesPane() {
             {developerRecords.map((record) => {
               const Icon = record.icon;
               return (
-                <button key={record.tab} type="button" onClick={() => setActiveInspectorTab(record.tab)} className="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
+                <button key={record.tab} type="button" onClick={() => { setActiveInspectorTab(record.tab); setInspectorCollapsed(false); }} className="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
                   <Icon size={14} className="mt-0.5 flex-shrink-0 text-wg-honey" />
                   <span className="min-w-0 flex-1">
                     <span className="block text-xs font-medium text-wg-text-primary">{record.label}</span>

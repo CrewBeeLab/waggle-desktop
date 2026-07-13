@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Bot, Brain, Check, ChevronDown } from 'lucide-react';
 import { ModelSelectorPopover } from '@/features/models/components/ModelProviderControls';
 import { useUIStore, type ReasoningEffort } from '@/app/state/ui-store';
@@ -69,11 +69,13 @@ type ComposerPickerOption = {
 };
 
 function ComposerPicker({ icon, title, value, label, options, onSelect }: { icon: ReactNode; title: string; value: string; label: string; options: ComposerPickerOption[]; onSelect: (value: string) => void }) {
+  const listboxId = useId();
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(Math.max(0, options.findIndex((option) => option.id === value)));
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const enabledOptions = options.filter((option) => !option.disabled);
+  const activeOptionId = open ? `${listboxId}-option-${activeIndex}` : undefined;
 
   useEffect(() => {
     if (!open) return undefined;
@@ -91,7 +93,7 @@ function ComposerPicker({ icon, title, value, label, options, onSelect }: { icon
     if (!candidate || candidate.disabled) return;
     onSelect(candidate.id);
     setOpen(false);
-    buttonRef.current?.focus();
+    requestAnimationFrame(() => buttonRef.current?.focus());
   };
 
   const moveActive = (direction: 1 | -1) => {
@@ -133,12 +135,28 @@ function ComposerPicker({ icon, title, value, label, options, onSelect }: { icon
             event.preventDefault();
             selectActive();
           }
-          if (event.key === 'Escape') {
+          if (event.key === 'Home' && open) {
             event.preventDefault();
+            const firstEnabled = options.findIndex((option) => !option.disabled);
+            if (firstEnabled >= 0) setActiveIndex(firstEnabled);
+          }
+          if (event.key === 'End' && open) {
+            event.preventDefault();
+            const lastEnabled = options.reduce((last, option, index) => option.disabled ? last : index, -1);
+            if (lastEnabled >= 0) setActiveIndex(lastEnabled);
+          }
+          if (event.key === 'Escape' && open) {
+            event.preventDefault();
+            event.stopPropagation();
             setOpen(false);
           }
         }}
-        className="flex max-w-[220px] items-center gap-1.5 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[11px] font-medium text-wg-text-secondary transition-colors hover:border-wg-border-subtle hover:bg-wg-bg-surface hover:text-wg-text-primary focus:border-wg-border-default focus:outline-none"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? listboxId : undefined}
+        aria-activedescendant={activeOptionId}
+        aria-label={title}
+        className="flex h-7 max-w-[220px] items-center gap-1.5 rounded-md border border-transparent bg-transparent px-1.5 text-[11px] font-medium text-wg-text-secondary transition-colors hover:border-wg-border-subtle hover:bg-wg-bg-surface hover:text-wg-text-primary focus:border-wg-border-default focus:outline-none"
         title={title}
       >
         {icon}
@@ -146,7 +164,7 @@ function ComposerPicker({ icon, title, value, label, options, onSelect }: { icon
         <ChevronDown size={11} className={cn('text-wg-text-faint transition-transform', open && 'rotate-180')} />
       </button>
       {open && (
-        <div ref={popoverRef} className="absolute bottom-full left-0 z-50 mb-2 w-72 rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-2 shadow-2xl shadow-black/30">
+        <div ref={popoverRef} id={listboxId} role="listbox" aria-label={title} className="absolute bottom-full left-0 z-50 mb-2 w-72 rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-2 shadow-2xl shadow-black/30">
           <div className="px-2 pb-2 text-[10px] font-medium uppercase tracking-wider text-wg-text-faint">{title}</div>
           <div className="max-h-80 overflow-y-auto">
             {grouped.map((group) => (
@@ -159,13 +177,17 @@ function ComposerPicker({ icon, title, value, label, options, onSelect }: { icon
                     return (
                       <button
                         key={option.id}
+                        id={`${listboxId}-option-${options.findIndex((item) => item.id === option.id)}`}
                         type="button"
+                        role="option"
+                        aria-selected={selected}
                         disabled={option.disabled}
                         onMouseEnter={() => setActiveIndex(options.findIndex((item) => item.id === option.id))}
                         onClick={() => {
                           if (option.disabled) return;
                           onSelect(option.id);
                           setOpen(false);
+                          requestAnimationFrame(() => buttonRef.current?.focus());
                         }}
                         title={option.disabled ? option.description : option.label}
                         className={cn(

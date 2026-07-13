@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "electron-vite dev",
     "dev:web": "vite --port=3000 --host=0.0.0.0",
-    "ci": "npm run typecheck && npm test && npm run build && npm run build:web",
+    "ci": "npm run typecheck && npm test && npm run test:ui-toolkit && npm run build && npm run build:web && npm run test:bundle",
     "build": "electron-vite build",
     "build:web": "vite build",
     "package": "npm run package:development",
@@ -40,9 +40,15 @@
     "typecheck": "tsc --noEmit",
     "lint": "npm run typecheck",
     "test": "tsx scripts/tests/desktop-smoke.ts",
+    "test:bundle": "node scripts/tests/bundle-budget.mjs",
     "test:frontend:matrix": "tsx scripts/tests/frontend-feature-matrix.ts",
     "test:frontend:user-flows": "node scripts/desktop-harness-smoke.mjs",
-    "test:desktop:harness": "node scripts/desktop-harness-smoke.mjs"
+    "test:desktop:harness": "node scripts/desktop-harness-smoke.mjs",
+    "test:ui-toolkit": "node .codex/skills/frontend-ui-interaction-testing/scripts/test-toolkit.mjs && node .codex/skills/frontend-ui-interaction-testing/scripts/validate-ui-cases.mjs tests/ui/waggle-desktop.cases.json",
+    "test:desktop:live-audit": "node .codex/skills/frontend-ui-interaction-testing/scripts/run-ui-cases.mjs --cases tests/ui/waggle-desktop.cases.json --case FE-A11Y-07",
+    "test:desktop:project-picker": "node .codex/skills/frontend-ui-interaction-testing/scripts/run-ui-cases.mjs --cases tests/ui/waggle-desktop.cases.json --case FE-PRJ-04,FE-PRJ-05",
+    "test:desktop:settings": "node .codex/skills/frontend-ui-interaction-testing/scripts/run-ui-cases.mjs --cases tests/ui/waggle-desktop.cases.json --case FE-SET-09",
+    "test:desktop:ui-cases": "node .codex/skills/frontend-ui-interaction-testing/scripts/run-ui-cases.mjs --cases tests/ui/waggle-desktop.cases.json"
   },
   "dependencies": {
     "@crewbeelab/waggle-sdk": "^0.8.12",
@@ -50,7 +56,6 @@
     "@vitejs/plugin-react": "^5.0.4",
     "clsx": "^2.1.1",
     "lucide-react": "^0.546.0",
-    "motion": "^12.23.24",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "react-markdown": "^10.1.0",

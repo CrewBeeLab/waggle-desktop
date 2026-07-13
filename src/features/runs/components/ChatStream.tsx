@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, FileText, GitPullRequest, ShieldQuestion, Terminal, X } from 'lucide-react';
 import type { ToolInspectorSnapshot } from '@/app/state/ui-store';
@@ -7,6 +7,7 @@ import {
   AssistantTextStreamBuffer,
   assistantTextFromEvent,
   buildTimelineSegments,
+  resolvedConfirmationDecisionsFromEvents,
   toolFailureDetail,
   type TimelineSegment,
   type TimelineToolCallRecord,
@@ -22,10 +23,12 @@ type ChatStreamProps = {
   toolCalls?: readonly TimelineToolCallRecord[];
   pendingConfirmations?: readonly unknown[];
   onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void;
-  onReviewDiff?: (path?: string) => void;
-  onApproveConfirmation?: (confirmationId: string) => void;
-  onDenyConfirmation?: (confirmationId: string) => void;
+  onReviewDiff?: (path?: string, confirmationId?: string) => void;
+  onApproveConfirmation?: (confirmationId: string) => void | Promise<void>;
+  onDenyConfirmation?: (confirmationId: string) => void | Promise<void>;
   canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean;
+  confirmationDecisionsInFlight?: Readonly<Record<string, 'approve' | 'deny'>>;
+  resolvedConfirmationDecisions?: Readonly<Record<string, 'approve' | 'deny'>>;
 };
 
 export type ChatMessage = {
@@ -181,8 +184,21 @@ const useBufferedTimeline = (segments: TimelineSegment[]) => {
   return visibleText;
 };
 
-export function ChatStream({ events, messages = [], developerMode, streaming = false, toolCalls, pendingConfirmations = [], onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation }: ChatStreamProps) {
-  const segments = useMemo(() => buildTimelineSegments(events, messages, developerMode, streaming, toolCalls), [developerMode, events, messages, streaming, toolCalls]);
+export function ChatStream({ events, messages = [], developerMode, streaming = false, toolCalls, pendingConfirmations = [], onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation, confirmationDecisionsInFlight = {}, resolvedConfirmationDecisions = {} }: ChatStreamProps) {
+  const effectiveResolvedConfirmationDecisions = useMemo(() => ({
+    ...resolvedConfirmationDecisionsFromEvents(events),
+    ...resolvedConfirmationDecisions,
+  }), [events, resolvedConfirmationDecisions]);
+  const segments = useMemo(() => buildTimelineSegments(events, messages, developerMode, streaming, toolCalls).map((segment) => {
+    if (segment.type !== 'approval') return segment;
+    const localDecision = effectiveResolvedConfirmationDecisions[segment.confirmationId];
+    if (!localDecision || segment.status !== 'needs_approval') return segment;
+    return {
+      ...segment,
+      decision: localDecision === 'deny' ? 'denied' as const : 'approved' as const,
+      status: localDecision === 'deny' ? 'denied' as const : 'succeeded' as const,
+    };
+  }), [developerMode, effectiveResolvedConfirmationDecisions, events, messages, streaming, toolCalls]);
   const visibleText = useBufferedTimeline(segments);
 
   if (segments.length === 0) {
@@ -200,11 +216,13 @@ export function ChatStream({ events, messages = [], developerMode, streaming = f
       onApproveConfirmation={onApproveConfirmation}
       onDenyConfirmation={onDenyConfirmation}
       canApproveConfirmation={canApproveConfirmation}
+      confirmationDecisionsInFlight={confirmationDecisionsInFlight}
+      resolvedConfirmationDecisions={effectiveResolvedConfirmationDecisions}
     />
   );
 }
 
-function ConversationTimeline({ segments, visibleText, developerMode, pendingConfirmations, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation }: { segments: TimelineSegment[]; visibleText: Record<string, string>; developerMode: boolean; pendingConfirmations: readonly unknown[]; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string) => void; onApproveConfirmation?: (confirmationId: string) => void; onDenyConfirmation?: (confirmationId: string) => void; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean }) {
+function ConversationTimeline({ segments, visibleText, developerMode, pendingConfirmations, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation, confirmationDecisionsInFlight, resolvedConfirmationDecisions }: { segments: TimelineSegment[]; visibleText: Record<string, string>; developerMode: boolean; pendingConfirmations: readonly unknown[]; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string) => void; onApproveConfirmation?: (confirmationId: string) => void | Promise<void>; onDenyConfirmation?: (confirmationId: string) => void | Promise<void>; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean; confirmationDecisionsInFlight: Readonly<Record<string, 'approve' | 'deny'>>; resolvedConfirmationDecisions: Readonly<Record<string, 'approve' | 'deny'>> }) {
   const existingApprovals = new Set(segments.flatMap((segment) => segment.type === 'approval' ? [segment.confirmationId] : []));
   const inlinePendingConfirmations = pendingConfirmations
     .map((confirmation, index) => ({
@@ -229,28 +247,45 @@ function ConversationTimeline({ segments, visibleText, developerMode, pendingCon
           onApproveConfirmation={onApproveConfirmation}
           onDenyConfirmation={onDenyConfirmation}
           canApproveConfirmation={canApproveConfirmation}
+          confirmationDecisionInFlight={segment.type === 'approval' ? confirmationDecisionsInFlight[segment.confirmationId] : undefined}
         />
       ))}
       {inlinePendingConfirmations.map((confirmation) => (
         <div key={confirmation.id}>
-          <ApprovalSegmentView
+          {resolvedConfirmationDecisions[confirmation.id] ? <ResolvedApprovalSegmentView segment={{
+            id: `approval:${confirmation.id}`,
+            runId: '',
+            sequenceStart: 0,
+            createdAt: '',
+            type: 'approval',
+            confirmationId: confirmation.id,
+            title: confirmation.title,
+            reason: confirmation.reason,
+            target: confirmation.target,
+            risk: confirmation.requiredReview === 'command' ? 'high' : 'medium',
+            requiredReview: confirmation.requiredReview,
+            actions: [],
+            decision: resolvedConfirmationDecisions[confirmation.id] === 'deny' ? 'denied' : 'approved',
+            status: resolvedConfirmationDecisions[confirmation.id] === 'deny' ? 'denied' : 'succeeded',
+          }} /> : <ApprovalSegmentView
             title={confirmation.title}
             reason={confirmation.reason}
             target={confirmation.target}
             reviewLabel={confirmation.requiredReview === 'command' ? 'Review command' : 'Review diff'}
-            onReview={() => onReviewDiff?.(confirmation.target)}
+            onReview={() => onReviewDiff?.(confirmation.target, confirmation.id)}
             canApprove={canApproveConfirmation?.(confirmation.id, confirmation.target, confirmation.requiredReview) ?? true}
             approveDisabledReason={confirmation.requiredReview === 'diff' ? 'Diff is not ready yet.' : 'Review details are not ready yet.'}
             onApprove={() => onApproveConfirmation?.(confirmation.id)}
             onDeny={() => onDenyConfirmation?.(confirmation.id)}
-          />
+            decisionInFlight={confirmationDecisionsInFlight[confirmation.id]}
+          />}
         </div>
       ))}
     </div>
   );
 }
 
-const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visibleText, developerMode, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation }: { segment: TimelineSegment; visibleText?: string; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string) => void; onApproveConfirmation?: (confirmationId: string) => void; onDenyConfirmation?: (confirmationId: string) => void; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean }) {
+const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visibleText, developerMode, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation, confirmationDecisionInFlight }: { segment: TimelineSegment; visibleText?: string; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string) => void; onApproveConfirmation?: (confirmationId: string) => void | Promise<void>; onDenyConfirmation?: (confirmationId: string) => void | Promise<void>; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean; confirmationDecisionInFlight?: 'approve' | 'deny' }) {
   if (segment.type === 'user_message') return <ChatBubble role="user" text={segment.text} />;
   if (segment.type === 'assistant_text') {
     const displayText = segment.streaming ? visibleText ?? '' : segment.text;
@@ -258,30 +293,56 @@ const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visible
     return <ChatBubble role="assistant" text={displayText} label={segment.streamKind === 'thinking' ? 'Thinking' : undefined} streaming={segment.streaming} stableMarkdown={segment.renderMode === 'markdown_stable'} subtle={segment.streamKind === 'thinking'} />;
   }
   if (segment.type === 'tool_call') return <ToolCallSegmentView segment={segment} developerMode={developerMode} onSelectTool={onSelectTool} onReviewDiff={onReviewDiff} />;
-  if (segment.type === 'diff_summary') return <InlineSummarySegment icon="diff" title={segment.summary} detail={segment.changedFiles.join('\n')} onAction={() => onReviewDiff?.(segment.changedFiles[0])} actionLabel="Review diff" />;
+  if (segment.type === 'diff_summary') {
+    const previewLimit = 5;
+    const remaining = Math.max(0, segment.changedFiles.length - previewLimit);
+    const detail = [...segment.changedFiles.slice(0, previewLimit), ...(remaining > 0 ? [`+${remaining} more files`] : [])].join('\n');
+    return <InlineSummarySegment icon="diff" title={segment.summary} detail={detail} onAction={() => onReviewDiff?.(segment.changedFilePaths[0])} actionLabel="Review diff" />;
+  }
   if (segment.type === 'artifact') return <InlineSummarySegment icon="file" title={segment.title} detail={segment.path ?? segment.artifactId} />;
   if (segment.type === 'approval') {
+    if (segment.status !== 'needs_approval') {
+      return <ResolvedApprovalSegmentView segment={segment} />;
+    }
     return (
       <ApprovalSegmentView
         title={segment.title}
         reason={segment.reason}
         target={segment.target}
         reviewLabel={segment.requiredReview === 'command' ? 'Review command' : 'Review diff'}
-        onReview={() => onReviewDiff?.(segment.target)}
+        onReview={() => onReviewDiff?.(segment.target, segment.confirmationId)}
         canApprove={canApproveConfirmation?.(segment.confirmationId, segment.target, segment.requiredReview ?? 'none') ?? true}
         approveDisabledReason={segment.requiredReview === 'diff' ? 'Diff is not ready yet.' : 'Review details are not ready yet.'}
         onApprove={() => onApproveConfirmation?.(segment.confirmationId)}
         onDeny={() => onDenyConfirmation?.(segment.confirmationId)}
+        decisionInFlight={confirmationDecisionInFlight}
       />
     );
   }
   return (
     <div className="rounded-md border border-wg-danger/30 bg-wg-danger/5 p-3 text-[12px] text-wg-danger">
       <div className="font-medium">{segment.title}</div>
-      <div className="mt-1 text-wg-danger/80">{segment.detail}</div>
+          <div className="mt-1 text-wg-danger">{segment.detail}</div>
     </div>
   );
 });
+
+function ResolvedApprovalSegmentView({ segment }: { segment: Extract<TimelineSegment, { type: 'approval' }> }) {
+  const denied = segment.decision === 'denied' || segment.status === 'denied';
+  const expired = segment.decision === 'expired';
+  const label = denied ? 'Permission denied' : expired ? 'Request expired' : 'Permission approved';
+  const Icon = denied || expired ? X : Check;
+  return (
+    <div data-confirmation-status={segment.decision ?? 'approved'} className="rounded-md border border-wg-border-subtle bg-wg-bg-panel px-3 py-2 text-[12px]">
+      <div className="flex min-w-0 items-center gap-2">
+        <Icon size={13} className={denied || expired ? 'shrink-0 text-wg-text-muted' : 'shrink-0 text-wg-success'} />
+        <ShieldQuestion size={14} className="shrink-0 text-wg-text-muted" />
+        <span className="font-medium text-wg-text-secondary">{label}</span>
+        {segment.target && <span className="min-w-0 truncate font-mono text-[11px] text-wg-text-muted">{segment.target}</span>}
+      </div>
+    </div>
+  );
+}
 
 function ChatBubble({ role, text, label, muted, streaming, stableMarkdown = true, subtle = false }: { role: 'user' | 'assistant'; text: string; label?: string; muted?: string; streaming?: boolean; stableMarkdown?: boolean; subtle?: boolean }) {
   return (
@@ -345,19 +406,17 @@ function renderInlineMarkdown(text: string) {
   });
 }
 
-function ToolCallSegmentView({ segment, developerMode, onSelectTool, onReviewDiff }: { segment: ToolCallSegment; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string) => void }) {
-  const [expanded, setExpanded] = useState(segment.status === 'failed' || segment.status === 'denied' || segment.status === 'needs_approval');
+function ToolCallSegmentView({ segment, developerMode, onSelectTool, onReviewDiff }: { segment: ToolCallSegment; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const detailsId = useId();
   const isPatch = segment.toolName.toLowerCase().includes('patch') || segment.toolName.toLowerCase().includes('write');
   const isShell = segment.toolName.toLowerCase().includes('shell') || segment.toolName.toLowerCase().includes('sh');
   const Icon = segment.toolName.toLowerCase().includes('shell') ? Terminal : isPatch ? GitPullRequest : FileText;
   const issue = segment.status === 'failed' || segment.status === 'denied' ? toolFailureDetail(record({ output: { error: segment.summary } })) ?? segment.summary : undefined;
   const outputPreviewContent = segment.outputPreview?.content ?? (isShell && segment.outputPreview ? 'No stdout reported.' : undefined);
-
-  useEffect(() => {
-    if (segment.status === 'failed' || segment.status === 'denied' || segment.status === 'needs_approval') {
-      setExpanded(true);
-    }
-  }, [segment.status]);
+  const statusLabel = segment.status === 'needs_approval' ? 'needs approval' : segment.status === 'succeeded' ? 'done' : segment.status;
+  const titlePrefix = segment.title.split(/\s+·\s+/)[0]?.trim() || segment.title;
+  const displayTitle = titlePrefix.length > 48 ? `${titlePrefix.slice(0, 45).trimEnd()}...` : titlePrefix;
 
   return (
     <div>
@@ -369,6 +428,11 @@ function ToolCallSegmentView({ segment, developerMode, onSelectTool, onReviewDif
       >
         <button
           type="button"
+          data-tool-call-id={segment.toolCallId}
+          aria-expanded={expanded}
+          aria-controls={detailsId}
+          aria-label={`${segment.title}${segment.target ? ` ${segment.target}` : ''}, ${statusLabel}`}
+          title={expanded ? 'Hide tool details' : 'Show tool details'}
           onClick={(event) => {
             event.stopPropagation();
             onSelectTool?.(segment.toolCallId, {
@@ -388,16 +452,22 @@ function ToolCallSegmentView({ segment, developerMode, onSelectTool, onReviewDif
         >
           <StatusIcon status={segment.status} />
           <Icon size={14} className="text-wg-text-muted" />
-          <span className="font-medium text-wg-text-secondary">{segment.title}</span>
-          {segment.target && <span className="min-w-0 truncate font-mono text-[11px] text-wg-text-muted">{segment.target}</span>}
+          <span className="shrink-0 font-medium text-wg-text-secondary">{displayTitle}</span>
+          {segment.target && <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-wg-text-muted">{segment.target}</span>}
           <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[10px] text-wg-text-faint">
-            {segment.durationMs ? `${segment.durationMs}ms` : segment.status}
+            {segment.durationMs ? `${segment.durationMs}ms` : statusLabel}
           </span>
           {expanded ? <ChevronDown size={13} className="text-wg-text-faint" /> : <ChevronRight size={13} className="text-wg-text-faint" />}
         </button>
 
+        {!expanded && issue && (
+          <div className={segment.status === 'failed' ? 'border-t border-wg-danger/15 px-3 py-2 text-[11px] leading-relaxed text-wg-danger' : 'border-t border-wg-honey/15 px-3 py-2 text-[11px] leading-relaxed text-wg-honey'} title={issue}>
+            <span className="line-clamp-2">{issue}</span>
+          </div>
+        )}
+
         {expanded && (
-          <div className="space-y-2 border-t border-wg-border-subtle px-3 py-3 text-[12px]">
+          <div id={detailsId} className="space-y-2 border-t border-wg-border-subtle px-3 py-3 text-[12px]">
             <p className={segment.status === 'failed' ? 'text-wg-danger' : segment.status === 'denied' ? 'text-wg-honey' : 'text-wg-text-secondary'}>{issue ?? segment.summary}</p>
             {segment.inputPreview && <ToolPreviewBlock title={segment.inputPreview.label ?? 'Input'} content={segment.inputPreview.content} path={segment.inputPreview.path} lineCount={segment.inputPreview.lineCount} />}
             {segment.outputPreview && <ToolPreviewBlock title={segment.outputPreview.label ?? 'Output'} content={outputPreviewContent} path={segment.outputPreview.path} lineCount={segment.outputPreview.lineCount} />}
@@ -437,9 +507,24 @@ function ToolPreviewBlock({ title, content, path, lineCount }: { title: string; 
   );
 }
 
-function ApprovalSegmentView({ title, reason, target, reviewLabel, canApprove = true, approveDisabledReason = 'Required review is not ready yet.', onReview, onApprove, onDeny }: { title: string; reason: string; target?: string; reviewLabel: string; canApprove?: boolean; approveDisabledReason?: string; onReview?: () => void; onApprove?: () => void; onDeny?: () => void }) {
+function ApprovalSegmentView({ title, reason, target, reviewLabel, canApprove = true, approveDisabledReason = 'Required review is not ready yet.', onReview, onApprove, onDeny, decisionInFlight }: { title: string; reason: string; target?: string; reviewLabel: string; canApprove?: boolean; approveDisabledReason?: string; onReview?: () => void; onApprove?: () => void | Promise<void>; onDeny?: () => void | Promise<void>; decisionInFlight?: 'approve' | 'deny' }) {
+  const submissionLockRef = useRef(false);
+  const [localDecisionInFlight, setLocalDecisionInFlight] = useState<'approve' | 'deny'>();
+  const activeDecision = decisionInFlight ?? localDecisionInFlight;
+  const submitting = Boolean(activeDecision);
+  const submitDecision = (decision: 'approve' | 'deny', submit: (() => void | Promise<void>) | undefined) => {
+    if (!submit || submissionLockRef.current || decisionInFlight) return;
+    submissionLockRef.current = true;
+    setLocalDecisionInFlight(decision);
+    void Promise.resolve()
+      .then(submit)
+      .finally(() => {
+        submissionLockRef.current = false;
+        setLocalDecisionInFlight(undefined);
+      });
+  };
   return (
-    <div className="rounded-md border border-wg-honey/30 bg-wg-bg-panel p-3">
+    <div aria-busy={submitting} className="rounded-md border border-wg-honey/30 bg-wg-bg-panel p-3">
         <div className="mb-1 text-[10px] font-semibold text-wg-honey">Action required</div>
       <div className="mb-1 flex items-center gap-2 text-[13px] font-medium text-wg-text-primary">
         <ShieldQuestion size={14} className="text-wg-honey" />
@@ -452,11 +537,12 @@ function ApprovalSegmentView({ title, reason, target, reviewLabel, canApprove = 
           {reviewLabel}
         </button>
         <div className="flex gap-2">
-          <button type="button" onClick={onDeny} disabled={!onDeny} className="rounded px-2.5 py-1 text-[11px] font-medium text-wg-text-muted transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">Deny</button>
-          <button type="button" onClick={onApprove} disabled={!onApprove || !canApprove} title={!canApprove ? approveDisabledReason : 'Approve once'} className="rounded border border-wg-border-subtle bg-wg-bg-elevated px-2.5 py-1 text-[11px] font-medium text-wg-text-primary transition-colors hover:bg-wg-bg-surface hover:border-wg-border-default disabled:cursor-not-allowed disabled:opacity-50">Approve once</button>
+          <button type="button" onClick={() => submitDecision('deny', onDeny)} disabled={!onDeny || submitting} className="rounded px-2.5 py-1 text-[11px] font-medium text-wg-text-muted transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">{activeDecision === 'deny' ? 'Denying…' : 'Deny'}</button>
+          <button type="button" onClick={() => submitDecision('approve', onApprove)} disabled={!onApprove || !canApprove || submitting} title={!canApprove ? approveDisabledReason : submitting ? 'Decision is being submitted' : 'Approve once'} className="rounded border border-wg-border-subtle bg-wg-bg-elevated px-2.5 py-1 text-[11px] font-medium text-wg-text-primary transition-colors hover:bg-wg-bg-surface hover:border-wg-border-default disabled:cursor-not-allowed disabled:opacity-50">{activeDecision === 'approve' ? 'Approving…' : 'Approve once'}</button>
         </div>
       </div>
       {!canApprove && <div className="mt-2 text-[11px] text-wg-text-muted">{approveDisabledReason}</div>}
+      {submitting && <div className="mt-2 text-[11px] text-wg-text-muted" role="status">Submitting decision to the Control Plane…</div>}
     </div>
   );
 }

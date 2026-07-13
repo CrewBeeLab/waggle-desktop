@@ -28,16 +28,16 @@ Use it to decide what must be tested before claiming frontend readiness.
 | --- | --- | --- |
 | Hash-router desktop app shell | Implemented | `src/app/App.tsx`, `src/app/layout/AppShell.tsx` |
 | Initial redirect to last Project / Session when valid | Implemented | `InitialRedirect`, `readLastWorkbenchSelection` |
-| Start window instead of permanent Home navigation | Implemented | `/start`, `GatewayPage`, no Home activity rail item |
-| Top command bar with project/session breadcrumb | Implemented | `TopCommandBar` |
+| Task-oriented Start window instead of permanent Home navigation | Implemented | `/start`, `GatewayPage`; connected state shows compact Project actions/search/list without repeating connection or default-agent configuration |
+| Responsive top command bar with Project/Session breadcrumb | Implemented | `TopCommandBar`; the command entry becomes an icon below 1100px so current context remains readable |
 | Session switcher from top bar | Implemented | `TopCommandBar` |
 | New / rename / archive Session from top bar | Implemented | `TopCommandBar`, runtime session APIs |
-| Command palette visual placeholder | Guarded | Disabled `Search or run command…` button |
+| Searchable Command Palette | Implemented | `CommandPalette`, top-bar button, `Ctrl/Cmd+K`, contextual Project/View/Application commands |
 | Settings route | Implemented | `/settings`, `SettingsPage` |
-| Project settings page | Implemented | `/workbench/:projectId/settings`, `ProjectSettingsPage`, Project sidebar wrench entry |
+| Project settings page with progressive disclosure | Implemented | `/workbench/:projectId/settings`, `ProjectSettingsPage`; ordinary mode shows user tasks and Developer Mode reveals advanced identifiers/boundary notes |
 | Compatibility / Doctor page | Implemented | `/compatibility`, `CompatibilityPage`, Settings Doctor link |
 | Workbench route and session route | Implemented | `/workbench/:projectId`, `/workbench/:projectId/session/:sessionId` |
-| Route guard against fixture/offline/non-SDK projects | Implemented | `WorkbenchPage` redirects to `/start` |
+| Offline/non-SDK route recovery | Implemented | `WorkbenchPage` preserves the intended route and offers in-place Control Plane reconnection without synthetic project/session data. |
 | Low-noise bottom status bar | Implemented | `StatusBar` |
 | Utility drawers | Implemented | `UtilityDrawers` |
 
@@ -52,19 +52,20 @@ Use it to decide what must be tested before claiming frontend readiness.
 | Store bearer token outside renderer localStorage | Implemented | Electron `secureToken` bridge/safeStorage |
 | Bootstrap / compatibility / doctor loading | Implemented | `runtime-store.initialize`, `refreshDiagnostics` |
 | Connection failure message with next actions | Implemented | `GatewayPage`, `RunConsolePage`, `RunErrorNoticePanel` |
-| Fixture fallback clearly identified as demo/degraded | Partial | Runtime state and status bar show fixture/demo, but normal Workbench route requires live mode |
+| Explicit fixture mode and disconnected recovery are distinct | Implemented | Forced fixture mode is labelled Demo data; real connection failures enter offline mode, preserve the Workbench route, and offer in-place retry without synthetic Project or Session data |
 
 ### 1.3 Project lifecycle and project picker
 
 | Feature | Status | Primary implementation |
 | --- | --- | --- |
-| Recent live Project list | Implemented | `GatewayPage`, `runtime-store.refreshProjects` |
+| Searchable, compact recent Project list | Implemented | `GatewayPage`; sorts newest first, renders the ten most recent Projects by default, expands the full collection on demand, and searches all safe list-projected paths and names regardless of disclosure state |
+| Safe workspace summary in Project list | Implemented | Waggle `b6e9982` and SDK 0.8.12 project `PublicProjectView.workspaceSummary`; Desktop maps local/managed/Product/unavailable classifications directly and performs no list-time filesystem-detail fanout |
 | Open Project Workbench | Implemented | `GatewayPage`, `WorkbenchPage` |
 | Create managed workspace Project | Implemented | `GatewayPage`, `runtime-store.createProject`; sends `managed_workspace` for the connected Control Plane environment |
-| Open local folder as `process_local` Project | Implemented | Electron `dialog.openDirectory`, `createProject({ rootPath })`; the selected physical folder must be visible to the local sidecar or explicitly mounted Control Plane |
+| Open local folder as `process_local` Project | Implemented | Electron `dialog.openDirectory`, `createProject({ rootPath })`; normalized paths reuse the newest existing Project before POST, and a new folder must be visible to the local sidecar or explicitly mounted Control Plane |
 | `desktop-default` template on create | Implemented | `runtime-store.createProject` |
 | Typeless Project UI; no `project.kind` / `source.type` branching | Implemented | `runtime-projections.mapProject`, smoke assertions |
-| Archive Project | Implemented | `GatewayPage`, `runtime-store.archiveProject` |
+| Archive Project with safe confirmation | Implemented | `GatewayPage`, `ProjectSettingsPage`, `ProjectArchiveDialog`, `runtime-store.archiveProject`; Cancel receives initial focus and Esc restores the trigger |
 | Restore last Project / Session | Implemented | `InitialRedirect`, UI store persistence |
 
 ### 1.4 Workbench shell and context sidebar
@@ -72,21 +73,25 @@ Use it to decide what must be tested before claiming frontend readiness.
 | Feature | Status | Primary implementation |
 | --- | --- | --- |
 | Workbench-first layout | Implemented | `WorkbenchPage` |
-| Sidebar tabs: Sessions / Files / Changes | Implemented | `ProjectFilesPane` |
+| Single Activity Rail: Sessions / Files / Changes / Doctor | Implemented | `ProjectFilesPane`; the icon rail is the only Workbench section switcher |
 | Refresh sessions/files/changes | Implemented | `ProjectFilesPane.refresh` |
 | Search sessions | Implemented | `ProjectFilesPane` local filter |
 | Search files | Implemented | `ProjectFilesPane` local filter |
 | Search changes | Implemented | `ProjectFilesPane` local filter |
-| Sidebar collapse state | Implemented | `ui-store.sidebarCollapsed`; no visible control currently surfaced |
-| Activity Rail from PRD | Guarded | Collapsed into sidebar/top/status; no separate rail component |
+| Collapsible left sidebar | Implemented | Top-bar panel control and `Ctrl/Cmd+B` return the full sidebar width to Conversation; the non-sensitive layout preference survives reload and the same control restores it |
+| Activity Rail from PRD | Implemented | `ProjectFilesPane` icon rail with tooltip, aria label, and selected state |
+| Dense accessible action targets | Implemented | Global toolbar and Project-header icons retain compact IDE visuals with 28×28px hit areas; actionable Status Bar items use its full 24px height; Electron Harness measures production DOM geometry |
+| Accessible small-text hierarchy | Implemented | Calibrated muted/faint/error tokens retain low-noise hierarchy while meeting at least 4.5:1 on standard surfaces; smoke checks token contrast and Electron Harness scans rendered text |
+| High-frequency task targets | Implemented | Start navigation and session search expose 32px-high targets; Composer Agent/Model/Reasoning selectors expose at least 28px height; send/stop/start actions expose 32×32px targets without increasing visual noise |
 
 ### 1.5 Sessions, composer, and AgentPackage selection
 
 | Feature | Status | Primary implementation |
 | --- | --- | --- |
-| Create Session | Implemented | `ProjectFilesPane`, `TopCommandBar`, `runtime-store.createProjectSession` |
+| Draft-first New Session | Implemented | `ProjectFilesPane`, `TopCommandBar`, `EmptyWorkbenchPage`; persistent Session creation is delayed until the first task submission. |
 | List/open Sessions | Implemented | `ProjectFilesPane`, `TopCommandBar` |
 | Rename Session | Implemented | `TopCommandBar`, `ProjectFilesPane`, `runtime-store.updateProjectSessionTitle` |
+| Missing Session title fallback | Implemented | `mapSession` preserves explicit titles and derives a bounded display title from the first user message only when needed |
 | Archive Session | Implemented | `TopCommandBar`, `ProjectFilesPane`, `runtime-store.archiveProjectSession` |
 | Session-first routing | Implemented | `/workbench/:projectId/session/:sessionId`, smoke tests |
 | Empty Workbench task composer | Implemented | `EmptyWorkbenchPage` |
@@ -96,8 +101,8 @@ Use it to decide what must be tested before claiming frontend readiness.
 | AgentPackage selector | Implemented | `ComposerSelectors`, `runtime-store.refreshAgentPackages` |
 | Runnable package disable state | Implemented | `ComposerSelectors`, `canStartRuns` |
 | Reasoning effort selector | Implemented | `ComposerSelectors`, `toRunModelReasoningEffort` |
-| Slash commands | Guarded | PRD P1; placeholder text only |
-| `@` file mention behavior | Partial | Placeholder text exists; parsing/attachment behavior is not implemented |
+| Slash commands | Implemented | `WorkbenchComposerInput`; `/new`, `/sessions`, `/files`, `/changes`, `/doctor`, `/settings` with keyboard navigation |
+| `@` file mention behavior | Implemented | `WorkbenchComposerInput` searches the governed Project file tree; keyboard selection inserts a relative reference; `runtime-store` sends only known paths as structured `input.fileReferences` and `contextPatch.fileReferences` |
 
 ### 1.6 Run creation, streaming, and chat rendering
 
@@ -111,43 +116,45 @@ Use it to decide what must be tested before claiming frontend readiness.
 | Optimistic user/assistant messages | Implemented | `optimisticMessages` |
 | Load persisted Session messages | Implemented | `client.sdk.sessions.messages` |
 | Assistant `message.delta` aggregation | Implemented | `ChatStream.buildLiveMessages` |
-| Hide thinking content unless Developer Mode | Implemented | `ChatStream.textFromContentPart` |
-| Markdown rendering | Implemented | `MarkdownText` renders safe inline code and bold text without raw HTML injection |
-| Code block rendering | Implemented | fenced code blocks render as `<pre>` blocks without raw HTML injection |
-| Low-noise activity grouping | Implemented | `ChatStream.ActivityList` |
+| Thinking timeline content | Implemented | `ChatStream` renders thinking as a low-noise timeline segment while raw payloads remain Developer-only |
+| GFM Markdown rendering | Implemented | lazy `StableMarkdown` supports tables, headings, lists, blockquotes, links, emphasis, and safe text rendering |
+| Code block rendering | Implemented | fenced code blocks render as horizontally scrollable `<pre>` blocks without raw HTML execution |
+| Low-noise tool timeline | Implemented | `ToolCallSegmentView` renders tool status/input/output inline by sequence |
 | Tool failure detail surfaced | Implemented | `toolFailureDetail`, run summary tests |
 | Stream failure notice | Implemented | `describeLiveRunError`, `RunErrorNoticePanel` |
 | Run setup failure notice | Implemented | `describeComposerSendError`, `RunErrorNoticePanel` |
-| Polling fallback explicit UI proof | Partial | Runtime can expose stream mode; automated fallback scenario is not currently explicit |
+| Polling fallback explicit UI proof | Implemented | Runtime transport state reports SSE/polling/reconnecting; Harness closes SSE mid-run and verifies ordered replay plus visible fallback status |
 
 ### 1.7 Tool activity, approvals, and pending actions
 
 | Feature | Status | Primary implementation |
 | --- | --- | --- |
-| Tool activity row | Implemented | `ToolCallCard`, `ChatStream.ActivityList` |
-| Humanized tool labels | Implemented | `ToolCallCard.humanToolLabel`, `humanizeRunEvent` |
-| Inline approval card | Implemented | `ToolCallCard` ask mode, `RunConsolePage` pending confirmations |
+| Tool activity row | Implemented | `ToolCallSegmentView`, `timeline-segments` |
+| Humanized tool labels | Implemented | `ToolCallPublicView`, SDK helpers, Desktop fallback summaries |
+| Direct Mode shell command/output inspection | Implemented | Waggle `a51aa4e` + SDK 0.8.11 supply mode-aware bounded command/stdout/stderr/exit/duration previews; Desktop renders only canonical public fields |
+| Idempotent lifecycle preview snapshots | Implemented | SDK 0.8.11 merges lifecycle previews as information-monotonic snapshots and appends only explicit output deltas; repeated started/completed fixture coverage runs directly through the SDK reducer, and live replay renders one exact command |
+| Inline approval card | Implemented | `ApprovalSegmentView`, `RunConsolePage` pending confirmations |
 | Review diff from approval | Implemented | `reviewDiff`, Inspector `diff` tab |
 | Approve once | Implemented | `decidePendingAction`, confirmation decide API |
 | Deny | Implemented | `decidePendingAction`, confirmation decide API |
 | Pending actions drawer | Implemented | `ActionsRequiredDrawer` |
 | Status-bar pending action count | Implemented | `StatusBar` |
 | Fixture approval blocked | Implemented | disabled buttons / explanatory error |
-| Approval idempotency UI proof | Partial | UI calls server authority; explicit duplicate-click/idempotency automated test is not present |
+| Approval idempotency UI proof | Implemented | Shared confirmation-scoped in-flight lock covers Timeline, Inspector, and Actions drawer; Electron Harness verifies double-click dedupe, submitting state, transient failure, and retry |
 
 ### 1.8 Project files and changes
 
 | Feature | Status | Primary implementation |
 | --- | --- | --- |
 | Project Files tab | Implemented | `ProjectFilesPane` |
-| File tree from artifacts/evidence/tool paths | Partial | `refreshProjectFiles`, `createFileTree` |
+| Governed Project file tree | Implemented | SDK 0.8.7 `projects.files`, `refreshProjectFiles`, `createFileTree` |
 | File loading/empty/denied/error states | Implemented | `ProjectFilesPane` statuses |
 | File selection opens Inspector file tab | Implemented | `selectFile`, `ContextualInspector` |
 | Copy selected path | Implemented | Inspector diff tab |
-| Live file content preview | Partial | Placeholder says public file content/read-range endpoint is required |
+| Governed file content preview | Implemented | SDK 0.8.7 `projects.fileContent`, bounded Inspector preview with explicit policy errors |
 | Changes tab | Implemented | `ProjectFilesPane` |
-| Changed files from artifacts/confirmations/tool/evidence | Partial | `refreshProjectChanges` path projection, no canonical diff endpoint |
-| Diff viewer | Partial | Inspector shows known diff when available, otherwise clear unavailable placeholder |
+| Changed files from artifacts/confirmations/tool/evidence | Implemented | `refreshProjectChanges` consolidates each path and enriches it through SDK `runs.diff` / `runs.diffFile` |
+| Diff viewer | Implemented | Inspector renders governed patch/before-after content and line stats; metadata-only responses remain explicitly unavailable |
 | Approval-to-diff link | Implemented | Approval cards and Inspector controls |
 | Accept/reject changes separate from confirmation | Guarded | Confirmation decision is the P0 action; revert is P1 |
 
@@ -167,7 +174,7 @@ Use it to decide what must be tested before claiming frontend readiness.
 | Audit/evidence bundle fetch | Implemented | `client.fetchEvidence`, `trace`, `audit`, boundary/surface fetches |
 | Export audit bundle JSON | Implemented | Electron save dialog or browser download fallback |
 | Raw JSON hidden by default | Implemented | Raw tab is Developer Mode only |
-| Copy IDs broadly | Partial | Selected path copy exists; general copy IDs are not comprehensively surfaced |
+| Copy IDs broadly | Implemented | Selected path has its normal copy action; Developer Mode Inspector exposes one icon action that copies all identifiers available for the current selection as labelled lines without adding raw-ID noise to ordinary UI |
 
 ### 1.10 Diagnostics, settings, model configuration, and reference views
 
@@ -176,6 +183,7 @@ Use it to decide what must be tested before claiming frontend readiness.
 | Connection & Runtime diagnostics drawer | Implemented | `UtilityDrawers.DiagnosticsDrawer` |
 | Capability/governance health summaries | Implemented | `capabilityFromBootstrap`, diagnostics drawer |
 | Settings page | Implemented | `SettingsPage` |
+| Task-oriented Settings hierarchy | Implemented | Ordinary Settings exposes only Connection, Live updates, Models, Developer Mode, and Troubleshooting as unframed sections; SDK/provider/filesystem implementation details render only after the Developer Mode switch is enabled |
 | Control Plane profile settings | Implemented | `SettingsPage` |
 | Secure token status | Implemented | `SettingsPage`, Electron diagnostics |
 | Developer Mode toggle and persistence | Implemented | `ui-store`, `TopCommandBar`, `SettingsPage` |
@@ -185,12 +193,12 @@ Use it to decide what must be tested before claiming frontend readiness.
 | Local API key credential mode | Implemented | Waggle auth fallback, `{waggle_auth:...}` |
 | Run-scoped inline model credential with `persist=false` | Implemented | `runtime-store.createWorkbenchRun` |
 | Raw key not written to Waggle config / renderer localStorage | Implemented | Electron store guard, smoke/harness tests |
-| Product Mode Reference content | Implemented | `SettingsPage` reference sections |
+| Product integration reference content | Implemented | A compact business-confirmation boundary appears only in Developer Mode advanced runtime details |
 | Theme setting | Guarded | Dark-only P0; no theme switch |
-| Sidecar lifecycle | Guarded | `not_implemented_p0` |
-| Event mode preference setting | Gap | PRD setting listed; no visible user setting beyond runtime stream status |
-| Local folder permission prompt detail | Partial | Native folder picker exists; no richer permission education flow |
-| Diagnostics export | Partial | Audit bundle export exists; generic diagnostics export/copy is limited |
+| Sidecar lifecycle | Guarded | No lifecycle controls are exposed; Developer Mode reports the local sidecar as unavailable |
+| Event mode preference setting | Implemented | Settings exposes a two-option segmented control: Automatic prefers SSE and recovers with ordered polling, while Polling only skips SSE for restrictive networks; the non-sensitive preference persists locally and recreates the active SDK client without changing sequence semantics. Live Run `run_49309854-c066-49c9-a8c4-bed6057f1e68` proved polling-only thinking, shell lifecycle, and answer deltas reach the UI before durable completion |
+| Local folder permission prompt detail | Implemented | Start presents the selected-folder read boundary and staged-edit review behavior in plain language; Electron opens a purpose-labelled native directory picker, so folder selection is the authorization without an extra blocking modal |
+| Diagnostics export | Implemented | Connection & Runtime exposes a bounded, recursively redacted JSON report through Copy diagnostics; Electron Harness parses the clipboard payload and proves nested token/Bearer values are removed |
 
 ### 1.11 Electron and renderer safety boundaries
 
@@ -222,24 +230,24 @@ npm run test:frontend:matrix
 | Inspector/model smoke | `scripts/tests/smoke/inspector-and-model-surfaces.test.ts` | Inspector tabs, Developer Mode surfaces, audit bundle export seam, model provider UI, agent/model selectors. |
 | Navigation/gateway smoke | `scripts/tests/smoke/navigation-and-gateway.test.ts` | Start route, last selection redirect, gateway connection/project controls, no run-centric URL. |
 | Renderer boundary smoke | `scripts/tests/smoke/renderer-boundaries.test.ts` | No renderer core/runtime/fs imports and no token/API-key localStorage writes in checked files. |
-| Desktop harness | `npm run test:desktop:harness` / `scripts/desktop-harness-smoke.mjs` | Builds Electron, runs mock Control Plane, drives real renderer via CDP through project open, task submit, SSE deltas, approval, changes, Developer Mode, diagnostics, settings, model credential injection. |
-| Live UI smoke | `node scripts/tests/live-ui-send.mjs` | Requires live Control Plane; validates real UI send and SSE deltas. |
+| Desktop harness | `npm run test:desktop:harness` / `scripts/desktop-harness-smoke.mjs` | Builds Electron, runs mock Control Plane, drives real renderer via CDP through project open, task submit, SSE deltas, approval, changes, Developer Mode, diagnostics, settings, model credential injection, and failed connection recovery. |
+| Live UI smoke | `node scripts/tests/live-ui-send.mjs` | Requires live Control Plane; validates real UI send and SSE deltas. Set `WAGGLE_DESKTOP_LIVE_REQUIRE_REALTIME_UI=1` to require at least two distinct visible Thinking/Answer snapshots before the durable assistant message exists. |
 
 ### 2.1 Feature-to-test-code traceability
 
 | Feature group | Test case IDs | Executable command | Test code |
 | --- | --- | --- | --- |
 | Startup, connection, routing | FE-CON-01..FE-CON-05 | `npm run test:frontend:user-flows`; `npm test` guard | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/navigation-and-gateway.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts` |
-| Project lifecycle | FE-PRJ-01..FE-PRJ-03 | `npm run test:frontend:user-flows`; manual Electron for arbitrary local folder | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/runtime-control-plane.test.ts`; `scripts/tests/smoke/navigation-and-gateway.test.ts` |
-| Session lifecycle | FE-SES-01..FE-SES-04 | `npm run test:frontend:user-flows`; `npm test` guard | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/workbench-shell.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts` |
-| Composer, AgentPackage, model, run creation | FE-RUN-01..FE-RUN-09 | `npm run test:frontend:user-flows`; `npm test` guard | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/run-composer.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts` |
-| Streaming chat and errors | FE-CHAT-01..FE-CHAT-09 | `npm run test:frontend:user-flows`; live/manual for backend error variants | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/run-composer.test.ts` |
-| Approvals and pending actions | FE-APP-01..FE-APP-07 | `npm run test:frontend:user-flows`; manual/live for deny and duplicate-click variants | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/run-composer.test.ts`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts` |
+| Project lifecycle | FE-PRJ-01..FE-PRJ-06 | `npm run test:frontend:user-flows`; `npm run test:desktop:project-picker`; live local-filesystem boundary gate | `scripts/desktop-harness-smoke.mjs`; `tests/ui/waggle-desktop.cases.json`; `scripts/tests/smoke/runtime-control-plane.test.ts`; `scripts/tests/smoke/navigation-and-gateway.test.ts`; `scripts/tests/live-ui-send.mjs` |
+| Session lifecycle | FE-SES-01..FE-SES-11 | `npm run test:frontend:user-flows`; `npm test` guard; live UI shell gate | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/workbench-shell.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts`; `scripts/tests/live-ui-send.mjs` |
+| Composer, AgentPackage, model, run creation | FE-RUN-01..FE-RUN-13 | `npm run test:frontend:user-flows`; `npm test` guard | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/run-composer.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts` |
+| Streaming chat and errors | FE-CHAT-01..FE-CHAT-13 | `npm run test:frontend:user-flows`; live/manual for backend error variants | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/run-composer.test.ts`; `scripts/tests/live-ui-send.mjs` |
+| Approvals and pending actions | FE-APP-01..FE-APP-07 | `npm run test:frontend:user-flows`; live/manual for real shell and file-change approval | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/run-composer.test.ts`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts` |
 | Files, changes, diff review | FE-FILE-01..FE-FILE-05; FE-CHG-01..FE-CHG-04 | `npm run test:frontend:user-flows`; manual/live for real file content/diff | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/workbench-shell.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts` |
 | Inspector, Developer Mode, evidence | FE-DEV-01..FE-DEV-07 | `npm run test:frontend:user-flows`; `npm test` guard | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts`; `scripts/tests/smoke/workbench-shell.test.ts` |
-| Diagnostics, settings, model config, reference | FE-SET-01..FE-SET-08 | `npm run test:frontend:user-flows`; manual Electron for provider save variants | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts` |
-| Renderer/Electron/security boundaries | FE-SEC-01..FE-SEC-05 | `npm run test:frontend:user-flows`; `npm test` guard | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/renderer-boundaries.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts` |
-| Visual, accessibility, performance obligations | FE-VIS-01..FE-VIS-02; FE-A11Y-01..FE-A11Y-02; FE-PERF-01..FE-PERF-03 | `npm run test:frontend:matrix`; manual/load QA | `scripts/tests/smoke/frontend-feature-matrix.test.ts`; this document |
+| Diagnostics, settings, model config, reference | FE-SET-01..FE-SET-09 | `npm run test:frontend:user-flows`; `npm run test:desktop:settings`; manual Electron for provider save variants | `scripts/desktop-harness-smoke.mjs`; `tests/ui/waggle-desktop.cases.json`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts` |
+| Renderer/Electron/security boundaries | FE-SEC-01..FE-SEC-08 | `npm run test:frontend:user-flows`; `npm test` guard | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/renderer-boundaries.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts` |
+| Visual, accessibility, performance obligations | FE-VIS-01..FE-VIS-07; FE-A11Y-01..FE-A11Y-07; FE-PERF-01..FE-PERF-04 | `npm run test:frontend:matrix`; `npm run test:bundle`; manual/load QA | `scripts/tests/smoke/frontend-feature-matrix.test.ts`; `scripts/tests/bundle-budget.mjs`; this document |
 
 ## 3. Frontend test-case design
 
@@ -249,21 +257,32 @@ npm run test:frontend:matrix
 | --- | --- | --- | --- |
 | FE-CON-01 | First launch without valid server profile | Harness or manual | Start window appears; connect panel visible; project actions disabled; diagnostics available. |
 | FE-CON-02 | Save valid Control Plane URL and optional token | Harness/live | Connection becomes connected; URL is reused; token is not in renderer localStorage. |
-| FE-CON-03 | Invalid server URL or unreachable Control Plane | Harness/manual | Real error is shown; Retry/Edit Server/Diagnostics paths are visible; no fake success state. |
+| FE-CON-03 | Invalid server URL, expired token, or unreachable Control Plane | Harness + manual | Harness injects a real 401 bootstrap response: one accessible alert exposes the backend status/code, the current URL remains editable, Retry/Diagnostics remain available, and the UI never enters a fake connected state. The same dialog can retry successfully. Manual coverage retains the unreachable-host variant. |
 | FE-CON-04 | Last Project and Session restore | Smoke + harness | `/` redirects to last valid session; archived/missing session falls back to Workbench or Start. |
-| FE-CON-05 | Workbench route guard while offline/fixture/non-SDK project | Smoke/manual | User is redirected to `/start`; no fixture project is treated as live. |
+| FE-CON-05 | Workbench route recovery while offline/fixture/non-SDK project | Smoke + harness/manual | The Project/Session deep link is preserved; a truthful recovery state offers Retry connection or Refresh projects, and only an explicit user action returns to Start. No fixture project is treated as live. |
 
 ### 3.2 Project and Session lifecycle
 
 | ID | Scenario | Minimum layer | Key assertions |
 | --- | --- | --- | --- |
 | FE-PRJ-01 | Create managed workspace Project | Harness/live | Request uses `templateId=desktop-default`, `managed_workspace` filesystem config, and typeless project semantics. |
-| FE-PRJ-02 | Open local folder Project | Manual Electron + live | Native directory picker opens; created project uses `process_local` with `desktop_local` placement; project opens in Workbench when the selected physical folder is visible to the Control Plane/sidecar, otherwise a clear mount/sidecar error is shown. |
-| FE-PRJ-03 | Archive Project | Harness/manual | Project disappears from recent live projects; errors are surfaced if archive fails. |
-| FE-SES-01 | Create Session from sidebar | Harness/live | Session route opens; session appears in list; selected object is session. |
-| FE-SES-02 | Create Session from top bar | Harness/live | New Session button creates a persistent session and navigates to it. |
+| FE-PRJ-02 | Open local folder Project | Smoke + harness + manual Electron + live | Start exposes one purpose-labelled `Open Local Folder` action without permanent architecture copy. Windows path normalization is case/slash tolerant; selecting an already-bound folder returns the newest matching Project without another create request. A new Project uses `process_local` with `desktop_local` placement and opens when the folder is visible to the Control Plane/sidecar, otherwise a clear mount/sidecar error is shown. |
+| FE-PRJ-03 | Search and archive Project | Harness/manual | Connected Start hides the redundant connection/default-agent panels; Project search filters and clears with Esc; Archive is an independent control, opens a confirmation with Cancel focused, sends no request when cancelled, removes the Project after confirmation, and surfaces backend errors. Project Settings provides the same safe archive flow. |
+| FE-PRJ-04 | Safe Project workspace summaries without N+1 fanout | Live CDP Network + visual | Reload sends one `GET /waggle/v1/projects` and zero `/projects/{id}/filesystem` requests; local paths and managed/Product labels render from `workspaceSummary`; duplicate identities remain distinguishable; Product rows expose no host path. Execute `npm run test:desktop:project-picker`. |
+| FE-PRJ-05 | Progressive disclosure for large Project collections | Live CDP interaction + visual | The picker renders ten recent rows by default with an explicit `10 of N` count; the disclosure control publishes `aria-expanded`, expands and collapses the complete collection, retains a usable target, and full-collection search still finds Projects outside the recent subset. Execute `npm run test:desktop:project-picker`. |
+| FE-PRJ-06 | Explain an inaccessible physical local folder | Smoke + live UI | If a Docker Control Plane returns `HOST_PATH_NOT_ACCESSIBLE_FROM_CONTAINER` in the SDK error response body, Desktop preserves the real boundary and explains local sidecar or explicit mount recovery instead of showing a generic 500. |
+| FE-SES-01 | Start Session draft from sidebar | Harness/live | Explicit `?draft=1` route opens without creating an empty persistent Session. |
+| FE-SES-02 | Start Session draft from top bar | Harness/live | New Session opens one clean draft composer; the first submitted task creates the persistent Session. |
 | FE-SES-03 | Rename Session | Manual/live | New title persists after refresh; empty title is ignored/rejected. |
 | FE-SES-04 | Archive Session | Harness/manual | Session disappears; route returns to project Workbench; archived route shows unavailable warning. |
+| FE-SES-05 | Deep-link and reload Session recovery | Harness/live | Route Session remains the selected Session after reload, including when `runId` points at an older Run; every follow-up Run writes its `runId` and optimistic user message into recoverable route state; late `sessions.messages()` responses from a previously selected Session cannot overwrite the current Conversation. |
+| FE-SES-06 | Missing Session title fallback | Smoke/live | Explicit title wins; otherwise the first user message produces a bounded, stable title instead of repeated `Untitled Session` labels. |
+| FE-SES-07 | Session and latest Run status consistency | Smoke + harness | Session rows derive restored state from the latest Run and follow SSE state during execution, so `Working`, action-required, `Done`, `Failed`, and `Stopped` never contradict the active Run header. |
+| FE-SES-08 | Governed Session action dialog | Smoke + harness | Rename and Archive use one Desktop dialog instead of native prompts; rename validates and selects the current title, archive defaults focus to Cancel, errors remain inline, and Esc/backdrop restore focus without submitting. |
+| FE-SES-09 | Honest Session activity time | Smoke + live | Restored Sessions use the latest Run's persisted activity timestamp, while active Sessions follow the latest ordered SSE event timestamp; replaying an old Run never changes its row to `just now`. |
+| FE-SES-10 | Group and search long Session history | Smoke + harness + live manual | Session history is grouped by Today, Yesterday, Previous 7 days, and Older; one scroll container keeps the current group heading sticky; search has an accessible name; Escape and the clear icon reset it; full truncated titles remain available on hover; and offscreen rows use stable intrinsic sizing. Live acceptance covered 70 Sessions across Today and Older. |
+| FE-SES-11 | Keep Session history scoped during rapid Project switches | Smoke + live UI | Switching Projects immediately clears the prior Project's rows; only the newest `listSessions` request may populate the sidebar, so a slow older response cannot leak another Project's Session history or redirect a new task into the wrong context. The shell live gate selects a Direct local-folder Project explicitly instead of relying on a historical Product Project. |
+| FE-SES-12 | Start a clean Session without empty history | Live CDP interaction + visual | New Session navigates immediately to an explicit `?draft=1` route, labels the breadcrumb and empty state `New Session` instead of inheriting the previous title, exposes one empty Composer, makes no Session POST, and creates the persistent Session only with the first submitted task. Execute `npm run test:desktop:ui-cases`. |
 
 ### 3.3 Composer, model/agent selection, and run creation
 
@@ -271,52 +290,60 @@ npm run test:frontend:matrix
 | --- | --- | --- | --- |
 | FE-RUN-01 | Start new task from Empty Workbench | Harness | Session-scoped run is created; no project-scoped run is used; route remains session-first. |
 | FE-RUN-02 | Send follow-up in existing Session | Harness/live | New user message appends; assistant pending state appears; route does not switch to run-centric URL. |
-| FE-RUN-03 | Enter vs Shift+Enter composer behavior | Manual/harness | Enter sends; Shift+Enter inserts newline; IME composition does not send. |
-| FE-RUN-04 | Stop active run | Manual/live | Stop button or Escape calls cancel endpoint; errors are visible if cancel fails. |
+| FE-RUN-03 | Enter vs Shift+Enter composer behavior | Harness + manual IME | Harness proves Shift+Enter does not submit and Enter selects a command; Esc dismisses suggestions only for the current edit value, and command-name prefixes outrank description matches. Manual IME/newline insertion remains required. |
+| FE-RUN-04 | Stop active run | Harness + live | An Escape consumed by a Composer menu does not cancel. Harness injects a cancel 500, proves rapid Escape/click attempts are deduplicated, preserves the draft, keeps Stop available, and exposes the real error plus “task may still be running” impact. A single retry clears the error. Live acceptance confirms the terminal event. |
 | FE-RUN-05 | AgentPackage selection | Smoke/manual | Runnable packages are selectable; non-runnable packages are disabled; selected package is sent in run request. |
 | FE-RUN-06 | Reasoning effort selection | Smoke/manual | Auto omits explicit setting; low/medium/high map to run model settings. |
-| FE-RUN-07 | Missing model credential | Smoke/manual | Composer blocks send; model provider dialog opens; error explains required action. |
+| FE-RUN-07 | Missing model credential | Smoke + harness | Harness reloads the production renderer with a configured default model whose `{waggle_auth:...}` entry is absent. Sending makes no Run request, preserves the draft, renders one accessible recovery alert, opens model provider settings with focus inside, and Esc restores the Composer recovery trigger. |
 | FE-RUN-08 | Env-ref model credential | Harness/manual | Run request carries `credential.type=env_ref`; no raw key in metadata. |
 | FE-RUN-09 | Local API key model credential | Harness | Config stores `{waggle_auth:provider}`; auth fallback stores raw key; run request uses `inline_api_key`, `persist=false`. |
+| FE-RUN-10 | Composer slash command | Smoke + harness | Typing `/` opens contextual commands above the Composer; arrows select, Enter/Tab executes locally, Escape closes, and no command text is sent to the Agent. |
+| FE-RUN-11 | Governed `@` file reference | Smoke + harness | Typing `@` searches only the active Project file view; keyboard selection inserts a relative path; known references are sent structurally without file content or host paths. |
+| FE-RUN-12 | Composer selector operation | Smoke + harness | Agent and Reasoning listboxes expose active/selected state, open above Composer, support arrows/Home/End/Enter/Esc, and restore focus; searchable Model picker focuses search, supports result navigation, gives a recoverable empty state, closes on Esc/outside pointer, and does not leave a hidden picker behind Provider/Settings dialogs. |
+| FE-RUN-13 | Single active Run and draft-safe Enter | Smoke + harness | A Session reports `running`/approval immediately after Run creation, before the first SSE event; Enter during an active Run preserves the draft and creates no concurrent Run or implicit cancellation, while the explicit Stop button and unhandled Esc remain the only cancellation controls. |
 
 ### 3.4 Streaming, chat, and errors
 
 | ID | Scenario | Minimum layer | Key assertions |
 | --- | --- | --- | --- |
-| FE-CHAT-01 | Assistant `message.delta` stream | Smoke + harness | Text deltas concatenate once; repeated full partial content is not duplicated. |
-| FE-CHAT-02 | Hidden thinking content | Smoke/manual | Thinking deltas are hidden in normal mode; visible only when Developer Mode allows it. |
-| FE-CHAT-03 | Persisted Session messages | Live/manual | Reload or re-open session shows prior user/assistant messages. |
-| FE-CHAT-04 | Markdown and code block rendering | Smoke + manual | Basic inline code, bold text, and fenced code blocks render readably without raw HTML execution. |
-| FE-CHAT-05 | Tool activities collapsed by default | Harness/manual | Product-visible chat stays low-noise; activity count is expandable. |
+| FE-CHAT-01 | Assistant `message.delta` stream | Smoke + harness + live | Text deltas concatenate once; repeated full partial content is not duplicated. Live Run `run_57743c6c-f534-4872-af2c-665a22c40c6e` delivered three text deltas and rendered the user message, thinking, `Read file`, and final Markdown answer through SSE. |
+| FE-CHAT-02 | Thinking timeline content | Smoke + harness | Public thinking deltas appear immediately as a low-noise segment before the answer; raw event payload remains Developer-only. |
+| FE-CHAT-03 | Persisted Session messages | Smoke + harness + live | Reload or re-open Session shows prior user/assistant messages. A completed Run still shows its durable assistant message when historical SSE events are absent; live assistant events replace only the matching Run message. |
+| FE-CHAT-04 | Markdown, tables, and code block rendering | Smoke + harness | GFM inline code, emphasis, lists, links, fenced code, and tables render semantically. Wide tables stay inside a named, keyboard-focusable local scroll region and cannot create Workbench-level horizontal overflow. Raw HTML is not executed. |
+| FE-CHAT-05 | Tool activities collapsed by default | Harness/live | Every tool starts as a compact row, including denied, failed, and approval-bound calls; failure reason remains visible in a bounded summary, internal status values are humanized, and input/output mount only after explicit expansion. |
 | FE-CHAT-06 | Tool failure transparency | Smoke/live | `tool.call.failed`, schema errors, and `run_workspace_view_required` are visible even if run succeeds. |
-| FE-CHAT-07 | Run setup 500/401 | Smoke/live | Composer shows raw error and user impact; diagnostics remain available. |
+| FE-CHAT-07 | Run setup 500/401 | Smoke + harness + live | Harness injects a retryable 500 during a new task: one accessible alert shows the real backend error, reason, impact, and Diagnostics action; the draft remains intact, no fake Conversation appears, Diagnostics traps/restores focus, and transport retries retain one idempotency key. Live acceptance covers real provider/credential variants. |
 | FE-CHAT-08 | Stream failure after run starts | Smoke/live | Chat shows live-update failure; does not replace with fake assistant success. |
-| FE-CHAT-09 | Polling fallback | Manual/live gap | If Control Plane reports non-SSE stream mode, UI should indicate fallback and continue updates. |
+| FE-CHAT-09 | Replay-first stream recovery | Harness + live | Ordered HTTP replay restores completed history before transport subscription. Active Runs then continue over SSE from the last applied sequence; interruption falls back to ordered polling without duplication or timeline loss. |
+| FE-CHAT-10 | Completed code block copy | Smoke + harness | Stable Markdown code blocks expose a keyboard-reachable icon action that copies exact code and reports copied/failed state without adding noise while streaming. |
+| FE-CHAT-11 | Reading-position preservation and jump to latest | Harness | Scrolling away pauses bottom tracking while new content grows; a low-noise keyboard-reachable arrow returns to the latest content and resumes automatic tracking. |
+| FE-CHAT-12 | Visible realtime output before durable completion | Smoke + harness + live | SDK 0.8.9 slim `message.delta` events are reduced by `messagePartId`, `kind`, and `delta` with sparse sequences enabled. Live acceptance requires at least two distinct visible Thinking/Answer snapshots before the final Session assistant message exists; old cumulative/raw `message`, `assistantMessageEvent`, `partial`, tool arguments, and patch text are absent from public events. Live Run `run_fe7e840a-b775-49c5-afec-0cf3aab584b2` produced 11 text deltas and two pre-completion UI snapshots before succeeding. |
+| FE-CHAT-13 | Governed shell input/output inspection | Smoke + harness + live | Normal UI uses only canonical RunEvents plus individual `ToolCallPublicView`/preview routes, never raw list/output fallbacks. A successful shell row exposes truthful status, command, bounded stdout/stderr, exit code, and truncation state. SDK 0.8.11 live Run `run_2b3bdece-e403-4bc3-a2bb-280a6ca7f3e8` passed exact stdout-to-assistant comparison, `exitCode=0`, 19 answer deltas, two pre-completion visible snapshots, and one exact compact-row command after replay; WCP-FE-010 and WCP-FE-011 are accepted. |
 
 ### 3.5 Approvals and pending actions
 
 | ID | Scenario | Minimum layer | Key assertions |
 | --- | --- | --- | --- |
 | FE-APP-01 | Workspace patch asks for approval | Harness | Inline approval card appears with human summary, affected file, Review diff, Approve, Deny. |
-| FE-APP-02 | Review diff from approval | Harness | Inspector switches to Diff and shows target path/change placeholder or diff content. |
-| FE-APP-03 | Approve once | Harness/live | Confirmation decision endpoint receives approve; pending action clears or run resumes. |
-| FE-APP-04 | Deny | Manual/live | Decision endpoint receives deny; UI shows safe failure or cleared pending action. |
-| FE-APP-05 | Actions Required drawer | Harness/manual | Drawer lists pending confirmations and supports inspect/approve/deny. |
-| FE-APP-06 | Fixture approval guard | Manual | Demo approval cannot submit to live API; user sees explanatory message. |
-| FE-APP-07 | Duplicate approval click | Manual/live gap | Repeated click should not create misleading state; server authority/result is shown. |
+| FE-APP-02 | Review diff from approval | Harness + live | Inspector switches to Diff and loads the governed file snapshot. Live Run `run_7519a5e7-4c60-4b64-8c2d-0c475c4b091e` recovered a pathless confirmation through `diffId`, rendered `src/live.ts` before/after, and kept approval disabled until `runs.diffFile` succeeded. |
+| FE-APP-03 | Approve once | Harness + live | Confirmation decision endpoint receives approve exactly once; pending action resolves and the same Run resumes. Live Run `run_7519a5e7-4c60-4b64-8c2d-0c475c4b091e` applied the reviewed snapshot, streamed post-approval thinking/tool/final events, and remained resolved after reload. |
+| FE-APP-04 | Deny and resolved confirmation history | Harness + live | Decision endpoint receives deny exactly once; pending action clears, the tool reaches `denied`, and the command does not execute. Live Run `run_4c42b1ac-4542-44dc-b65d-535e7d5493c5` denied confirmation `confirmation_4ff75cc47482354a`, replaced actions with `Permission denied`, reached `succeeded`, and remained resolved after full reload. |
+| FE-APP-05 | Actions Required drawer | Harness | Drawer lists pending confirmations without raw run/boundary identifiers in normal mode, traps/restores focus, keeps diff-required approval disabled until the governed diff is reviewable, and then unlocks the same action while preserving Deny. |
+| FE-APP-06 | Fixture approval guard | Smoke/manual | Demo approval cannot submit to live API; disabled actions include an explicit explanation instead of silently doing nothing. |
+| FE-APP-07 | Duplicate approval click and retry | Harness | Rapid repeated click produces one request, all approval surfaces show submitting/disabled state, transient failure is visible, and one retry succeeds. |
 
 ### 3.6 Files, changes, and diff review
 
 | ID | Scenario | Minimum layer | Key assertions |
 | --- | --- | --- | --- |
-| FE-FILE-01 | Project Files ready from artifacts/evidence | Harness | Files tab shows path tree and modified/generated markers. |
-| FE-FILE-02 | File listing unavailable | Manual/mock | Empty/unavailable state explains missing public file tree/read endpoint and next expectation. |
-| FE-FILE-03 | File listing denied | Manual/mock | Denied state is explicit and does not crash Workbench. |
+| FE-FILE-01 | Governed Project file tree | Harness + live | Files tab calls `projects.files`, renders directories/files, and never reads through renderer filesystem APIs. |
+| FE-FILE-02 | Governed file content preview | Harness + live | Selecting a file calls `projects.fileContent`; Inspector shows bounded content, line range, and truncation state. |
+| FE-FILE-03 | File listing denied | Smoke + harness | Harness injects a governed 403, removes stale file rows, preserves the active Session route, shows the real policy denial with Retry files and Diagnostics, then restores the file tree in place after policy recovery. Generic request errors use an accessible alert with the same recovery actions. |
 | FE-FILE-04 | File selection | Harness/manual | Inspector opens File or Diff based on changed path status. |
-| FE-FILE-05 | Search file tree | Manual | Query filters visible files and keeps empty state clear. |
-| FE-CHG-01 | Changes from artifact/confirmation/tool/evidence | Harness | Changes tab includes affected path and source summary. |
-| FE-CHG-02 | Diff unavailable placeholder | Harness/manual | UI says diff content is not available instead of faking diff. |
-| FE-CHG-03 | Real diff content when SDK/backend provides it | Live gap | Diff renders before/after content and remains outside Developer Mode. |
+| FE-FILE-05 | Search file tree | Harness | Query produces one exact governed match and a clear query-specific empty state when nothing matches. |
+| FE-CHG-01 | Consolidated changes from diff/artifact/confirmation/tool/evidence | Harness | Each affected path appears once with the richest source, status, summary, and line stats. |
+| FE-CHG-02 | Diff unavailable state | Smoke + harness | Harness injects a transient governed diff `503`; Changes shows the real error with in-place retry, Inspector keeps diff-required approval disabled, and retry restores the patch without leaving the Session. Metadata-only responses remain explicit and fail closed. |
+| FE-CHG-03 | Governed real diff content | Harness + live | Desktop calls `runs.diff` / `runs.diffFile` and renders patch content outside Developer Mode. Approve Run `run_7519a5e7-4c60-4b64-8c2d-0c475c4b091e` proved exact apply and reload recovery. Deny Run `run_4c42b1ac-4542-44dc-b65d-535e7d5493c5` kept immutable diff `diff_call_4ba5676b6d884748978b309e` reviewable from Changes after resolution and reload while SDK read preserved `src/live.ts` at SHA-256 `e80335ed...f733a`. Large Evidence traversal prioritizes diff snapshots so historical review is not lost behind event volume. |
 | FE-CHG-04 | Copy path | Manual | Selected path is copied or a clipboard-unavailable message appears. |
 
 ### 3.7 Inspector, Developer Mode, and evidence
@@ -324,7 +351,7 @@ npm run test:frontend:matrix
 | ID | Scenario | Minimum layer | Key assertions |
 | --- | --- | --- | --- |
 | FE-DEV-01 | Developer Mode off by default | Smoke/manual | Scope/Trace/Evidence/Raw/Provider tabs and raw IDs are hidden. |
-| FE-DEV-02 | Toggle Developer Mode | Harness | Developer tabs appear; status bar shows Developer Mode; preference persists. |
+| FE-DEV-02 | Toggle Developer Mode | Harness | Developer tabs appear; status bar shows Developer Mode; preference persists. The Inspector can copy all identifiers for the current selection as labelled lines and exposes copied feedback. |
 | FE-DEV-03 | Scope / RunPermissionBoundary | Harness | Allowed/ask/denied tools render with boundary id only in Developer Mode. |
 | FE-DEV-04 | Provider surface | Harness | RunProviderSurface summary renders and explains availability is candidate-only. |
 | FE-DEV-05 | Trace timeline | Harness/manual | Events are summarized; unknown/missing events do not crash UI. |
@@ -336,13 +363,14 @@ npm run test:frontend:matrix
 | ID | Scenario | Minimum layer | Key assertions |
 | --- | --- | --- | --- |
 | FE-SET-01 | Settings Control Plane profile | Manual/Electron | URL/token save path works; token message describes safe storage. |
-| FE-SET-02 | Diagnostics drawer refresh | Harness/live | Bootstrap/compatibility/doctor values refresh and capability checks update. |
-| FE-SET-03 | Model selector search and disabled states | Manual | Search filters models; missing-key/invalid/disabled providers cannot be selected. |
+| FE-SET-02 | Diagnostics drawer refresh and safe copy | Harness/live | Bootstrap/compatibility/doctor values refresh and capability checks update. Copy diagnostics emits a versioned bounded JSON snapshot with connection, selection, transport, capabilities, compatibility, and doctor data while recursively redacting secret keys, Bearer values, URL credentials, sensitive query parameters, and URL fragments. |
+| FE-SET-03 | Model selector search and disabled states | Harness + manual | Harness covers search, empty recovery, arrow navigation, and focus restoration; missing-key/invalid/disabled providers remain non-selectable. |
 | FE-SET-04 | Save env-ref provider | Manual/Electron | Waggle config stores `{env:KEY}` and selected model updates. |
 | FE-SET-05 | Save local-key provider | Harness/manual | Waggle config stores `{waggle_auth:id}`; auth fallback stores raw key; UI clears input. |
-| FE-SET-06 | Model settings popover | Manual | Reasoning default appears; unsupported advanced controls are clearly deferred. |
-| FE-SET-07 | Product Mode Reference | Manual | User sees business-confirmation guidance without implying Desktop is product confirmation UI. |
-| FE-SET-08 | Sidecar P1 boundary | Manual | Sidecar status is `not_implemented_p0`, not silently presented as available. |
+| FE-SET-06 | Model settings popover | Harness | Reasoning controls, provider settings, modal focus, Escape dismissal, and trigger focus restoration work without cancelling an active Run. |
+| FE-SET-07 | Product integration reference | Harness | Ordinary Settings contains no provider/boundary implementation terms; Developer Mode reveals compact business-confirmation guidance without implying Desktop owns product confirmation. |
+| FE-SET-08 | Sidecar boundary | Harness | Ordinary Settings exposes no unfinished Sidecar card or lifecycle controls; Developer Mode truthfully reports the local sidecar as unavailable. |
+| FE-SET-09 | Bounded Settings navigation | Live CDP interaction + visual | At the minimum supported viewport, connection, live updates, models, Developer Mode, and troubleshooting remain in one scrollable surface; the generic `scroll` action reaches recovery controls without horizontal overflow. Execute `npm run test:desktop:settings` and inspect both screenshots. |
 
 ### 3.9 Renderer, Electron, and security boundaries
 
@@ -353,6 +381,10 @@ npm run test:frontend:matrix
 | FE-SEC-03 | No raw model API keys in Waggle config/localStorage | Smoke + harness | Raw key absent from config and renderer localStorage; only auth fallback contains local key. |
 | FE-SEC-04 | Renderer does not read local files directly | Smoke/manual | File views come through SDK/runtime projections; local folder path is passed via Electron dialog only. |
 | FE-SEC-05 | Unknown events tolerated | Smoke/manual | Event reducer/chat rendering does not crash on unknown or dev-only events. |
+| FE-SEC-06 | Renderer CSP and offline UI assets | Smoke + Harness | Renderer scripts are self-only without `unsafe-eval`; object/frame embedding is denied; Control Plane HTTP(S)/WS(S) remains usable; no remote font request or CSP violation is emitted during the full Electron flow. |
+| FE-SEC-07 | External navigation protocol allowlist | Smoke + Harness | Markdown, window-open, will-navigate, and IPC routes share an `http/https/mailto` allowlist; `file`, `javascript`, relative, and custom-protocol links remain non-clickable and are never handed to the OS. |
+| FE-SEC-08 | Conversation event visibility boundary | Smoke + Harness | Conversation always uses only user/product RunEvents; Developer Mode exposes developer/dev_console records in Inspector without injecting them into chat. |
+| FE-SEC-09 | Public tool view boundary | Smoke + Harness + live | Tool call list records are used only to discover IDs. Normal timeline enrichment fetches `ToolCallPublicView`; raw list `input/output` and Developer raw-output never become the default Conversation data source. |
 
 ### 3.10 Visual, accessibility, and performance
 
@@ -360,11 +392,22 @@ npm run test:frontend:matrix
 | --- | --- | --- | --- |
 | FE-VIS-01 | Low-noise default screen | Manual visual QA | Default UI centers Project/Session/task/action, not raw governance records. |
 | FE-VIS-02 | Raw governance labels hidden by default | Smoke/manual | RunProviderSurface/Boundary/Trace/Evidence/Raw appear only in Developer Mode. |
-| FE-A11Y-01 | Keyboard composer operation | Manual | Enter, Shift+Enter, Esc cancel, focus rings, approval buttons are keyboard reachable. |
+| FE-VIS-03 | Minimum-width Workbench | Harness + visual QA | At the Electron minimum width, Inspector initially collapses so Conversation and Composer remain usable; explicit file/change/tool detail actions open Inspector as an overlay without reflowing Conversation. |
+| FE-VIS-04 | Truthful Status Bar affordances | Harness | Connection and event transport states open Diagnostics; pending/warning states are buttons only when actionable; idle `No action required` and `0 warnings` remain static; Developer Mode label exits the mode. |
+| FE-VIS-05 | Detail-on-demand Inspector | Harness + visual QA | Empty Project/Session/Run selection keeps Inspector collapsed by default; a stable top-bar panel control opens and closes it; explicit file/change/tool/approval detail actions still open the Inspector automatically. |
+| FE-VIS-06 | Discoverable persistent left-sidebar collapse | Harness + visual QA | The top-bar panel control and `Ctrl/Cmd+B` collapse the full activity sidebar, return its measured width to Conversation, preserve the non-sensitive preference across reload, and restore the sidebar from the same control. |
+| FE-VIS-07 | Compact top-bar information priority | Harness + visual QA | Below 1100px, the command entry becomes a familiar icon with its accessible name and shortcut intact; Project context remains readable while connection and panel controls stay available. |
+| FE-A11Y-01 | Keyboard and modal focus operation | Harness + manual visual | Enter selects Composer commands, Shift+Enter does not submit, first Esc closes an open menu without cancelling, and unhandled Esc cancels the active Run exactly once. Command Palette/dialog/drawer focus enters the overlay, Tab and Shift+Tab remain trapped, Esc closes it, and focus returns to its trigger. Focus-ring quality remains visual QA. |
 | FE-A11Y-02 | Color is not sole risk indicator | Manual | Approval/error states include text, icon/label, and semantic message. |
-| FE-PERF-01 | Long message stream | Manual/load gap | Chat remains usable for long streams; no duplicate delta blow-up. |
-| FE-PERF-02 | Large changed-file list | Manual/load gap | 100 changed files can be searched and selected without obvious jank. |
-| FE-PERF-03 | Large raw/evidence payload | Manual/load gap | Developer tabs do not freeze normal default UI; unavailable/raw errors remain visible. |
+| FE-A11Y-03 | Session navigation menu | Harness | Trigger exposes menu expanded state; first item receives focus; ArrowUp/ArrowDown move among New Session, Session, Rename, and Archive actions; Esc closes and restores focus without cancelling a Run; outside pointer closes; sidebar Session rows and actions are independent buttons visible on focus-within. |
+| FE-A11Y-04 | Composer picker keyboard boundary | Harness | Agent, Reasoning, and Model selectors are fully operable without a pointer; the Model search acquires focus during layout and rechecks it on the next frame so live Run updates cannot win the opening-focus race; Model settings traps modal focus and restores the Model trigger; Esc is consumed only while a picker/dialog is open and never cancels the active Run. |
+| FE-A11Y-05 | Dense action target sizing | Harness + visual QA | Compact top-bar and Project-header icon actions expose accessible names and at least 28×28px hit areas; actionable Status Bar items use the full 24px bar height without making the IDE chrome visually heavy. |
+| FE-A11Y-06 | Small-text contrast hierarchy | Smoke + Harness + visual QA | Primary, secondary, muted, faint, status, success, and error text maintain at least 4.5:1 contrast on standard Workbench surfaces; hierarchy comes from calibrated tokens, size, and placement rather than unreadable opacity. |
+| FE-A11Y-07 | High-frequency task target sizing | Smoke + Harness + live audit + visual QA | Brand/Start navigation, Session search, Composer Agent/Model/Reasoning selectors, search clearing, and send/stop/start actions expose stable 28–32px pointer targets while keeping the Workbench compact. `npm run test:desktop:live-audit` checks the current production Desktop against a real connected Workbench. |
+| FE-PERF-01 | Long message stream | Smoke + harness + live | 5000 deltas build within budget; event intake uses O(1) stable event-identity dedupe, history-free reduction, and frame snapshots without duplicate delta blow-up. Electron Harness pauses `requestAnimationFrame` and proves the 80ms timer fallback still flushes assistant/tool/approval state; live Run `run_f3467b38-31b0-4adf-936d-b35adac6d0e8` restored more than 1,000 buffered events after the fix. |
+| FE-PERF-02 | Large changed-file list | Harness | 100 changed files can be searched and selected with lazy per-file diff loading and bounded timeline preview. |
+| FE-PERF-03 | Large raw/evidence payload | Harness | 1,000 developer events use a 100-row Activity window and an approximately 120 KB Raw preview budget. |
+| FE-PERF-04 | Startup and route bundle boundaries | Build budget + Harness | Web business entry stays at or below 300 KB and Electron entry at or below 500 KB; Run Console, Settings, Compatibility, Project Settings, Markdown, SDK, icons, navigation/state, and React runtime remain distinct chunks; Electron can restore a Session and open lazy Settings successfully. |
 
 ### 3.11 Automated user-flow script
 
@@ -372,14 +415,36 @@ npm run test:frontend:matrix
 
 | Harness step | Covered cases | User operation performed by code |
 | --- | --- | --- |
-| Open Desktop and project | FE-CON-02, FE-CON-04 | Launch built Electron app with a saved Control Plane profile, wait for `Connected`, open `Harness Project`, verify Workbench tabs `Sessions`, `Files`, `Changes`. |
+| Search Projects, guard archive, and open one | FE-CON-02, FE-CON-04, FE-PRJ-02, FE-PRJ-03, FE-A11Y-01 | Open Start explicitly, verify connected mode omits duplicate configuration, consume safe `workspaceSummary` values from the Project-list response without filesystem-detail hydration, search by a physical path, filter/clear with Esc, cancel Archive with focus restoration and no request, then open `Harness Project`. |
+| Default Inspector density | FE-VIS-05 | Verify the empty Inspector is initially absent, open it from the top-bar panel control, then close it and recover the full-width Workbench. |
 | Start task | FE-RUN-01, FE-RUN-05, FE-RUN-06 | Type a task into the Workbench composer and click the `Start task` button. |
-| Watch stream and approval | FE-CHAT-01, FE-CHAT-05, FE-APP-01 | Wait for `Conversation`, streamed assistant text, `Action required`, and affected path; verify streamed partial text is not duplicated. |
+| Watch stream and approval | FE-CHAT-01, FE-CHAT-05, FE-APP-01, FE-SES-07 | Wait for `Conversation`, streamed assistant text, `Action required`, and affected path; verify streamed partial text is not duplicated and the selected Session row reports the same approval state. |
+| Copy completed code and inspect links | FE-CHAT-10, FE-A11Y-01, FE-SEC-07 | Focus the copy icon on a completed fenced code block and verify exact clipboard text; confirm HTTPS renders as a safe external link while a `file:` URL remains non-clickable. |
 | Review change | FE-APP-02, FE-FILE-04, FE-CHG-02 | Click `Review diff`, wait for `Diff`, and verify the affected file path is visible. |
 | Approve | FE-APP-03 | Click `Approve` and verify the mock Control Plane received an approve decision. |
+| Manage Session | FE-SES-03, FE-SES-08, FE-A11Y-01 | Rename from the selected Session row, verify selected-input and disabled unchanged save, then open Archive and cancel with Esc without sending a request. |
+| Search Session history | FE-SES-10, FE-A11Y-01 | Verify time-group headings, search to an empty result, clear with Escape and the icon, then recover the selected Session without a route change. |
+| Jump to latest | FE-CHAT-11, FE-A11Y-01 | Scroll a long Conversation to older content, grow the timeline, verify position is preserved, then activate the down-arrow and verify bottom tracking resumes. |
+| Visible realtime output | FE-CHAT-12 | Start a live Run with `WAGGLE_DESKTOP_LIVE_REQUIRE_REALTIME_UI=1`; sample the rendered Conversation while no durable assistant message exists and require two distinct Thinking/Answer snapshots. |
 | Open Changes | FE-CHG-01, FE-FILE-01, FE-CHG-04 | Click `Changes`, select the affected path, and verify `Copy path` is available. |
-| Developer Mode | FE-DEV-02, FE-DEV-03, FE-DEV-04, FE-DEV-05 | Click `DEV`, open `Scope`, and verify `RunPermissionBoundary` is visible. |
-| Diagnostics and Settings | FE-SET-02, FE-SET-05, FE-SEC-03 | Open diagnostics and settings, verify model/provider text, and assert raw model key is not written to Waggle config while run request uses run-scoped credentials. |
+| Keyboard Composer | FE-RUN-03, FE-RUN-10, FE-A11Y-01 | Close slash suggestions with Esc without cancelling, verify Shift+Enter does not submit, then select `/files` with Enter. |
+| Composer selectors | FE-RUN-12, FE-A11Y-04 | Select and restore Agent/Reasoning by keyboard, verify above-Composer placement, recover from an empty Model search, enter results by arrow, open/close Model settings with focus restoration, dismiss by Esc/outside pointer, and verify no Run cancellation. |
+| Session menu keyboard | FE-A11Y-03 | Open Switch session, verify first-item focus and arrow navigation, close with Esc without cancelling the Run, verify focus restoration, then verify outside-pointer dismissal. |
+| Command Palette focus | FE-VIS-01, FE-A11Y-01 | Open the palette from its trigger, verify focus enters its search field, Tab wraps inside the dialog, Esc closes it, and focus returns to the trigger. |
+| Left-sidebar space recovery | FE-VIS-06, FE-A11Y-01 | Press `Ctrl+B`, verify the activity rail disappears and its measured width returns to Conversation, reload to prove the preference survives, then restore it from the top-bar panel control. |
+| Dense action targets | FE-A11Y-05 | Measure every global toolbar, Project-header, and actionable Status Bar control in the production Electron DOM; require 28×28px toolbar targets and 24px status targets. |
+| Workbench text contrast | FE-A11Y-06 | Calculate rendered foreground/background contrast for visible leaf text in the production Electron DOM and fail below the applicable WCAG ratio; token smoke also checks the brightest standard surface. |
+| High-frequency task targets | FE-A11Y-07 | Measure Start navigation, Session search/clear, Composer selectors, and the current Composer action in the production Electron DOM; require stable 28–32px targets. |
+| Compact Workbench | FE-VIS-03, FE-VIS-07 | Emulate the minimum content width, verify the command entry reduces to an icon without clipping Project context, Inspector collapses and Composer stays wide enough, then select a changed file and verify Inspector opens as a non-reflowing overlay. |
+| Stop task and recover rejection | FE-RUN-04, FE-A11Y-01 | After overlays are closed, press Esc twice against an injected cancel 500, verify one request and a truthful accessible error while the task stays active, then click Stop twice and verify one successful retry with the draft preserved. |
+| Status Bar affordances | FE-VIS-04 | Verify idle action/warning indicators are static; click event transport status and confirm Diagnostics opens. |
+| Developer Mode | FE-DEV-02, FE-DEV-03, FE-DEV-04, FE-DEV-05 | Click `DEV`, copy the current labelled identifiers, open `Scope`, and verify `RunPermissionBoundary` is visible. |
+| Developer load budgets | FE-PERF-03 | Load 1,000 developer events, verify only 100 Activity rows mount, and Raw preview stays within its display budget. |
+| Diagnostics and Settings | FE-SET-02, FE-SET-05, FE-SET-07, FE-SET-08, FE-SEC-03, FE-SEC-06, FE-A11Y-01, FE-PERF-04 | Open diagnostics, verify focus stays inside its modal drawer, copy and parse a versioned report, prove injected token/Bearer secrets are redacted, close it with Esc and verify focus restoration; then dynamically load Settings, prove ordinary mode omits SDK/provider/boundary/unfinished-Sidecar jargon, toggle Developer Mode to reveal advanced runtime and local-folder boundary details, exercise both event preferences, and assert raw model keys are not written to Waggle config. |
+| Project Settings disclosure | FE-PRJ-03, FE-DEV-01, FE-DEV-02, FE-A11Y-01 | Open Project Settings, verify ordinary mode omits typeless/provider/binding/filesystem implementation terms, safely cancel Archive, enable Developer Mode to reveal advanced project details, then leave the mode and verify they disappear. |
+| Failed task start | FE-CHAT-07, FE-A11Y-01 | Inject a retryable Session Run 500, verify one accessible alert shows the real error/reason/impact, keep the draft and avoid a fake Conversation, then open and dismiss Diagnostics with focus restoration. |
+| Missing model credential | FE-RUN-07, FE-A11Y-01, FE-SEC-03 | Reload with a configured model whose `{waggle_auth:...}` entry is absent, keep the draft, block Run creation, focus model settings, and return focus after dismissal without exposing a raw key. |
+| Control Plane authorization recovery | FE-CON-03, FE-CON-05, FE-A11Y-01, FE-SEC-03 | Open Diagnostics, inject a 401 bootstrap failure, close the editor, enter the preserved Project/Session deep link, verify truthful offline recovery with no Demo label, then retry in place and return to the same Session. |
 
 Run it with:
 
@@ -398,10 +463,13 @@ Use this section when a test case cannot be fully executed by `npm run test:fron
 | Case | Setup | User actions | Expected user-visible result |
 | --- | --- | --- | --- |
 | FE-CON-01 | Start without a saved server profile or temporarily point to an invalid profile. | Launch with `npm run desktop:start:current`; observe the first screen. | Start window is visible; connection panel is visible; project actions are disabled until connection succeeds; Diagnostics is reachable. |
-| FE-CON-03 | Stop Control Plane or set URL to an unreachable host. | Open Start or connection dialog; enter bad URL; click Save & Connect. | Real connection error is shown; Retry/Edit Server/Diagnostics are visible; app does not enter fake connected state. |
-| FE-CON-05 | Use an offline or fixture route manually. | Navigate to a Workbench URL while disconnected. | App redirects to Start or shows connection-required UI; fixture project is not treated as live. |
-| FE-PRJ-02 | Run Electron with live Control Plane. | Click Open Local Folder; choose a local directory. | Native directory picker opens; resulting Project opens when the selected physical folder is visible to the Control Plane/sidecar; Docker-only visibility failures explain that Desktop will not substitute `/tmp` or `/app`. Project settings/Doctor describe the process_local desktop filesystem binding. |
-| FE-PRJ-03 | Have at least one live Project. | From Start, hover/select a Project and click Archive. | Project is archived/removed from recent list or an explicit backend error is shown. |
+| FE-CON-03 | Stop Control Plane or set URL to an unreachable host. The deterministic expired-token/401 variant is already covered by the harness. | Open Start or connection dialog; enter bad URL; click Save & Connect, then correct the URL and retry in the same dialog. | Real connection error is announced; the entered URL remains present; Retry/Edit connection/Diagnostics are visible; app does not enter fake connected state; corrected retry connects without restarting Desktop. |
+| FE-CON-05 | Stop or reject the Control Plane while a Project/Session deep link is active. | Reload or navigate to that Workbench URL, then restore the service and choose Retry connection. | The route remains unchanged, no Demo data is synthesized, recovery offers Retry connection and Open Start Window, and the same Session returns after reconnecting. |
+| FE-PRJ-02 | Run Electron with live Control Plane. | Search for part of an existing local path, then click Open Local Folder and choose that same directory; repeat with a new directory in the `Open folder as Waggle Project` picker. | Existing path is shown/searchable and opens the newest matching Project without creating another duplicate. The picker action is `Open Project`; a new Project opens when its physical folder is visible to the Control Plane/sidecar; Docker-only visibility failures explain that Desktop will not substitute `/tmp` or `/app`. Developer details/Doctor can explain the `process_local` binding without adding architecture copy to Start. |
+| FE-PRJ-03 | Have at least one live Project. | Search from Start, clear with Esc, click the separate Archive icon, inspect the confirmation, cancel once, then confirm on a disposable Project. Repeat the cancellation from Project Settings. | Filtering is immediate; project row remains a valid independent open action; Cancel is initially focused and sends no request; confirmed Project is removed or an explicit backend error is shown; focus returns to the archive trigger after cancellation. |
+| FE-PRJ-04 | Start the current production Desktop on CDP port 19224 against Waggle 0.8.12+ with multiple local/managed/Product Projects. | Run `npm run test:desktop:project-picker`; inspect its report and screenshot. | One Project-list request supplies all summaries, filesystem-detail fanout is zero, full-collection search reveals safe local paths and managed/Product labels, and duplicate identities include a distinguishing timestamp. |
+| FE-PRJ-05 | Keep the same live Project collection with more than ten Projects. | Run `npm run test:desktop:project-picker`; inspect the default and expanded screenshots. | Ten recent rows render initially; count and `aria-expanded` reflect disclosure state; expand/collapse is stable; search reaches the full collection; neither density causes horizontal overflow. |
+| FE-PRJ-06 | Run a Docker-hosted Waggle Control Plane and keep a `local_folder` Project whose Windows path is not mounted into the container. | Set `WAGGLE_DESKTOP_LIVE_PROJECT_ID` to that Project, set `WAGGLE_DESKTOP_LIVE_EXPECT_LOCAL_FILESYSTEM_ERROR=1`, then run `node scripts/tests/live-ui-send.mjs`. | Desktop shows the inaccessible-folder cause plus local sidecar or explicit-mount recovery, does not collapse the response into a generic 500, and does not invent a successful Run. |
 
 #### Session and composer manual cases
 
@@ -409,20 +477,33 @@ Use this section when a test case cannot be fully executed by `npm run test:fron
 | --- | --- | --- | --- |
 | FE-SES-03 | Open a live Project with at least one Session. | Open session menu or sidebar; click Rename; enter a new title. | New title appears after refresh/reopen; empty title is ignored or rejected with clear error. |
 | FE-SES-04 | Open a live Project with a Session. | Archive the Session, then try its old URL. | Session disappears; old route shows unavailable/archived guidance or returns to Project Workbench. |
+| FE-SES-05 | Open a Session route with a `runId` query. | Reload the Desktop window or relaunch into the saved route. | Top bar and sidebar select the routed Session; conversation reloads; no `No session` label appears. |
+| FE-SES-07 | Open a Session whose latest Run is active, waiting, or terminal. | Compare the selected Session row with the central Run header while events arrive and after reload. | Both surfaces show the same meaningful state; the Session does not remain `Ready` while its latest Run is working, waiting, failed, stopped, or done. |
+| FE-SES-08 | Open Session Rename and Archive actions from the sidebar or top menu. | Rename with Enter; reopen Archive and cancel with Esc or backdrop. | One consistent dialog validates the title, reports errors inline, defaults destructive flow focus to Cancel, restores trigger focus, and sends no archive request on dismissal. |
+| FE-SES-09 | Open a Session whose latest Run completed well before the current Desktop launch. | Reload, switch away and back, and wait for event replay to finish. | The Session row keeps the persisted Run activity time (for example `2h ago`); replay or polling does not reset it to `just now`, while a genuinely new SSE event advances it. |
+| FE-SES-10 | Open a Project with Sessions spanning today, yesterday, the prior week, and older history. | Search for a title, clear with Escape and the icon, then scroll to the final row. | Sessions stay sorted within stable time groups, the active group label remains visible without a nested scrollbar, truncated titles have full hover text, search is keyboard named, and clearing restores the existing selection without navigation. |
+| FE-SES-11 | Start on a Project with many Sessions while another Project has none or a much smaller history. | Switch directly to the second Project while the first Session request is still in flight, then create and send a task. | The old rows disappear immediately, never return after the slow response settles, and the task route/run remain under the second Project. |
 | FE-RUN-02 | Open an existing Session. | Type a follow-up message and click Send / press Enter. | User message appends; assistant pending/streaming state appears; URL remains `/session/:sessionId`. |
 | FE-RUN-03 | Focus composer textarea. | Press Enter, Shift+Enter, and use an IME composition if available. | Enter sends; Shift+Enter inserts newline; IME composition does not prematurely send. |
 | FE-RUN-04 | Start a long-running live run. | Click Stop or press Esc. | Cancel request is sent; UI shows stopped/cancelled or clear error if backend rejects. |
+| FE-RUN-13 | Keep a Run active, including the short interval before its first SSE event. | Type a follow-up draft and press Enter, then inspect the Session Run list. | Draft remains in the Composer; no second Run is created and the active Run is not cancelled. Explicit Stop remains available. |
+| FE-RUN-11 | Open a Project with governed files. | Type `@` plus part of a path, select a result with arrows and Enter, then send. | Menu stays above Composer; selected relative path is inserted; Run request contains matching structured file reference without file content or host path. |
+| FE-RUN-12 | Focus Agent, Model, and Reasoning controls in Composer. | Open each with keyboard, navigate, search for a missing model, clear search, select, close with Esc, and click outside. | Popovers stay in the visible area above Composer, expose meaningful selected/empty state, restore focus, and never send picker keystrokes as task input. |
 
 #### Streaming, error, and approval manual cases
 
 | Case | Setup | User actions | Expected user-visible result |
 | --- | --- | --- | --- |
-| FE-CHAT-03 | Have a Session with prior user/assistant messages. | Refresh the app or switch away and return to the Session. | Previous user and assistant messages are visible; run history is session-centric. |
-| FE-CHAT-04 | Use a model response containing inline code, bold text, and fenced code. | Send a task that asks for a Markdown answer with a code block. | Inline code/bold and fenced code render readably; raw HTML is not executed. |
+| FE-CHAT-03 | Have a Session with prior user/assistant messages, including a completed Run whose SSE endpoint does not replay history. | Refresh the app or switch away and return to the Session. | Previous user and assistant messages are visible from durable Session history; the final answer is not hidden while waiting for a terminal event; live events replace only the matching Run message. |
+| FE-CHAT-04 | Use a model response containing inline code, bold text, fenced code, and a table wider than the Conversation column. | Send a task that asks for a structured Markdown answer; tab to the table and scroll it horizontally. | Markdown renders semantically; the table is a named focusable region with local horizontal scrolling; the Conversation and Workbench never gain document-level horizontal overflow; raw HTML is not executed. |
 | FE-CHAT-07 | Configure invalid model credential or force backend 500. | Send a task from composer. | Composer shows raw 401/500/provider text and user impact; no fake assistant success is shown. |
 | FE-CHAT-08 | Interrupt SSE stream after run starts. | Start a run; stop network/backend stream. | UI shows live-update failure/reconnecting guidance and Diagnostics remains available. |
-| FE-CHAT-09 | Use a backend mode where SSE is unavailable but polling is available. | Start a run and observe updates. | Status indicates non-SSE/polling mode and run still updates; if unsupported, record backend boundary. |
-| FE-APP-04 | Trigger a live approval request. | Click Deny. | Deny decision is sent; run fails safely or clears pending action according to server response. |
+| FE-CHAT-09 | Open a completed Run, then start an active Run and interrupt its SSE connection. | Observe initial history, live updates, and reconnect behavior. | Completed text/thinking/tool history appears from ordered replay before an SSE subscription is needed; the active Run resumes from the last sequence and polling supplies later events without duplicates if SSE fails. |
+| FE-CHAT-10 | Receive an assistant response with a completed fenced code block. | Focus or hover the code block copy action and activate it. | Exact code is copied without Markdown fences; the icon reports success or failure and remains keyboard accessible. |
+| FE-CHAT-11 | Open a long Conversation while a Run is still producing events. | Scroll upward, wait for new output, then activate Jump to latest. | New output does not steal the reading position; the affordance remains visible until activated; returning to latest resumes stable auto-scroll. |
+| FE-CHAT-12 | Use SDK 0.8.9+ and a live Control Plane that emits slim public RunEvents. | Set `WAGGLE_DESKTOP_LIVE_REQUIRE_REALTIME_UI=1` and run `node scripts/tests/live-ui-send.mjs`. | The test observes at least two distinct visible Thinking/Answer snapshots before durable completion, then verifies final success. Public deltas use bounded `messageId`, `messagePartId`, `kind`, `delta`, and `renderHint`; sparse sequences do not stall rendering and forbidden cumulative/raw fields remain absent. |
+| FE-CHAT-13 | Start a Direct Mode task that calls `shell.exec` exactly once with a unique marker. | Set `WAGGLE_DESKTOP_LIVE_EXPECT_SHELL_MARKER`, run `node scripts/tests/live-ui-send.mjs`, then expand the tool row. Add `WAGGLE_DESKTOP_LIVE_REQUIRE_SHELL_OUTPUT_IN_ASSISTANT=1` for the stronger canonical-output comparison. | Tool reaches one canonical terminal state, exit code and safe previews agree across event/detail/preview routes, and final assistant text reports the marker. The stronger mode fails explicitly when `stdoutPreview` is absent; it never reads raw ToolCall persistence or Developer output. |
+| FE-APP-04 | Trigger a live approval request, or run `WAGGLE_DESKTOP_LIVE_DECISION=deny WAGGLE_DESKTOP_LIVE_REVIEW_DIFF=1 node scripts/tests/live-ui-send.mjs`. | Review the governed diff, click Deny, open Changes, then reload the Session and repeat. | One deny decision is sent; confirmation resolves, the tool is visibly denied, and the file hash is unchanged. Decision buttons become a compact `Permission denied` history row while the immutable before/after diff remains reviewable both immediately and after reload. |
 | FE-APP-06 | Use fixture/demo approval UI. | Try to approve/deny. | Button is disabled or explanatory message says demo approval cannot submit to live API. |
 | FE-APP-07 | Trigger a live approval request. | Double-click Approve or click Approve twice quickly. | UI remains consistent; duplicate result follows server authority and no misleading success is shown. |
 
@@ -430,10 +511,10 @@ Use this section when a test case cannot be fully executed by `npm run test:fron
 
 | Case | Setup | User actions | Expected user-visible result |
 | --- | --- | --- | --- |
-| FE-FILE-02 | Use a Project where backend exposes filesystem binding but no public file tree/read endpoint. | Open Files tab. | Clear unavailable state explains missing public endpoint; UI does not fake content. |
+| FE-FILE-02 | Use a Project with a readable file in its governed workspace. | Open Files; select the file. | Inspector shows bounded content and line range from SDK, never a host path or renderer filesystem read. |
 | FE-FILE-03 | Use a Project where file listing is denied by scope/policy. | Open Files tab. | Denied state is explicit and Workbench stays usable. |
 | FE-FILE-05 | Use a Project with multiple projected file paths. | Type in Search files. | File list filters; empty state remains clear. |
-| FE-CHG-03 | Use backend/tool that provides a real diff. | Trigger patch approval; click Review diff. | Diff renders before/after content outside Developer Mode. If backend does not expose diff, record as backend/API gap. |
+| FE-CHG-03 | Use backend/tool that provides a real diff. | Trigger patch approval; click Review diff; approve or deny; open Changes again after reload. | Diff renders before/after content outside Developer Mode before the decision and remains immutable/reviewable afterward. Approve applies exactly that snapshot; deny leaves the governed file hash unchanged. |
 
 #### Settings, security, visual, accessibility, and load manual cases
 
@@ -445,13 +526,28 @@ Use this section when a test case cannot be fully executed by `npm run test:fron
 | FE-SET-06 | Open Model settings popover. | Inspect reasoning/default settings. | Reasoning default is visible; unsupported controls are clearly deferred. |
 | FE-SET-07 | Open Settings Product Mode Reference section. | Read reference cards. | Text explains business-level product confirmation and does not imply Desktop is product-owned confirmation UI. |
 | FE-SET-08 | Open Settings Runtime/Sidecar section. | Inspect sidecar status. | Sidecar is labelled P1 / not implemented P0, not silently available. |
+| FE-SEC-06 | Launch Electron while offline or behind a restricted enterprise network. | Open Start, Workbench, a restored Session, and Settings. | UI uses local/system fonts, all views render without third-party asset requests, and DevTools reports no insecure/violated CSP warning. |
+| FE-SEC-07 | Receive Markdown containing HTTPS, `file:`, `javascript:`, relative, or custom-protocol links. | Inspect rendered links; activate only the HTTPS link in a safe test environment. | Allowed links open through the system browser without replacing Desktop; disallowed protocols are visibly non-clickable and never reach the OS. |
+| FE-SEC-08 | Replay a Run containing `user`, `product`, `developer`, `dev_console`, `audit`, and `internal` events. | Observe Conversation with Developer Mode off, then on; inspect Activity/Raw separately. | Conversation always renders only user/product narrative events, including product-visible thinking; developer/dev_console remain in Developer Inspector surfaces, while audit/internal never become chat content. |
+| FE-SEC-09 | Use a Run whose tool-call list contains raw input/output records. | Open the normal Conversation and expand its tool segment. | Desktop discovers IDs from the list but hydrates display data from `/tool-calls/{toolCallId}`; only public previews are rendered, while raw output remains Developer-only. |
 | FE-VIS-01 | Start normal Workbench without Developer Mode. | Observe default UI after opening a Project. | UI centers Project/Session/task/action; no raw governance wall appears. |
 | FE-VIS-02 | Toggle Developer Mode off/on. | Compare Inspector tabs. | Raw governance tabs appear only in Developer Mode. |
+| FE-VIS-03 | Resize the Workbench to the Electron minimum width. | Observe Conversation, then select a file/change/tool detail. | Inspector is initially collapsed; Conversation and Composer remain usable; explicit inspection opens an overlay that does not shrink Conversation. |
+| FE-VIS-04 | Observe Status Bar with no pending action or warning, then with a degraded stream/error. | Try idle labels, click transport, and inspect actionable states. | Idle labels do not suggest clicks; transport and actionable states open the relevant drawer; Developer Mode label exits the mode. |
+| FE-VIS-05 | Open a Project/Session without selecting a detail object. | Observe the default Workbench, toggle the top-bar Inspector control, then select a file/tool/change. | Conversation gets the available width by default; the Inspector is always discoverable and opens automatically for explicit detail inspection. |
+| FE-VIS-06 | Open a Project/Session with the left activity sidebar visible. | Activate the top-bar left-panel control or press `Ctrl/Cmd+B`, reload the Workbench, then restore it. | The full sidebar width returns to Conversation, the non-sensitive collapsed preference survives reload, and the same discoverable control restores the sidebar and clears the preference. |
+| FE-VIS-07 | Resize a Workbench below 1100px. | Inspect the top bar, open the compact command entry, and return to the Workbench. | Project and Session context remain identifiable; search is represented by a familiar icon with tooltip/accessible name, and all connection/panel controls remain reachable without overlap. |
 | FE-A11Y-01 | Use keyboard only. | Navigate composer, send, Shift+Enter, Esc cancel, approval buttons. | Controls are reachable with visible focus and expected keyboard behavior. |
 | FE-A11Y-02 | Trigger approval/error states. | Inspect labels and text. | Risk/error is indicated by text/icon/label, not color alone. |
+| FE-A11Y-03 | Use keyboard on Switch session and left Session list. | Open menu, use arrows, Esc, Tab through Session/Rename/Archive, and click outside. | Every action is independently focusable, secondary actions appear on focus, dismissals are predictable, and Esc does not cancel the active task while the menu is open. |
+| FE-A11Y-04 | Keep a Run active while using Composer selectors. | Open each selector, enter Model settings, and dismiss each overlay with Esc. | The selector/dialog closes and focus returns to its trigger; modal focus remains bounded; the active Run receives no cancel request. |
+| FE-A11Y-05 | Open a normal Workbench at desktop and minimum supported widths. | Pointer-test global toolbar, Project-header, and actionable Status Bar controls; inspect keyboard focus. | Icon controls remain visually compact but have at least 28×28px hit areas and accessible names; status actions use the full 24px bar height without overlap. |
+| FE-A11Y-06 | Open Workbench, Status Bar, errors, and Developer surfaces. | Inspect muted labels, status text, secondary metadata, success, and error details in normal and elevated panels. | Small text remains readable at 4.5:1 or better; muted/faint hierarchy is still visible; no error detail relies on low-opacity text. |
+| FE-A11Y-07 | Open a normal Workbench and use the highest-frequency task controls. | Navigate to Start, search Sessions, clear search, change Agent/Model/Reasoning, and send or stop a task. | Each control has a forgiving pointer target without enlarging the visible IDE chrome or causing layout shift. |
 | FE-PERF-01 | Use a long streaming response. | Observe scrolling and typing. | No duplicate delta blow-up; UI remains responsive. |
-| FE-PERF-02 | Use 100 changed files. | Search and select changes. | Changes list remains usable without obvious jank. |
-| FE-PERF-03 | Use large evidence/raw payload. | Open Developer tabs and Raw/Evidence. | Normal UI remains usable; Developer tab may be slower but does not freeze indefinitely. |
+| FE-PERF-02 | Use 100 changed files. | Search and select changes. | Electron Harness verifies bounded timeline preview, deferred filtering, exact selection, semantic selected state, and at most two uniquely selected diff-file paths. |
+| FE-PERF-03 | Use large evidence/raw payload. | Open Developer tabs and Raw/Evidence. | Electron Harness verifies 1,000 developer events render through a 100-row Activity window and a bounded Raw preview of at most about 120 KB; full available evidence remains exportable. |
+| FE-PERF-04 | Build production renderers and open a restored Session plus Settings. | Run `npm run test:bundle` and Electron Harness. | Entry/Run Console chunks remain within budgets, low-frequency routes and stable vendors stay separate, and lazy chunks load successfully through Electron `file://`. |
 
 
 ## 4. MVP PRD v0.4 alignment summary
@@ -478,15 +574,16 @@ Use this section when a test case cannot be fully executed by `npm run test:fron
 
 | Area | Current state | Testing implication |
 | --- | --- | --- |
-| Project Files content | File tree is projected from artifacts/evidence/tool paths; live file content/read-range endpoint is not available in the current public SDK path. | Tests should assert honest unavailable/placeholder states, not fake file content. |
-| Diff content | Diff tab shows known fixture/provided diff or an explicit unavailable message. | Tests should cover both real diff when backend provides it and unavailable fallback. |
-| `@` file mentions | Composer text advertises `@`, but no parser/attachment flow is implemented. | Treat as partial; do not claim full file mention behavior until implemented. |
-| Command palette | Visual placeholder only. | Keep disabled/coming-soon assertion; do not include in P0 pass criteria. |
-| Event mode preference | PRD lists as Settings item; current UI only reports runtime stream mode. | Mark as gap if P0 requires user-controlled preference. |
-| Polling fallback | SDK/runtime can report event stream mode; explicit UI-driven fallback scenario is not automated. | Add mock/live test where SSE is unavailable and polling still updates. |
-| Approval idempotency | UI sends server decision; duplicate-click behavior is not deeply tested. | Add manual/live duplicate-click case or disable-after-submit behavior. |
-| Generic diagnostics export | Audit bundle export exists; diagnostics copy/export is limited. | Keep as partial unless a diagnostics export button exists. |
-| Performance at PRD scale | Smoke/harness cover normal path, not 5000 events/100 changed files. | Add synthetic load tests before claiming long-run readiness. |
+| Diff content | Desktop consumes SDK 0.8.8 diff summary/file routes. Approve Run `run_7519a5e7-4c60-4b64-8c2d-0c475c4b091e` proves exact apply and continuation; Deny Run `run_4c42b1ac-4542-44dc-b65d-535e7d5493c5` proves unchanged workspace hash plus immutable historical diff recovery after reload. | Approve and deny are both live-verified. Keep both paths in release acceptance, including long Evidence histories. |
+| Public event cursor stability | WCP-FE-008 is fixed in running Waggle commit `fe8f2b4`; Desktop also deduplicates by stable RunEvent identity and the Harness proves ordered polling recovery after interrupted SSE. | Keep HTTP/SSE suffix equivalence and terminal-event delivery in release acceptance, especially for future horizontally scaled deployments. |
+| Public event payload safety and size | WCP-FE-009 is fixed in Waggle `4232c9a` and SDK 0.8.9. Historical replay fell from 3.56 MB to 615 KB, public deltas are bounded slim payloads, and recursive Desktop Network inspection found zero cumulative message, raw argument, or patch fields. | Keep slim/sparse protocol fixtures and the realtime UI gate in release acceptance. Do not reintroduce raw list/Trace dependencies. |
+| Direct Mode shell preview | WCP-FE-010 was fixed in Waggle `a51aa4e` and SDK 0.8.10 and remains live-verified on the current SDK 0.8.11 baseline. Event/detail/preview surfaces retain bounded command/stdout/stderr/exit/duration data in Direct Mode, omit the dead full-output action, and preserve Product Mode hiding. | Keep the strong public-preview-to-assistant comparison, secret-redaction fixtures, and no-Developer-route assertion in release acceptance. |
+| SDK lifecycle preview merge | WCP-FE-011 is fixed in SDK 0.8.11. Lifecycle `inputPreview`/`outputPreview` values use an idempotent information-monotonic snapshot merge, while only explicit `outputPreviewDelta` appends. Desktop removed its temporary source-event preference and the repeated lifecycle fixture now proves the SDK reducer directly. | Keep the idempotent snapshot/delta fixture and live replay assertion in release acceptance. Run `run_2b3bdece-e403-4bc3-a2bb-280a6ca7f3e8` produced identical command snapshots at sequences 64/65 and one exact rendered target with `SSE ready`. |
+| Safe Project workspace summary | WCP-FE-012 is fixed in Waggle `b6e9982` and SDK 0.8.12. On 2026-07-13 the production Desktop loaded 30 local/managed/Product summaries after one `GET /projects`; CDP observed zero `/projects/{id}/filesystem` requests. `FE-PRJ-05` additionally proved a ten-row recent default, first-viewport disclosure control, full expansion/collapse, full-collection search, and no horizontal overflow. | Keep `FE-PRJ-04` and `FE-PRJ-05` in live release acceptance. The generic runner stores only redacted URL paths/query keys in `report.json`; do not restore metadata inference or client-side filesystem fanout. Latest evidence: `.local/ui-test-artifacts/2026-07-13T09-16-48-746Z-waggle-desktop-interaction-acceptance`. |
+| Event mode preference | Settings exposes Automatic and Polling only. Automatic retains SSE-first ordered fallback; Polling only enters the same replay loop without opening SSE. The preference is included in safe diagnostics and persists under `waggle.desktop.eventPreference`. | Harness switches both modes, verifies semantic pressed state and persistence, then restores Automatic. Polling-only live Run `run_49309854-c066-49c9-a8c4-bed6057f1e68` emitted 78 `message.delta` events plus ordered tool started/completed events; Desktop showed `Polling live`, captured two distinct pre-completion UI snapshots, rendered governed stdout, and completed `shell.exec` with exit 0. Keep this gate in release-network acceptance. |
+| Polling fallback | Desktop uses one ordered transport source, reports SSE/polling/reconnecting separately, and Harness proves mid-stream recovery. | Keep a live disconnect/reconnect check in release acceptance; no frontend gap remains. |
+| Generic diagnostics export | Connection & Runtime now exposes Copy diagnostics with a versioned, bounded, recursively redacted report. Harness injects fake token/Bearer values and verifies neither reaches the clipboard while safe runtime fingerprints and credential-source metadata remain available. | Keep the redaction fixture and clipboard parse assertion in release acceptance; file export is unnecessary while clipboard handoff covers the support workflow without adding filesystem authority. |
+| Performance at PRD scale | 5,000-event streaming intake, 100 changed files with lazy diff loading, 1,000-event Developer Activity/Raw rendering, lazy low-frequency routes, stable vendor chunks, and entry/Run Console bundle budgets are automated. | FE-PERF-01/02/03/04 are automated; continue profiling on release hardware without treating bundle budgets as a substitute for startup timing and React profiling. |
 
 ## 5. Recommended frontend test execution plan
 
@@ -525,6 +622,13 @@ Add this when changing renderer bundling, shared UI runtime, routing, CSS, or co
 ```bash
 node scripts/tests/live-ui-send.mjs
 npm run desktop:start:current
+npm run test:desktop:project-picker
+```
+
+To make user-visible realtime behavior a hard acceptance gate in PowerShell:
+
+```powershell
+$env:WAGGLE_DESKTOP_LIVE_REQUIRE_REALTIME_UI='1'; node scripts/tests/live-ui-send.mjs
 ```
 
 Use this when validating real backend/model/provider/tool behavior. Do not mark frontend integration fixed if evidence shows real backend/provider errors such as `401`, `tool.call.failed`, schema errors, or `run_workspace_view_required`; show the real failure and boundary.

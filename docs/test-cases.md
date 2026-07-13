@@ -20,7 +20,7 @@ For the full current frontend feature projection and test-design matrix, see [`f
 2. Verify: User's input is distinctly formatted (e.g., right-aligned or bold bubble).
 3. Verify: Agent execution steps (tool calls) are grouped under the Assistant's turn.
 4. Verify: Raw events (`run.context_packed`, `run.worker_scheduled`) are hidden or collapsed by default.
-5. Verify: The final Assistant message is readable, does not duplicate streamed partial text, and renders safe inline Markdown / fenced code blocks without raw HTML injection.
+5. Verify: The final Assistant message is readable, does not duplicate streamed partial text, and renders GFM tables, lists, inline Markdown, and fenced code blocks without raw HTML injection.
 
 ## TC-03: Governance Approval (Direct Mode)
 **Goal:** Verify Tool Proxy boundaries pause runs and require human confirmation.
@@ -29,9 +29,30 @@ For the full current frontend feature projection and test-design matrix, see [`f
 3. Verify: The run pauses (`Waiting for your approval`).
 4. Verify: An inline Approval Card appears in the chat stream, explaining the risk (not just raw tool name).
 5. User clicks "Review diff".
-6. Verify: Changes/Diff opens for the affected path; if live diff content is unavailable, the UI states that clearly instead of faking a diff.
-7. User clicks "Approve".
-8. Verify: Run resumes, applies patch, and finishes.
+6. Verify: Changes/Diff opens for the affected path and renders the governed patch or bounded before/after content.
+7. Verify: If live diff content is unavailable, the UI states that clearly and "Approve once" remains disabled; record the backend/API defect and do not bypass review.
+8. User clicks "Approve once" only after reviewable content is visible.
+9. Verify: Run resumes, applies the reviewed patch exactly once, and finishes.
+
+## TC-03A: Replay-First Event Stream Recovery
+**Goal:** Verify a task remains readable and current across initial load, SSE interruption, and polling fallback.
+1. Open a completed Run whose public events contain Assistant text, thinking, and tool activity.
+2. Verify: Ordered event replay restores those segments once, in sequence, without requiring a new SSE event.
+3. Start an active Run and confirm replay catches up before the client subscribes to SSE from the last applied sequence.
+4. Interrupt the SSE response before the Run reaches a terminal event.
+5. Make one or two polling replay requests fail transiently.
+6. Verify: The compact status changes to `Reconnecting events` without replacing the conversation with an error.
+7. Verify: The client retries from the last applied sequence, changes to `Polling fallback`, and renders remaining text/tool/diff/approval events once in order.
+8. Verify: Three consecutive replay failures escalate to a visible actionable error; a later successful replay clears it.
+
+## TC-03B: User-Visible Realtime Streaming
+**Goal:** Verify backend SSE activity becomes visible immediately rather than appearing only after final persistence.
+1. Use Waggle SDK 0.8.9+ and start a live Run whose response takes several deltas.
+2. Run `$env:WAGGLE_DESKTOP_LIVE_REQUIRE_REALTIME_UI='1'; node scripts/tests/live-ui-send.mjs`.
+3. Verify: before Session history exposes a durable final assistant message, the Conversation shows at least two distinct non-empty Thinking or Waggle answer snapshots.
+4. Verify: slim public deltas are correlated by `messagePartId`, separated by `kind`, and applied even when public `sequence` values are sparse.
+5. Verify: no public event contains cumulative/raw `message`, `assistantMessageEvent`, `partial`, tool arguments, or patch text.
+6. Verify: the final stable Markdown response replaces only its matching live segment without duplication or a one-shot jump.
 
 ## TC-04: Model & Control Plane Error Handling
 **Goal:** Verify graceful degradation when setup or streaming fails.
@@ -40,7 +61,9 @@ For the full current frontend feature projection and test-design matrix, see [`f
 3. Verify: UI catches the 500/401 error.
 4. Verify: A clear failure notice appears in the Chat or Composer.
 5. Verify: The exact raw error (for example `401`, `invalid_api_key`, or provider-specific text) remains visible and is not replaced with a fake success state.
-6. User fixes the key/model configuration and sends again. Run succeeds.
+6. Verify: The notice is one `role="alert"`, explains impact, keeps the unsent draft, and offers Diagnostics with modal focus restoration.
+7. Verify: Automatic retries reuse one idempotency key and do not create duplicate notices or Conversations.
+8. User fixes the key/model configuration and sends again. Run succeeds.
 
 ## TC-05: Model Config and Credential Safety
 **Goal:** Verify Desktop uses Waggle config/auth fallback without leaking raw keys.
@@ -48,6 +71,8 @@ For the full current frontend feature projection and test-design matrix, see [`f
 2. Configure provider `zai`, model `glm-5.1`, baseURL, and either Env ref or Local API key.
 3. Verify: `~/.config/waggle/config.json` contains only `{env:...}` or `{waggle_auth:zai}`.
 4. Verify: local API key mode stores the raw key only in `~/.local/share/waggle/auth.json`.
+5. Remove the referenced local-auth entry while keeping the configured model selected, then reload Desktop.
+6. Verify: Sending opens model provider settings, keeps the draft, creates no Run, and restores Composer focus when settings close.
 5. Start a run.
 6. Verify: run request uses `modelRequest.credential.type=inline_api_key` with `persist=false` for `{waggle_auth:zai}`, or `env_ref` for env mode.
 7. Verify: evidence, trace, UI, and ordinary metadata do not contain the raw key.
@@ -58,3 +83,6 @@ For the full current frontend feature projection and test-design matrix, see [`f
 2. If the tool succeeds, verify `tool.call.completed` and the expected artifact/change surface.
 3. If the tool fails, verify UI displays `Tool failed` and shows the real detail such as schema errors or `run_workspace_view_required`.
 4. Verify: run-level `succeeded` does not hide a `tool.call.failed` event.
+5. For `shell.exec`, verify the compact row and expanded details are built only from `ToolCallPublicView` / `ToolPreview` and never raw Trace, persistence list output, or Developer routes.
+6. Verify a successful Direct Mode call shows its governed command/cwd and bounded stdout/stderr preview when supplied, plus exit code and truncation state; missing preview data is stated honestly rather than inferred from the assistant response.
+7. Verify Product Mode continues to hide tool/command internals and secret-like values are redacted in every mode.

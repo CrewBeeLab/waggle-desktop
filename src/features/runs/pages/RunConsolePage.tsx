@@ -1,20 +1,23 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { RunEvent as SdkRunEvent } from '@crewbeelab/waggle-sdk/contracts';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { RunEvent as SdkRunEvent, ToolCallPublicView } from '@crewbeelab/waggle-sdk/contracts';
 import type { ParsedRunEvent } from '@crewbeelab/waggle-sdk/events';
-import { reduceRunViewState, type ClientRunEvent, type RunViewState } from '@crewbeelab/waggle-sdk/interactive';
+import { type ClientRunEvent, type RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Send, StopCircle } from 'lucide-react';
+import { ArrowDown, Send, StopCircle } from 'lucide-react';
 import { useUIStore, type ToolInspectorSnapshot } from '@/app/state/ui-store';
 import { useSelectedModelLabel } from '@/features/models/components/ModelProviderControls';
 import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors';
+import { WorkbenchComposerInput } from '@/features/runs/components/WorkbenchComposerInput';
 import { RunErrorNoticePanel } from '@/features/runs/components/RunErrorNoticePanel';
 import { createComposerRunOptions, resolveComposerModel } from '@/features/runs/composer-run-request';
+import { evaluateConfirmationReview } from '@/features/runs/confirmation-review';
 import { ChatStream } from '@/features/runs/components/ChatStream';
 import type { ChatMessage } from '@/features/runs/components/ChatStream';
+import { LiveRunEventBuffer, reduceRunViewStateWithoutHistory } from '@/features/runs/live-run-event-buffer';
 import { ToolCallCard } from '@/features/runs/components/ToolCallCard';
 import { describeComposerSendError, describeLiveRunError, type RunErrorNotice } from '@/features/runs/run-error-view-model';
-import { deriveRunLoopSummary } from '@/features/runs/run-view-model';
-import type { TimelineToolCallRecord } from '@/features/runs/timeline-segments';
+import { confirmationId, deriveRunLoopSummary, hasAssistantMessageEvents } from '@/features/runs/run-view-model';
+import { resolvedConfirmationDecisionsFromEvents, type TimelineToolCallRecord } from '@/features/runs/timeline-segments';
 import { demoRunContext } from '@/shared/fixtures/demo-workspace';
 import { extractLatestRunId } from '@/shared/waggle/runtime-projections';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
@@ -37,16 +40,40 @@ const toClientRunEvent = (event: ParsedRunEvent): ClientRunEvent => {
 const firstNonEmpty = (...values: Array<string | undefined>) => values.find((value) => typeof value === 'string' && value.trim())?.trim();
 const record = (value: unknown): Record<string, unknown> | undefined => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined);
 
+const collectPublicToolCallIds = (events: readonly ClientRunEvent[]) => {
+  const ids = new Set<string>();
+  for (const event of events) {
+    if (event.kind !== 'run_event') continue;
+    const raw = record(event.raw);
+    const correlation = record(raw?.correlation);
+    const payload = record(event.payload);
+    const publicView = record(payload?.publicView);
+    const toolCall = record(payload?.toolCall);
+    const id = firstNonEmpty(
+      typeof correlation?.toolCallId === 'string' ? correlation.toolCallId : undefined,
+      typeof payload?.toolCallId === 'string' ? payload.toolCallId : undefined,
+      typeof publicView?.toolCallId === 'string' ? publicView.toolCallId : undefined,
+      typeof toolCall?.toolCallId === 'string' ? toolCall.toolCallId : undefined,
+      typeof toolCall?.id === 'string' ? toolCall.id : undefined,
+    );
+    if (id) ids.add(id);
+    if (ids.size >= 200) break;
+  }
+  return Array.from(ids);
+};
+
 export function RunConsolePage() {
   const { projectId, sessionId } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
   const setRunId = useUIStore((state) => state.setRunId);
+  const selectedProjectId = useUIStore((state) => state.selectedProjectId);
   const selectedStoreRunId = useUIStore((state) => state.selectedRunId);
   const selectedObject = useUIStore((state) => state.selectedObject);
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
   const setSelectedToolDetail = useUIStore((state) => state.setSelectedToolDetail);
   const setActiveInspectorTab = useUIStore((state) => state.setActiveInspectorTab);
+  const setInspectorCollapsed = useUIStore((state) => state.setInspectorCollapsed);
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const setConnectControlPlaneOpen = useUIStore((state) => state.setConnectControlPlaneOpen);
   const developerMode = useUIStore((state) => state.developerMode);
@@ -65,30 +92,47 @@ export function RunConsolePage() {
   const refreshProjectChanges = useWaggleRuntimeStore((state) => state.refreshProjectChanges);
   const projectChanges = useWaggleRuntimeStore((state) => state.projectChanges);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
+  const confirmationDecisionsInFlight = useWaggleRuntimeStore((state) => state.confirmationDecisionsInFlight);
+  const activeRunTransport = useWaggleRuntimeStore((state) => state.activeRunTransport);
+  const eventPreference = useWaggleRuntimeStore((state) => state.eventPreference);
+  const setActiveRunTransport = useWaggleRuntimeStore((state) => state.setActiveRunTransport);
+  const updateSessionRunState = useWaggleRuntimeStore((state) => state.updateSessionRunState);
   const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
   const [liveRunState, setLiveRunState] = useState<RunViewState | null>(null);
   const [liveTimelineEvents, setLiveTimelineEvents] = useState<RunViewState['events']>([]);
   const [liveToolCalls, setLiveToolCalls] = useState<TimelineToolCallRecord[]>([]);
   const [liveRunError, setLiveRunError] = useState<RunErrorNotice | null>(null);
+  const [resolvedConfirmationDecisions, setResolvedConfirmationDecisions] = useState<Record<string, 'approve' | 'deny'>>({});
   const pendingLiveRunStateRef = useRef<RunViewState | null>(null);
+  const liveRunEventBufferRef = useRef(new LiveRunEventBuffer());
   const liveRunStateFrameRef = useRef<number | null>(null);
   const liveRunStateTimerRef = useRef<number | null>(null);
+  const liveRunStateFallbackTimerRef = useRef<number | null>(null);
   const liveToolCallsTimerRef = useRef<number | null>(null);
+  const liveToolCallPublicViewsRef = useRef(new Map<string, ToolCallPublicView>());
+  const liveToolCallPublicViewRequestsRef = useRef(new Map<string, Promise<ToolCallPublicView | undefined>>());
+  const liveToolCallRunIdRef = useRef<string | undefined>(undefined);
+  const pendingActionsTimerRef = useRef<number | null>(null);
+  const lastPendingActionsSequenceRef = useRef(0);
   const lastLiveRunStateFlushAtRef = useRef(0);
   const conversationScrollRef = useRef<HTMLDivElement | null>(null);
   const conversationContentRef = useRef<HTMLDivElement | null>(null);
   const shouldStickToBottomRef = useRef(true);
+  const activeSessionIdRef = useRef(sessionId);
+  activeSessionIdRef.current = sessionId;
   const [sessionMessages, setSessionMessages] = useState<ChatMessage[]>([]);
   const [optimisticMessages, setOptimisticMessages] = useState<ChatMessage[]>([]);
   const [composerText, setComposerText] = useState('');
   const [creatingRun, setCreatingRun] = useState(false);
+  const [cancellingRun, setCancellingRun] = useState(false);
+  const cancelRequestInFlightRef = useRef(false);
   const [runActionError, setRunActionError] = useState<RunErrorNotice | string | null>(null);
   const [localRunId, setLocalRunId] = useState<string | undefined>();
   const [recoveredRunId, setRecoveredRunId] = useState<string | undefined>();
   const [reviewedChangeTargets, setReviewedChangeTargets] = useState<Set<string>>(() => new Set());
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const isFixture = server.mode === 'fixture';
-  const isOffline = server.mode === 'fixture' || server.status !== 'connected';
-  const needsApproval = (liveRunState?.pendingConfirmations.length ?? 0) > 0 || String(liveRunState?.status ?? '').includes('confirmation');
+  const isOffline = server.mode !== 'live' || server.status !== 'connected';
   const packageLabel = isFixture ? demoRunContext.packageRef : (agentPackages[0]?.displayName ?? agentPackages[0]?.id ?? 'Control Plane default package');
   const activeSession = sessions.find((session) => session.id === sessionId);
   const sessionTitle = activeSession?.title ?? 'Current Session';
@@ -99,28 +143,73 @@ export function RunConsolePage() {
   const selectedObjectRunId = selectedObject.type === 'run' && selectedObject.sessionId === sessionId ? selectedObject.runId : undefined;
   const pendingActionRunId = pendingActions.find((action) => action.runId && action.runId !== 'run')?.runId;
   const runId = firstNonEmpty(localRunId, routeRunId, selectedObjectRunId, selectedStoreRunId, activeSession?.runId, recoveredRunId, pendingActionRunId);
+  const displayEvents = liveTimelineEvents.length > 0 ? liveTimelineEvents : liveRunState?.events ?? [];
+  const effectiveResolvedConfirmationDecisions = useMemo(() => ({
+    ...resolvedConfirmationDecisionsFromEvents(displayEvents),
+    ...resolvedConfirmationDecisions,
+  }), [displayEvents, resolvedConfirmationDecisions]);
+  const timelinePendingConfirmations = useMemo(() => {
+    const reducerConfirmations = liveRunState?.pendingConfirmations ?? [];
+    const existingIds = new Set(reducerConfirmations.map((confirmation, index) => confirmationId(confirmation, index)));
+    const recoveredConfirmations = pendingActions.filter((action) => action.runId === runId && !existingIds.has(action.id));
+    return [...reducerConfirmations, ...recoveredConfirmations];
+  }, [liveRunState?.pendingConfirmations, pendingActions, runId]);
+  const unresolvedConfirmationCount = timelinePendingConfirmations.filter((confirmation, index) => !effectiveResolvedConfirmationDecisions[confirmationId(confirmation, index)]).length;
+  const needsApproval = unresolvedConfirmationCount > 0
+    || (Object.keys(effectiveResolvedConfirmationDecisions).length === 0 && String(liveRunState?.status ?? '').includes('confirmation'));
   const routeSessionUnavailable = Boolean(sessionId && sessionId !== 'sdk' && sessions.length > 0 && !activeSession);
+  const currentRunTransport = activeRunTransport?.runId === runId ? activeRunTransport : undefined;
 
   const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel);
   const hasTerminalRunEvent = Boolean(liveRunState?.events.some((event) => event.kind === 'run_event' && ['run.succeeded', 'run.completed', 'run.failed', 'run.cancelled', 'run.expired'].includes(event.type)));
-  const runIsActive = Boolean(liveRunState && !liveRunState.completed && !liveRunState.failed && !hasTerminalRunEvent && server.mode === 'live');
-  const canSubmitFollowUp = (isOffline || Boolean(composerText.trim())) && !creatingRun;
+  const sessionReportsActiveRun = activeSession?.status === 'running' || activeSession?.status === 'waiting_approval';
+  const runIsActive = Boolean(server.mode === 'live' && (sessionReportsActiveRun || (liveRunState && !liveRunState.completed && !liveRunState.failed && !hasTerminalRunEvent)));
+  const canSubmitFollowUp = (isOffline || Boolean(composerText.trim())) && !creatingRun && !runIsActive;
   const runLoopSummary = deriveRunLoopSummary(liveRunState, { disconnected: isOffline, fixture: isFixture, streamError: Boolean(liveRunError) });
-  const displayEvents = liveTimelineEvents.length > 0 ? liveTimelineEvents : liveRunState?.events ?? [];
-  const liveRunHasEvents = Boolean(runId && displayEvents.some((event) => event.kind === 'run_event' && event.runId === runId));
+  const terminalRunEvent = [...(liveRunState?.events ?? [])].reverse().find((event) => event.kind === 'run_event' && event.type.startsWith('run.'));
+  const terminalRunEventType = terminalRunEvent?.kind === 'run_event' ? terminalRunEvent.type : undefined;
+  const latestRunEvent = [...(liveRunState?.events ?? [])].reverse().find((event) => event.kind === 'run_event' && event.runId === runId);
+  const liveRunUpdatedAt = latestRunEvent?.kind === 'run_event' ? latestRunEvent.timestamp : undefined;
+  const liveSessionStatus = needsApproval
+    ? 'waiting_approval'
+    : liveRunState?.failed || terminalRunEventType === 'run.failed'
+      ? 'failed'
+      : terminalRunEventType === 'run.cancelled' || terminalRunEventType === 'run.expired'
+        ? 'cancelled'
+        : liveRunState?.completed || terminalRunEventType === 'run.succeeded' || terminalRunEventType === 'run.completed'
+          ? 'done'
+          : runIsActive
+            ? 'running'
+            : undefined;
+  const liveRunHasAssistantEvents = hasAssistantMessageEvents(displayEvents, runId);
   const stableSessionMessages = sessionMessages.filter((message) => {
     if (message.role !== 'assistant') return true;
     if (!runId) return true;
-    if (liveRunHasEvents && (!message.runId || message.runId === runId)) return false;
-    if (!hasTerminalRunEvent && message.runId === runId) return false;
+    if (liveRunHasAssistantEvents && message.runId === runId) return false;
     return true;
   });
   const visibleMessages = [...stableSessionMessages, ...optimisticMessages];
   const hasConversation = displayEvents.length > 0 || visibleMessages.length > 0;
 
+  useEffect(() => {
+    if (!projectId || !sessionId || selectedProjectId !== projectId) return;
+    setSelectedObject(routeRunId
+      ? { type: 'run', projectId, sessionId, runId: routeRunId }
+      : { type: 'session', projectId, sessionId });
+  }, [projectId, routeRunId, selectedProjectId, sessionId, setSelectedObject]);
+
   const scrollConversationToBottom = (behavior: ScrollBehavior = 'auto') => {
     const container = conversationScrollRef.current;
     if (!container) return;
+    if (behavior === 'auto') {
+      const previousScrollBehavior = container.style.scrollBehavior;
+      container.style.scrollBehavior = 'auto';
+      container.scrollTop = container.scrollHeight;
+      window.requestAnimationFrame(() => {
+        container.style.scrollBehavior = previousScrollBehavior;
+      });
+      return;
+    }
     container.scrollTo({ top: container.scrollHeight, behavior });
   };
 
@@ -128,23 +217,44 @@ export function RunConsolePage() {
     const container = conversationScrollRef.current;
     if (!container) return;
     const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
-    shouldStickToBottomRef.current = distanceFromBottom < 96;
+    const shouldStick = distanceFromBottom < 96;
+    shouldStickToBottomRef.current = shouldStick;
+    setShowJumpToLatest(!shouldStick);
+  };
+
+  const jumpToLatest = () => {
+    shouldStickToBottomRef.current = true;
+    setShowJumpToLatest(false);
+    scrollConversationToBottom('auto');
   };
 
   const scheduleLiveRunStateFlush = (state: RunViewState) => {
     pendingLiveRunStateRef.current = state;
     if (liveRunStateFrameRef.current !== null || liveRunStateTimerRef.current !== null) return;
 
+    const flush = () => {
+      if (liveRunStateFrameRef.current !== null) {
+        window.cancelAnimationFrame(liveRunStateFrameRef.current);
+        liveRunStateFrameRef.current = null;
+      }
+      if (liveRunStateFallbackTimerRef.current !== null) {
+        window.clearTimeout(liveRunStateFallbackTimerRef.current);
+        liveRunStateFallbackTimerRef.current = null;
+      }
+      const nextState = pendingLiveRunStateRef.current;
+      if (!nextState) return;
+      const eventSnapshot = liveRunEventBufferRef.current.snapshot();
+      lastLiveRunStateFlushAtRef.current = performance.now();
+      setLiveTimelineEvents(eventSnapshot);
+      setLiveRunState({ ...nextState, events: eventSnapshot });
+    };
+
     const scheduleFrame = () => {
       liveRunStateTimerRef.current = null;
-      liveRunStateFrameRef.current = window.requestAnimationFrame(() => {
-        liveRunStateFrameRef.current = null;
-        const nextState = pendingLiveRunStateRef.current;
-        if (nextState) {
-          lastLiveRunStateFlushAtRef.current = performance.now();
-          setLiveRunState(nextState);
-        }
-      });
+      liveRunStateFrameRef.current = window.requestAnimationFrame(flush);
+      // Chromium may pause rAF for an occluded or minimized Electron window.
+      // Keep SSE state visible without waiting for the next painted frame.
+      liveRunStateFallbackTimerRef.current = window.setTimeout(flush, 80);
     };
 
     const elapsed = performance.now() - lastLiveRunStateFlushAtRef.current;
@@ -152,13 +262,15 @@ export function RunConsolePage() {
     else liveRunStateTimerRef.current = window.setTimeout(scheduleFrame, 50 - elapsed);
   };
 
-  const loadSessionMessages = async () => {
-    if (!sessionId || sessionId === 'sdk' || server.mode === 'fixture') {
+  const loadSessionMessages = async (targetSessionId = sessionId) => {
+    if (!targetSessionId || targetSessionId === 'sdk' || isOffline) {
+      if (activeSessionIdRef.current !== targetSessionId) return;
       setSessionMessages([]);
       return;
     }
 
-    const response = await client.sdk.sessions.messages(sessionId).catch(() => undefined);
+    const response = await client.sdk.sessions.messages(targetSessionId).catch(() => undefined);
+    if (activeSessionIdRef.current !== targetSessionId) return;
     const responseRecord = response && typeof response === 'object' && !Array.isArray(response) ? response as Record<string, unknown> : undefined;
     const rawMessages = Array.isArray(responseRecord?.messages) ? responseRecord.messages : [];
     const messages = rawMessages.flatMap((item): ChatMessage[] => {
@@ -175,10 +287,34 @@ export function RunConsolePage() {
   };
 
   const loadLiveToolCalls = async (targetRunId: string) => {
-    const response = await client.sdk.runs.toolCalls(targetRunId).catch(() => undefined);
-    const responseRecord = response && typeof response === 'object' && !Array.isArray(response) ? response as Record<string, unknown> : undefined;
-    const rawToolCalls = Array.isArray(responseRecord?.toolCalls) ? responseRecord.toolCalls : [];
-    setLiveToolCalls(rawToolCalls.filter((item): item is TimelineToolCallRecord => Boolean(item && typeof item === 'object' && !Array.isArray(item))));
+    if (liveToolCallRunIdRef.current !== targetRunId) {
+      liveToolCallRunIdRef.current = targetRunId;
+      liveToolCallPublicViewsRef.current.clear();
+      liveToolCallPublicViewRequestsRef.current.clear();
+    }
+    const toolCallIds = collectPublicToolCallIds(liveRunEventBufferRef.current.snapshot());
+    const publicViews = await Promise.all(toolCallIds.map(async (toolCallId) => {
+      const cached = liveToolCallPublicViewsRef.current.get(toolCallId);
+      if (cached && ['succeeded', 'failed', 'denied'].includes(cached.status)) return cached;
+      let request = liveToolCallPublicViewRequestsRef.current.get(toolCallId);
+      if (!request) {
+        request = client.sdk.runs.toolCall(targetRunId, toolCallId)
+          .catch(() => undefined)
+          .finally(() => liveToolCallPublicViewRequestsRef.current.delete(toolCallId));
+        liveToolCallPublicViewRequestsRef.current.set(toolCallId, request);
+      }
+      const publicView = await request;
+      if (publicView) liveToolCallPublicViewsRef.current.set(toolCallId, publicView);
+      return publicView ?? cached;
+    }));
+    if (liveToolCallRunIdRef.current !== targetRunId) return;
+    setLiveToolCalls(publicViews.flatMap((publicView): TimelineToolCallRecord[] => publicView ? [{
+      toolCallId: publicView.toolCallId,
+      toolName: publicView.toolName,
+      status: publicView.status,
+      durationMs: publicView.durationMs,
+      publicView,
+    }] : []));
   };
 
   const scheduleLiveToolCallsRefresh = (targetRunId: string) => {
@@ -190,17 +326,17 @@ export function RunConsolePage() {
   };
 
   const appendLiveTimelineEvent = (event: ClientRunEvent) => {
-    if (event.kind !== 'run_event') return;
-    setLiveTimelineEvents((current) => {
-      const existingIndex = current.findIndex((item) => item.kind === 'run_event' && (item.id === event.id || (item.runId === event.runId && item.sequence === event.sequence)));
-      const next = existingIndex >= 0 ? current.slice() : [...current, event];
-      if (existingIndex >= 0) next[existingIndex] = event;
-      return next.sort((left, right) => {
-        const leftSequence = left.kind === 'run_event' ? left.sequence : Number.MAX_SAFE_INTEGER;
-        const rightSequence = right.kind === 'run_event' ? right.sequence : Number.MAX_SAFE_INTEGER;
-        return leftSequence - rightSequence;
-      });
-    });
+    liveRunEventBufferRef.current.append(event);
+  };
+
+  const schedulePendingActionsRefresh = (targetRunId: string, sequence: number) => {
+    if (sequence <= lastPendingActionsSequenceRef.current) return;
+    lastPendingActionsSequenceRef.current = sequence;
+    if (pendingActionsTimerRef.current !== null) return;
+    pendingActionsTimerRef.current = window.setTimeout(() => {
+      pendingActionsTimerRef.current = null;
+      void refreshPendingActions(targetRunId);
+    }, 250);
   };
 
   useEffect(() => {
@@ -208,11 +344,14 @@ export function RunConsolePage() {
     setRecoveredRunId(undefined);
     setReviewedChangeTargets(new Set());
     shouldStickToBottomRef.current = true;
+    setShowJumpToLatest(false);
     window.requestAnimationFrame(() => scrollConversationToBottom('auto'));
   }, [projectId, sessionId]);
 
   useEffect(() => {
     shouldStickToBottomRef.current = true;
+    setShowJumpToLatest(false);
+    setResolvedConfirmationDecisions({});
     window.requestAnimationFrame(() => scrollConversationToBottom('auto'));
   }, [runId]);
 
@@ -233,7 +372,7 @@ export function RunConsolePage() {
   }, [creatingRun, displayEvents.length, hasConversation, liveRunState?.lastSequence, runIsActive, visibleMessages.length]);
 
   useEffect(() => {
-    if (runId || !sessionId || sessionId === 'sdk' || server.mode === 'fixture') return undefined;
+    if (runId || !sessionId || sessionId === 'sdk' || isOffline) return undefined;
     let cancelled = false;
     let timer: number | undefined;
 
@@ -252,7 +391,7 @@ export function RunConsolePage() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [client, runId, server.mode, sessionId]);
+  }, [client, isOffline, runId, sessionId]);
 
   useEffect(() => {
     if (runId) setRunId(runId);
@@ -262,6 +401,16 @@ export function RunConsolePage() {
   }, [projectId, sessionId, runId, setRunId, setSelectedObject]);
 
   useEffect(() => {
+    if (!sessionId || !runId || !liveSessionStatus) return;
+    updateSessionRunState(sessionId, {
+      runId,
+      status: liveSessionStatus,
+      pendingActions: unresolvedConfirmationCount,
+      updatedAt: liveRunUpdatedAt,
+    });
+  }, [liveRunUpdatedAt, liveSessionStatus, runId, sessionId, unresolvedConfirmationCount, updateSessionRunState]);
+
+  useEffect(() => {
     if (!routeOptimisticUserMessage || !routeOptimisticRunId || routeOptimisticRunId !== runId) return;
     setOptimisticMessages((current) => current.some((message) => message.role === 'user' && message.runId === routeOptimisticRunId && message.content === routeOptimisticUserMessage)
       ? current
@@ -269,9 +418,12 @@ export function RunConsolePage() {
   }, [routeOptimisticRunId, routeOptimisticUserMessage, runId]);
 
   useEffect(() => {
-    if (!runId || server.mode === 'fixture') {
+    if (!runId || isOffline) {
       setLiveRunState(null);
       setLiveTimelineEvents([]);
+      liveRunEventBufferRef.current.clear();
+      liveToolCallPublicViewsRef.current.clear();
+      liveToolCallRunIdRef.current = undefined;
       setLiveToolCalls([]);
       setLiveRunError(null);
       setOptimisticMessages([]);
@@ -285,8 +437,10 @@ export function RunConsolePage() {
     const controller = new AbortController();
     setLiveRunState(null);
     setLiveTimelineEvents([]);
+    liveRunEventBufferRef.current.clear();
     pendingLiveRunStateRef.current = null;
     lastLiveRunStateFlushAtRef.current = 0;
+    lastPendingActionsSequenceRef.current = 0;
 
     void (async () => {
       try {
@@ -302,39 +456,35 @@ export function RunConsolePage() {
 
         const applyEvent = (event: ClientRunEvent) => {
           appendLiveTimelineEvent(event);
-          state = reduceRunViewState(state, event);
+          state = reduceRunViewStateWithoutHistory(state, event);
           scheduleLiveRunStateFlush(state);
           setLiveRunError(null);
 
           if (state.pendingConfirmations.length > 0) {
-            void refreshPendingActions(runId);
+            schedulePendingActionsRefresh(runId, event.kind === 'run_event' ? event.sequence : state.lastSequence);
           }
           scheduleLiveToolCallsRefresh(runId);
         };
 
-        const pollMissingEvents = async () => {
-          while (!controller.signal.aborted && !state.completed && !state.failed) {
-            try {
-              for await (const event of client.sdk.runs.events(runId, { afterSequence: state.lastSequence, includeDeveloperEvents: true, includeUnknown: true })) {
-                applyEvent(toClientRunEvent(event));
-              }
-            } catch {
-              // SSE remains the primary live path; polling is only a best-effort gap filler.
+        for await (const event of client.streamRunWithStatus(runId, {
+          afterSequence: 0,
+          signal: controller.signal,
+          onTransportStatus: (status) => {
+            setActiveRunTransport(status);
+            if (status.mode === 'reconnecting' && status.consecutiveFailures >= 3) {
+              setLiveRunError(describeLiveRunError(new Error(status.lastError ?? status.detail)));
+            } else if (status.mode !== 'reconnecting') {
+              setLiveRunError(null);
             }
-            if (state.completed || state.failed) break;
-            await new Promise((resolve) => window.setTimeout(resolve, 500));
-          }
-        };
-
-        void pollMissingEvents();
-
-        for await (const event of client.streamRun(runId, { afterSequence: 0, signal: controller.signal })) {
+          },
+        })) {
           applyEvent(event);
 
           if (state.completed) break;
         }
         await loadSessionMessages();
         await loadLiveToolCalls(runId);
+        setActiveRunTransport(undefined);
       } catch (error) {
         if (!controller.signal.aborted) {
           setLiveRunError(describeLiveRunError(error));
@@ -344,6 +494,7 @@ export function RunConsolePage() {
 
     return () => {
       controller.abort();
+      setActiveRunTransport(undefined);
       if (liveRunStateFrameRef.current !== null) {
         window.cancelAnimationFrame(liveRunStateFrameRef.current);
         liveRunStateFrameRef.current = null;
@@ -352,17 +503,25 @@ export function RunConsolePage() {
         window.clearTimeout(liveRunStateTimerRef.current);
         liveRunStateTimerRef.current = null;
       }
+      if (liveRunStateFallbackTimerRef.current !== null) {
+        window.clearTimeout(liveRunStateFallbackTimerRef.current);
+        liveRunStateFallbackTimerRef.current = null;
+      }
       if (liveToolCallsTimerRef.current !== null) {
         window.clearTimeout(liveToolCallsTimerRef.current);
         liveToolCallsTimerRef.current = null;
       }
+      if (pendingActionsTimerRef.current !== null) {
+        window.clearTimeout(pendingActionsTimerRef.current);
+        pendingActionsTimerRef.current = null;
+      }
     };
-  }, [client, projectId, refreshPendingActions, refreshProjectChanges, runId, server.mode, sessionId]);
+  }, [client, isOffline, projectId, refreshPendingActions, refreshProjectChanges, runId, sessionId, setActiveRunTransport]);
 
   useEffect(() => {
-    if (!runId || server.mode === 'fixture') return;
+    if (!runId || isOffline) return;
     scheduleLiveToolCallsRefresh(runId);
-  }, [runId, server.mode, liveRunState?.lastSequence]);
+  }, [isOffline, runId, liveRunState?.lastSequence]);
 
   useEffect(() => {
     void loadSessionMessages();
@@ -372,7 +531,7 @@ export function RunConsolePage() {
     if (!runIsActive) return undefined;
 
     const stopOnEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
       void cancelRun();
     };
@@ -385,29 +544,42 @@ export function RunConsolePage() {
     if (projectId && sessionId && runId) {
       setSelectedToolDetail(detail);
       setSelectedObject({ type: 'toolCall', projectId, sessionId, runId, toolCallId });
+      setInspectorCollapsed(false);
     }
   };
 
   const isSelected = (toolCallId: string) => selectedObject.type === 'toolCall' && selectedObject.toolCallId === toolCallId;
 
-  const reviewDiff = (path = 'src/middleware/auth.ts') => {
-    setReviewedChangeTargets((current) => new Set(current).add(path));
+  const reviewDiff = async (path?: string, confirmationId?: string) => {
     setActiveInspectorTab('changes');
-    if (projectId) {
-      if (runId) void refreshProjectChanges(projectId, runId);
-      setSelectedObject({ type: 'file', projectId, path });
+    setInspectorCollapsed(false);
+    if (!projectId) return;
+    const requestedPath = path && path !== 'pending-change' ? path : undefined;
+    if (requestedPath) setSelectedObject({ type: 'file', projectId, path: requestedPath });
+    if (runId) await refreshProjectChanges(projectId, runId);
+    const runtime = useWaggleRuntimeStore.getState();
+    const actionDiffId = confirmationId ? runtime.pendingActions.find((action) => action.id === confirmationId)?.diffId : undefined;
+    const relatedChange = runtime.projectChanges.changes.find((change) => change.path !== 'pending-change' && (actionDiffId
+      ? change.diffId === actionDiffId
+      : requestedPath ? change.path === requestedPath : change.runId === runId && Boolean(change.diffId)));
+    const targetPath = relatedChange?.path ?? requestedPath;
+    if (!targetPath) return;
+    setSelectedObject({ type: 'file', projectId, path: targetPath });
+    setReviewedChangeTargets((current) => new Set(current).add(targetPath));
+    if (relatedChange?.runId && relatedChange.diffId) {
+      await runtime.loadProjectChangeDiff(relatedChange.runId, relatedChange.diffId, relatedChange.path);
     }
   };
 
-  const canApproveConfirmation = (_confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => {
-    if (requiredReview === 'none') return true;
-    if (requiredReview === 'command') return Boolean(target && target !== 'pending-change');
-    if (requiredReview === 'diff' || requiredReview === 'file') {
-      if (!target || target === 'pending-change') return false;
-      const relatedChange = projectChanges.changes.find((change) => change.path === target);
-      return Boolean(relatedChange?.diff || (relatedChange && reviewedChangeTargets.has(target)));
-    }
-    return false;
+  const canApproveConfirmation = (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => {
+    const action = pendingActions.find((candidate) => candidate.id === confirmationId);
+    return evaluateConfirmationReview({
+      id: confirmationId,
+      runId: action?.runId ?? runId ?? '',
+      target: action?.target ?? target,
+      diffId: action?.diffId,
+      requiredReview,
+    }, projectChanges.changes, reviewedChangeTargets).ready;
   };
 
   const decideLiveApproval = async (confirmationId: string, decision: 'approve' | 'deny') => {
@@ -415,6 +587,7 @@ export function RunConsolePage() {
     setRunActionError(null);
     try {
       await decidePendingAction(runId, confirmationId, decision);
+      setResolvedConfirmationDecisions((current) => ({ ...current, [confirmationId]: decision }));
       if (projectId) {
         await refreshProjectChanges(projectId, runId);
       }
@@ -425,14 +598,14 @@ export function RunConsolePage() {
 
   const decideFixtureApproval = (decision: 'approve' | 'deny') => {
     setRunActionError(
-      server.mode === 'fixture'
+      isOffline
         ? `Demo approval is illustrative. Connect Control Plane to ${decision === 'approve' ? 'approve' : 'deny'} this change.`
         : `Select the requested action to ${decision === 'approve' ? 'approve' : 'deny'} this change.`,
     );
   };
 
   const createFollowUpRun = async () => {
-    if (!projectId || !composerText.trim() || creatingRun) return;
+    if (!projectId || !composerText.trim() || creatingRun || runIsActive) return;
     if (routeSessionUnavailable) {
       setRunActionError('This session is archived or unavailable. Choose an active session or create a new one before sending.');
       return;
@@ -463,18 +636,15 @@ export function RunConsolePage() {
       setLocalRunId(nextRunId.runId);
       setComposerText('');
       setOptimisticMessages((current) => [...current, { role: 'user', content: task, runId: nextRunId.runId }]);
-      // No URL change needed since we are staying in the same session
+      navigate(`/workbench/${encodeURIComponent(projectId)}/session/${encodeURIComponent(sessionId ?? 'sdk')}?runId=${encodeURIComponent(nextRunId.runId)}`, {
+        replace: true,
+        state: { optimisticUserMessage: task, runId: nextRunId.runId },
+      });
     } catch (error) {
       setRunActionError(describeComposerSendError(error, 'follow-up'));
     } finally {
       setCreatingRun(false);
     }
-  };
-
-  const sendFollowUpOnEnter = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    void createFollowUpRun();
   };
 
   const handleComposerAction = () => {
@@ -490,12 +660,24 @@ export function RunConsolePage() {
   };
 
   const cancelRun = async () => {
-    if (!runId || server.mode === 'fixture') return;
+    if (!runId || isOffline || cancelRequestInFlightRef.current) return;
+    cancelRequestInFlightRef.current = true;
+    setCancellingRun(true);
     setRunActionError(null);
     try {
       await client.sdk.runs.cancel(runId, { cancelledBy: 'desktop:user' });
     } catch (error) {
-      setRunActionError(error instanceof Error ? error.message : 'Unable to cancel AgentRun.');
+      const rawError = error instanceof Error ? error.message : 'Unable to cancel AgentRun.';
+      setRunActionError({
+        title: 'Could not stop the current task.',
+        reason: 'The Control Plane rejected the stop request.',
+        rawError,
+        userImpact: 'The task may still be running.',
+        action: 'Retry Stop or open Diagnostics before sending another task.',
+      });
+    } finally {
+      cancelRequestInFlightRef.current = false;
+      setCancellingRun(false);
     }
   };
 
@@ -520,6 +702,8 @@ export function RunConsolePage() {
           <div className="mt-0.5 text-xs text-wg-text-muted">
             {modelLabel}
             <span className="ml-2 text-wg-text-faint">{liveRunState ? runLoopSummary.detail : isFixture ? packageLabel : 'Ready'}</span>
+            {currentRunTransport?.mode === 'polling' && <span className={eventPreference === 'polling' ? 'ml-2 text-wg-text-muted' : 'ml-2 text-wg-honey'} title={currentRunTransport.detail}>{eventPreference === 'polling' ? 'Polling live' : 'Polling fallback'}</span>}
+            {currentRunTransport?.mode === 'reconnecting' && <span className="ml-2 text-wg-honey" title={currentRunTransport.lastError ?? currentRunTransport.detail}>Reconnecting events</span>}
             {developerMode && <span className="ml-2 font-mono text-wg-text-faint">run {runId}</span>}
           </div>
         </div>
@@ -529,7 +713,7 @@ export function RunConsolePage() {
         <div className="border-b border-wg-border-subtle bg-wg-bg-surface px-6 py-3" onClick={(event) => event.stopPropagation()}>
           <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-3 rounded-md border border-wg-danger/30 bg-wg-danger/5 px-3 py-2 text-[12px] text-wg-danger">
             <span className="font-medium">Waggle Control Plane is not connected.</span>
-            <span className="text-wg-danger/80">Connect before sending tasks.</span>
+            <span className="text-wg-danger">Connect before sending tasks.</span>
             <button type="button" onClick={() => setConnectControlPlaneOpen(true)} className="ml-auto rounded border border-wg-danger/40 bg-wg-danger/10 px-2 py-1 font-medium hover:bg-wg-danger/20 transition-colors">Connect Control Plane</button>
             <button type="button" onClick={() => setConnectControlPlaneOpen(true)} className="rounded border border-wg-border-subtle px-2 py-1 text-wg-text-secondary hover:bg-wg-bg-surface transition-colors">Edit Server URL</button>
             <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded border border-wg-border-subtle px-2 py-1 text-wg-text-secondary hover:bg-wg-bg-surface transition-colors">Diagnostics</button>
@@ -551,8 +735,8 @@ export function RunConsolePage() {
         </div>
       )}
 
-      <div ref={conversationScrollRef} onScroll={updateStickToBottom} className="flex-1 overflow-y-auto scroll-smooth px-6 py-5">
-        <div ref={conversationContentRef} className="space-y-6">
+      <div ref={conversationScrollRef} data-conversation-scroll onScroll={updateStickToBottom} className="flex-1 overflow-y-auto scroll-smooth px-6 py-5">
+        <div ref={conversationContentRef} data-conversation-content className="space-y-6">
           {hasConversation ? (
             <div className="mx-auto w-full max-w-4xl">
               <ChatStream
@@ -561,12 +745,14 @@ export function RunConsolePage() {
                 developerMode={developerMode}
                 streaming={runIsActive || creatingRun}
                 toolCalls={liveToolCalls}
-                pendingConfirmations={liveRunState?.pendingConfirmations ?? []}
+                pendingConfirmations={timelinePendingConfirmations}
                 onSelectTool={selectToolCall}
                 onReviewDiff={reviewDiff}
-                onApproveConfirmation={(id) => void decideLiveApproval(id, 'approve')}
-                onDenyConfirmation={(id) => void decideLiveApproval(id, 'deny')}
+                onApproveConfirmation={(id) => decideLiveApproval(id, 'approve')}
+                onDenyConfirmation={(id) => decideLiveApproval(id, 'deny')}
                 canApproveConfirmation={canApproveConfirmation}
+                confirmationDecisionsInFlight={confirmationDecisionsInFlight}
+                resolvedConfirmationDecisions={effectiveResolvedConfirmationDecisions}
               />
             </div>
           ) : isFixture ? (
@@ -621,18 +807,32 @@ export function RunConsolePage() {
         </div>
       </div>
 
+      {showJumpToLatest && (
+        <button
+          type="button"
+          onClick={jumpToLatest}
+          aria-label="Jump to latest"
+          title="Jump to latest"
+          className="absolute bottom-[148px] left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-wg-border-default bg-wg-bg-panel text-wg-text-secondary shadow-lg shadow-black/25 transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary focus-visible:ring-2 focus-visible:ring-wg-honey/70"
+        >
+          <ArrowDown size={15} />
+        </button>
+      )}
+
       <div className="z-10 flex-shrink-0 border-t border-wg-border-subtle bg-wg-bg-app p-4 pb-6" onClick={(event) => event.stopPropagation()}>
         <div className="relative mx-auto w-full max-w-4xl rounded-md border border-wg-border-default bg-wg-bg-surface shadow-sm focus-within:border-wg-border-strong focus-within:ring-1 focus-within:ring-wg-border-strong transition-all">
           {runActionError && <RunErrorNoticePanel notice={runActionError} onOpenDiagnostics={() => setDiagnosticsOpen(true)} className="m-2 mb-0" />}
-          <textarea
+          <WorkbenchComposerInput
             value={composerText}
-            onChange={(event) => setComposerText(event.target.value)}
-            onKeyDown={sendFollowUpOnEnter}
+            onValueChange={setComposerText}
+            onSubmit={() => void createFollowUpRun()}
+            submitBlocked={runIsActive}
+            projectId={projectId}
             className="h-[70px] w-full resize-none rounded-t-md border-0 bg-transparent py-3 pl-3 pr-12 text-[13px] text-wg-text-primary transition-all focus:outline-none placeholder:text-wg-text-muted"
-            placeholder={isOffline ? 'Draft a task. Connect to send it.' : 'Ask Waggle to…  Use @ to reference files or / for commands.'}
+            placeholder={isOffline ? 'Draft a task. Connect to send it.' : runIsActive ? 'Current task is running. Keep your next message as a draft.' : 'Ask Waggle to…  Use @ to reference files or / for commands.'}
             disabled={creatingRun}
           />
-          <button type="button" onClick={handleComposerAction} disabled={routeSessionUnavailable || (!runIsActive && !canSubmitFollowUp)} className={runIsActive ? 'absolute right-3 top-3 rounded-md border border-wg-danger/40 bg-wg-danger/5 p-1.5 text-wg-danger transition-colors hover:bg-wg-danger/10' : isOffline ? 'absolute right-3 top-3 rounded-md border border-wg-danger/40 bg-wg-danger/5 px-3 py-1.5 text-[11px] font-medium text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-50' : 'absolute right-3 top-3 rounded-md border border-wg-border-subtle bg-wg-bg-panel p-1.5 text-wg-text-primary transition-colors hover:bg-wg-border-default disabled:cursor-not-allowed disabled:opacity-50 disabled:text-wg-text-muted'} title={routeSessionUnavailable ? 'Choose an active session' : runIsActive ? 'Stop current response' : isOffline ? 'Connect Control Plane' : modelNeedsConnection ? 'Choose or connect a model' : 'Send message'}>
+          <button type="button" onClick={handleComposerAction} disabled={cancellingRun || routeSessionUnavailable || (!runIsActive && !canSubmitFollowUp)} aria-busy={cancellingRun || undefined} className={runIsActive ? 'absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-md border border-wg-danger/40 bg-wg-danger/5 text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-wait disabled:opacity-60' : isOffline ? 'absolute right-3 top-3 flex h-8 items-center justify-center rounded-md border border-wg-danger/40 bg-wg-danger/5 px-3 text-[11px] font-medium text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-50' : 'absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-md border border-wg-border-subtle bg-wg-bg-panel text-wg-text-primary transition-colors hover:bg-wg-border-default disabled:cursor-not-allowed disabled:opacity-50 disabled:text-wg-text-muted'} title={routeSessionUnavailable ? 'Choose an active session' : runIsActive ? cancellingRun ? 'Stopping current response' : 'Stop current response' : isOffline ? 'Connect Control Plane' : modelNeedsConnection ? 'Choose or connect a model' : 'Send message'}>
             {runIsActive ? <StopCircle size={14} /> : isOffline ? 'Connect' : <Send size={14} />}
           </button>
           <ComposerSelectors />

@@ -8,10 +8,10 @@ export function CompatibilityPage() {
   const refreshDiagnostics = useWaggleRuntimeStore((state) => state.refreshDiagnostics);
 
   useEffect(() => {
-    if (server.mode === 'live') {
+    if (server.mode === 'live' && server.status === 'connected') {
       void refreshDiagnostics();
     }
-  }, [refreshDiagnostics, server.mode]);
+  }, [refreshDiagnostics, server.mode, server.status]);
 
   const connected = server.status === 'connected';
 
@@ -24,7 +24,7 @@ export function CompatibilityPage() {
         </div>
         <div className={connected ? 'flex items-center gap-2 rounded-full border border-wg-border-subtle bg-wg-bg-surface px-3 py-1.5 text-xs font-medium text-wg-text-secondary' : 'flex items-center gap-2 rounded-full border border-wg-honey/30 bg-wg-bg-surface px-3 py-1.5 text-xs font-medium text-wg-honey'}>
           <Activity size={14} />
-          {server.mode === 'live' ? server.status : 'Demo data'}
+          {server.mode === 'fixture' ? 'Demo data' : server.mode === 'offline' ? 'Unavailable' : server.status}
         </div>
       </div>
 

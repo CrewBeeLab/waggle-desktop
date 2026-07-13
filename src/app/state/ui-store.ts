@@ -12,6 +12,12 @@ export type InspectorTab =
   | 'developer.raw';
 export type SidebarTab = 'sessions' | 'files' | 'changes' | 'doctor' | 'developer';
 export type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high';
+export interface SessionActionRequest {
+  kind: 'rename' | 'archive';
+  projectId: string;
+  sessionId: string;
+  title: string;
+}
 
 export interface ToolInspectorPreview {
   label?: string;
@@ -66,6 +72,7 @@ interface UIState {
   connectControlPlaneOpen: boolean;
   connectProviderOpen: boolean;
   modelSettingsOpen: boolean;
+  sessionAction?: SessionActionRequest;
   selectedProjectId?: string;
   selectedSessionId?: string;
   selectedRunId?: string;
@@ -77,6 +84,7 @@ interface UIState {
   reasoningEffort: ReasoningEffort;
   toggleSidebar: () => void;
   toggleInspector: () => void;
+  setInspectorCollapsed: (collapsed: boolean) => void;
   toggleDeveloperMode: () => void;
   setDeveloperMode: (enabled: boolean) => void;
   setActiveInspectorTab: (tab: InspectorTab) => void;
@@ -86,6 +94,7 @@ interface UIState {
   setConnectControlPlaneOpen: (open: boolean) => void;
   setConnectProviderOpen: (open: boolean) => void;
   setModelSettingsOpen: (open: boolean) => void;
+  setSessionAction: (action?: SessionActionRequest) => void;
   setProjectId: (id: string | undefined) => void;
   setSessionId: (id: string | undefined) => void;
   setRunId: (id: string | undefined) => void;
@@ -99,6 +108,7 @@ interface UIState {
 }
 
 const developerModeStorageKey = 'waggle.desktop.developerMode';
+const sidebarCollapsedStorageKey = 'waggle.desktop.sidebarCollapsed';
 const modelPreferenceStorageKey = 'waggle.desktop.modelPreference';
 const modelProvidersStorageKey = 'waggle.desktop.modelProviders';
 const lastWorkbenchSelectionStorageKey = 'waggle.desktop.lastWorkbenchSelection';
@@ -153,6 +163,22 @@ const persistDeveloperModePreference = (enabled: boolean) => {
   }
 };
 
+const readSidebarCollapsedPreference = () => {
+  try {
+    return globalThis.localStorage?.getItem(sidebarCollapsedStorageKey) === '1';
+  } catch {
+    return false;
+  }
+};
+
+const persistSidebarCollapsedPreference = (collapsed: boolean) => {
+  try {
+    globalThis.localStorage?.setItem(sidebarCollapsedStorageKey, collapsed ? '1' : '0');
+  } catch {
+    // Layout preference persistence is best-effort; the current toggle still works.
+  }
+};
+
 const readModelPreference = (): { selectedModel?: ComposerModelSelection; reasoningEffort?: ReasoningEffort } => {
   try {
     const raw = globalThis.localStorage?.getItem(modelPreferenceStorageKey);
@@ -204,8 +230,8 @@ const initialSelectedModel = storedModelPreference.selectedModel?.providerId ===
 const initialReasoningEffort = storedModelPreference.reasoningEffort ?? 'auto';
 
 export const useUIStore = create<UIState>((set) => ({
-  sidebarCollapsed: false,
-  inspectorCollapsed: false,
+  sidebarCollapsed: readSidebarCollapsedPreference(),
+  inspectorCollapsed: true,
   developerMode: readDeveloperModePreference(),
   activeInspectorTab: 'details',
   activeSidebarTab: 'sessions',
@@ -214,6 +240,7 @@ export const useUIStore = create<UIState>((set) => ({
   connectControlPlaneOpen: false,
   connectProviderOpen: false,
   modelSettingsOpen: false,
+  sessionAction: undefined,
   selectedProjectId: undefined,
   selectedSessionId: undefined,
   selectedRunId: undefined,
@@ -223,8 +250,13 @@ export const useUIStore = create<UIState>((set) => ({
   selectedAgent: {},
   selectedModel: initialSelectedModel,
   reasoningEffort: initialReasoningEffort,
-  toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
+  toggleSidebar: () => set((state) => {
+    const sidebarCollapsed = !state.sidebarCollapsed;
+    persistSidebarCollapsedPreference(sidebarCollapsed);
+    return { sidebarCollapsed };
+  }),
   toggleInspector: () => set((state) => ({ inspectorCollapsed: !state.inspectorCollapsed })),
+  setInspectorCollapsed: (inspectorCollapsed) => set({ inspectorCollapsed }),
   toggleDeveloperMode: () => set((state) => {
     const developerMode = !state.developerMode;
     persistDeveloperModePreference(developerMode);
@@ -241,6 +273,7 @@ export const useUIStore = create<UIState>((set) => ({
   setConnectControlPlaneOpen: (open) => set({ connectControlPlaneOpen: open }),
   setConnectProviderOpen: (open) => set({ connectProviderOpen: open }),
   setModelSettingsOpen: (open) => set({ modelSettingsOpen: open }),
+  setSessionAction: (sessionAction) => set({ sessionAction }),
   setProjectId: (id) => set((state) => {
     const sameProject = Boolean(id && state.selectedProjectId === id);
     if (id) {
@@ -262,14 +295,25 @@ export const useUIStore = create<UIState>((set) => ({
   }),
   setSelectedObject: (obj) => set((state) => {
     const selection = lastSelectionFromObject(obj);
+    const sameProject = Boolean(selection?.projectId && state.selectedProjectId === selection.projectId);
+    const selectedSessionId = selection?.sessionId
+      ?? (obj.type === 'file' && sameProject ? state.selectedSessionId : undefined);
     const selectedRunId = selection?.runId
-      ?? (obj.type === 'session' && state.selectedProjectId === obj.projectId && state.selectedSessionId === obj.sessionId ? state.selectedRunId : undefined);
-    if (selection?.projectId) persistLastWorkbenchSelection({ ...selection, ...(selectedRunId ? { runId: selectedRunId } : {}) });
+      ?? (obj.type === 'session' && sameProject && state.selectedSessionId === obj.sessionId
+        ? state.selectedRunId
+        : obj.type === 'file' && sameProject
+          ? state.selectedRunId
+          : undefined);
+    if (selection?.projectId) persistLastWorkbenchSelection({
+      projectId: selection.projectId,
+      ...(selectedSessionId ? { sessionId: selectedSessionId } : {}),
+      ...(selectedRunId ? { runId: selectedRunId } : {}),
+    });
     return {
       selectedObject: obj,
       ...(selection ? {
         selectedProjectId: selection.projectId,
-        selectedSessionId: selection.sessionId,
+        selectedSessionId,
         selectedRunId,
       } : {}),
     };

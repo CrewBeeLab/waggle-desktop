@@ -35,6 +35,7 @@ export const fixtureSessions = (): RuntimeSession[] => demoSessions.map((session
   title: session.title,
   status: session.status === 'waiting' ? 'waiting_approval' : session.status,
   agentPackageId: demoRunContext.packageRef,
+  actorRef: 'desktop:user',
   pendingActions: session.status === 'waiting' ? 1 : 0,
   lastMessagePreview: session.status === 'waiting' ? 'Review the pending file modification.' : 'Task completed.',
   updatedAt: session.updatedAt,

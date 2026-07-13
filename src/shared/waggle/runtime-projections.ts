@@ -17,6 +17,7 @@ import type {
   RuntimeProject,
   RuntimeSession,
 } from '@/shared/waggle/runtime-models';
+import { projectLocationFromSummary } from '@/shared/waggle/project-location';
 
 export const toRunModelReasoningEffort = (effort?: CreateWorkbenchRunOptions['reasoningEffort']): NonNullable<RunModelRequest['settings']>['reasoningEffort'] | undefined => {
   if (!effort || effort === 'auto') return undefined;
@@ -41,6 +42,9 @@ export const mapProject = (project: PublicProjectView): RuntimeProject => ({
   name: project.displayName,
   status: project.status,
   origin: 'sdk',
+  createdAt: project.createdAt,
+  updatedAt: project.updatedAt,
+  location: projectLocationFromSummary(project.workspaceSummary),
 });
 
 export const jsonString = (value: unknown, fallback = '') => (typeof value === 'string' ? value : fallback);
@@ -130,10 +134,37 @@ const extractList = (value: unknown, keys: readonly string[]): unknown[] => {
   return [];
 };
 
-export const extractLatestRunId = (value: unknown): string | undefined => {
+const runActivityTime = (run: Record<string, unknown>) => {
+  const timestamps = ['updatedAt', 'completedAt', 'finishedAt', 'endedAt', 'startedAt', 'createdAt']
+    .map((key) => Date.parse(jsonString(run[key])))
+    .filter(Number.isFinite);
+  return timestamps.length > 0 ? Math.max(...timestamps) : Number.NEGATIVE_INFINITY;
+};
+
+const extractLatestRunRecord = (value: unknown): Record<string, unknown> | undefined => {
   const runs = extractList(value, ['runs', 'items', 'agentRuns']).map(jsonRecord).filter((item): item is Record<string, unknown> => Boolean(item));
-  const latest = runs.at(-1);
+  return runs.reduce<Record<string, unknown> | undefined>((latest, run) => (
+    !latest || runActivityTime(run) >= runActivityTime(latest) ? run : latest
+  ), undefined);
+};
+
+export const extractLatestRunId = (value: unknown): string | undefined => {
+  const latest = extractLatestRunRecord(value);
   return latest ? jsonString(latest.runId, jsonString(latest.id)) || undefined : undefined;
+};
+
+export const extractLatestRunStatus = (value: unknown): RuntimeSession['status'] | undefined => {
+  const latest = extractLatestRunRecord(value);
+  const status = latest ? jsonString(latest.status) : '';
+  return status ? normalizeSessionStatus(status) : undefined;
+};
+
+export const extractLatestRunUpdatedAt = (value: unknown): string | undefined => {
+  const latest = extractLatestRunRecord(value);
+  if (!latest) return undefined;
+  return ['updatedAt', 'completedAt', 'finishedAt', 'endedAt', 'startedAt', 'createdAt']
+    .map((key) => jsonString(latest[key]))
+    .find((timestamp) => Number.isFinite(Date.parse(timestamp)));
 };
 
 const cleanSessionTitle = (title: string | undefined) => {
@@ -163,7 +194,7 @@ export const titleFromFirstUserMessage = (input: string) => {
   if (/(^|\s)(sh|shell|bash)(\s|$)/i.test(normalized) && /(test|测试|verify|验证)/i.test(normalized)) {
     return /[\u4e00-\u9fff]/.test(normalized) ? '测试 sh 命令' : 'Test shell command';
   }
-  const firstClause = normalized.split(/[。！？.!?\n]/)[0]?.trim() || normalized;
+  const firstClause = normalized.split(/[。！？!?\n]|\.(?=\s|$)/)[0]?.trim() || normalized;
   const withoutCommandNoise = firstClause
     .replace(/^use the\s+/i, '')
     .replace(/\b(after|then)\b.+$/i, '')
@@ -171,27 +202,65 @@ export const titleFromFirstUserMessage = (input: string) => {
     .replace(/\s+/g, ' ')
     .trim();
   const title = withoutCommandNoise || firstClause;
-  return title.length > 42 ? `${title.slice(0, 39)}...` : title;
+  if (title.length <= 42) return title;
+  const candidate = title.slice(0, 39).trimEnd();
+  const wordBoundary = candidate.lastIndexOf(' ');
+  const bounded = wordBoundary >= 24 ? candidate.slice(0, wordBoundary) : candidate;
+  return `${bounded}...`;
 };
 
-export const mapSession = (session: PublicProjectSessionView, runId?: string, fallbackProjectId?: string): RuntimeSession => ({
+const sessionTitle = (session: PublicProjectSessionView) => {
+  const explicitTitle = jsonString(session.metadata?.title);
+  if (explicitTitle) return cleanSessionTitle(explicitTitle);
+  const messages = Array.isArray(session.metadata?.messages) ? session.metadata.messages : [];
+  const firstUserMessage = messages
+    .map(jsonRecord)
+    .find((message) => message?.role === 'user' && typeof message.content === 'string' && message.content.trim());
+  if (firstUserMessage && typeof firstUserMessage.content === 'string') {
+    return titleFromFirstUserMessage(firstUserMessage.content);
+  }
+  return cleanSessionTitle(jsonString(session.metadata?.lastMessagePreview) || undefined);
+};
+
+export const mapSession = (
+  session: PublicProjectSessionView,
+  runId?: string,
+  fallbackProjectId?: string,
+  latestRunStatus?: RuntimeSession['status'],
+  latestRunUpdatedAt?: string,
+): RuntimeSession => ({
   id: session.sessionId || session.id,
   projectId: session.projectId ?? fallbackProjectId ?? 'project',
-  title: cleanSessionTitle(jsonString(session.metadata?.title) || undefined),
-  status: normalizeSessionStatus(session.status),
+  title: sessionTitle(session),
+  status: latestRunStatus ?? normalizeSessionStatus(session.status),
   agentPackageId: session.packageRef.id,
+  actorRef: session.actorUserId,
   pendingActions: 0,
   lastMessagePreview: jsonString(session.metadata?.lastMessagePreview) || undefined,
-  updatedAt: session.updatedAt,
+  updatedAt: latestRunUpdatedAt ?? session.updatedAt,
   runId,
   origin: 'sdk',
 });
+
+const commonRootFileExtensions = new Set([
+  'bash', 'c', 'cc', 'cjs', 'cpp', 'cs', 'css', 'csv', 'env', 'fish', 'go', 'gql', 'gradle', 'graphql',
+  'h', 'hpp', 'htm', 'html', 'ini', 'java', 'js', 'json', 'jsonc', 'jsx', 'kt', 'kts', 'less', 'lock',
+  'log', 'md', 'mjs', 'php', 'properties', 'proto', 'ps1', 'py', 'rb', 'rs', 'sass', 'scss', 'sh', 'sql',
+  'svelte', 'swift', 'toml', 'ts', 'tsx', 'txt', 'vue', 'xml', 'yaml', 'yml', 'zsh',
+]);
+
+const looksLikeFilePath = (normalized: string) => {
+  if (normalized.startsWith('http') || !/^[\w@./-]+\.[A-Za-z0-9]{1,12}$/.test(normalized)) return false;
+  if (normalized.includes('/')) return true;
+  const extension = normalized.slice(normalized.lastIndexOf('.') + 1).toLowerCase();
+  return commonRootFileExtensions.has(extension);
+};
 
 export const collectPathCandidates = (value: unknown, results = new Set<string>()): Set<string> => {
   if (!value || results.size > 200) return results;
   if (typeof value === 'string') {
     const normalized = value.replace(/\\/g, '/').trim();
-    if (/^[\w@./-]+\.[A-Za-z0-9]{1,12}$/.test(normalized) && !normalized.startsWith('http')) {
+    if (looksLikeFilePath(normalized)) {
       results.add(normalized.replace(/^\.\//, ''));
     }
     return results;
@@ -213,7 +282,103 @@ export const collectPathCandidates = (value: unknown, results = new Set<string>(
   return results;
 };
 
-export const createFileTree = (paths: readonly { path: string; status?: RuntimeFileNode['status']; source: RuntimeFileNode['source'] }[]): RuntimeFileNode[] => {
+export interface RuntimeDiffReference {
+  diffId: string;
+  paths: string[];
+  summary?: string;
+}
+
+export const collectDiffReferences = (value: unknown): RuntimeDiffReference[] => {
+  const references = new Map<string, RuntimeDiffReference>();
+  let visited = 0;
+  const traversalPriority = (key: string) => {
+    const normalized = key.toLowerCase();
+    if (normalized === 'diffsnapshots') return 0;
+    if (normalized === 'diff') return 1;
+    if (normalized === 'confirmations') return 2;
+    if (normalized === 'workspaceoperations') return 3;
+    if (normalized === 'events' || normalized === 'trace') return 4;
+    return 5;
+  };
+  const visit = (candidate: unknown) => {
+    if (!candidate || visited >= 2_000) return;
+    visited += 1;
+    if (Array.isArray(candidate)) {
+      for (const item of candidate) visit(item);
+      return;
+    }
+    const record = jsonRecord(candidate);
+    if (!record) return;
+    const diffRef = jsonRecord(record.diffRef);
+    const correlation = jsonRecord(record.correlation);
+    const diffId = jsonString(record.diffId, jsonString(diffRef?.diffId, jsonString(correlation?.diffId)));
+    if (diffId) {
+      const paths = new Set(references.get(diffId)?.paths ?? []);
+      const directPath = jsonString(record.path, jsonString(diffRef?.path));
+      if (directPath) paths.add(directPath);
+      if (Array.isArray(record.changedFiles)) {
+        for (const changedFile of record.changedFiles) {
+          const changedFileRecord = jsonRecord(changedFile);
+          const path = jsonString(changedFileRecord?.path, jsonString(changedFile));
+          if (path) paths.add(path);
+        }
+      }
+      const previous = references.get(diffId);
+      references.set(diffId, {
+        diffId,
+        paths: Array.from(paths),
+        summary: jsonString(record.diffSummary, jsonString(record.summary, previous?.summary)) || undefined,
+      });
+    }
+    const childEntries = Object.entries(record)
+      .filter(([, child]) => typeof child === 'object')
+      .sort(([left], [right]) => traversalPriority(left) - traversalPriority(right));
+    for (const [, child] of childEntries) {
+      visit(child);
+    }
+  };
+  visit(value);
+  return Array.from(references.values());
+};
+
+const jsonNumber = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+
+const diffTextFromRecord = (record: Record<string, unknown>) => {
+  const direct = jsonString(record.patch, jsonString(record.unifiedDiff, jsonString(record.diff, jsonString(record.content))));
+  if (direct) return direct;
+  const before = jsonString(record.beforeContent, jsonString(record.before));
+  const after = jsonString(record.afterContent, jsonString(record.after));
+  if (!before && !after) return undefined;
+  return [`--- before`, before || '(empty)', `+++ after`, after || '(empty)'].join('\n');
+};
+
+export const mapRunDiffFile = (runId: string, diffId: string, value: unknown, fallbackPath: string, summary?: string): RuntimeChange => {
+  const root = jsonRecord(value) ?? {};
+  const file = jsonRecord(root.file) ?? root;
+  const path = jsonString(file.path, fallbackPath);
+  const rawStatus = jsonString(file.status, 'modified').toLowerCase();
+  const status: RuntimeChange['status'] = ['added', 'deleted', 'renamed', 'modified'].includes(rawStatus)
+    ? rawStatus as RuntimeChange['status']
+    : 'modified';
+  const diff = diffTextFromRecord(file);
+  const additions = jsonNumber(file.additions);
+  const deletions = jsonNumber(file.deletions);
+  return {
+    id: `diff:${diffId}:${path}`,
+    path,
+    status,
+    runId,
+    summary: summary ?? `${status === 'modified' ? 'Modified' : status} ${path}.`,
+    diffId,
+    diffStatus: diff ? 'ready' : 'unavailable',
+    ...(diff ? { diff } : { diffUnavailableReason: 'The Control Plane returned diff metadata without reviewable patch content for this file.' }),
+    ...(additions === undefined ? {} : { additions }),
+    ...(deletions === undefined ? {} : { deletions }),
+    source: 'diff',
+  };
+};
+
+export const createFileTree = (paths: readonly { path: string; kind?: 'file' | 'directory' | 'other'; status?: RuntimeFileNode['status']; source: RuntimeFileNode['source']; size?: number; modifiedAt?: string }[]): RuntimeFileNode[] => {
   const nodes = new Map<string, RuntimeFileNode>();
   for (const item of paths) {
     const normalized = item.path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/');
@@ -222,7 +387,7 @@ export const createFileTree = (paths: readonly { path: string; status?: RuntimeF
     let current = '';
     parts.forEach((part, index) => {
       current = current ? `${current}/${part}` : part;
-      const isFile = index === parts.length - 1;
+      const isFile = index === parts.length - 1 ? item.kind !== 'directory' : false;
       const existing = nodes.get(current);
       nodes.set(current, {
         id: current,
@@ -233,6 +398,8 @@ export const createFileTree = (paths: readonly { path: string; status?: RuntimeF
         expanded: !isFile,
         status: isFile ? item.status : existing?.status,
         source: isFile ? item.source : existing?.source ?? item.source,
+        size: isFile ? item.size : existing?.size,
+        modifiedAt: isFile ? item.modifiedAt : existing?.modifiedAt,
       });
     });
   }
@@ -248,17 +415,21 @@ export const artifactToFilePath = (artifact: ProjectArtifactView): { path: strin
 export const mapConfirmationToChange = (confirmation: JsonObject): RuntimeChange => {
   const paths = Array.from(collectPathCandidates(confirmation));
   const path = paths[0] ?? jsonString(confirmation.target, 'pending-change');
-  const diff = jsonString(
-    confirmation.diff,
-    jsonString(confirmation.patch, path !== 'pending-change' ? `Review required for ${path}.` : undefined),
-  );
+  const diff = jsonString(confirmation.diff, jsonString(confirmation.patch));
+  const diffRef = jsonRecord(confirmation.diffRef);
+  const diffId = jsonString(confirmation.diffId, jsonString(diffRef?.diffId));
   return {
     id: jsonString(confirmation.id, jsonString(confirmation.confirmationId, path)),
     path,
     status: 'pending',
     runId: jsonString(confirmation.runId) || undefined,
     summary: jsonString(confirmation.summary, jsonString(confirmation.requestedAction, 'A run action requires confirmation before it can continue.')),
-    ...(diff ? { diff } : {}),
+    ...(diffId ? { diffId } : {}),
+    ...(diff
+      ? { diff, diffStatus: 'ready' as const }
+      : diffId
+        ? { diffStatus: 'idle' as const }
+        : { diffStatus: 'unavailable' as const, diffUnavailableReason: 'No reviewable diff is linked to this confirmation yet.' }),
     source: 'confirmation',
   };
 };
@@ -268,6 +439,16 @@ export const mapConfirmation = (confirmation: JsonObject): RuntimePendingAction 
   const toolCallId = jsonString(confirmation.toolCallId, jsonString(confirmation.id, 'confirmation'));
   const title = jsonString(confirmation.title, jsonString(confirmation.type, 'confirmation_required'));
   const summary = jsonString(confirmation.summary, jsonString(confirmation.requestedAction, 'A run action requires confirmation before it can continue.'));
+  const toolName = jsonString(confirmation.toolName) || undefined;
+  const target = jsonString(confirmation.path, jsonString(confirmation.filePath, jsonString(confirmation.target))) || undefined;
+  const diffRef = jsonRecord(confirmation.diffRef);
+  const diffId = jsonString(confirmation.diffId, jsonString(diffRef?.diffId)) || undefined;
+  const requestedReview = jsonString(confirmation.requiredReview);
+  const requiredReview = requestedReview === 'diff' || requestedReview === 'command' || requestedReview === 'file' || requestedReview === 'none'
+    ? requestedReview
+    : toolName?.toLowerCase().includes('shell')
+      ? 'command'
+      : 'diff';
 
   return {
     id: jsonString(confirmation.id, toolCallId),
@@ -275,6 +456,10 @@ export const mapConfirmation = (confirmation: JsonObject): RuntimePendingAction 
     sessionTitle: jsonString(confirmation.sessionTitle, 'Current Session'),
     title,
     description: summary,
+    ...(toolName ? { toolName } : {}),
+    ...(target ? { target } : {}),
+    ...(diffId ? { diffId } : {}),
+    requiredReview,
     boundary: jsonString(confirmation.runPermissionBoundaryId, 'RunPermissionBoundary'),
     requestedAt: jsonString(confirmation.createdAt, 'now'),
     origin: 'sdk',

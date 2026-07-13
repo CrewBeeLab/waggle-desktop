@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Plus, SlidersHorizontal } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
 import { formatSelectedModelLabel, modelProviderKindLabels, type ModelProviderKind } from '@/features/models/model-provider-catalog';
 import { cn } from '@/shared/lib/cn';
+import { useModalFocus } from '@/shared/hooks/use-modal-focus';
 
 export function useSelectedModelLabel() {
   const modelProviders = useUIStore((state) => state.modelProviders);
@@ -22,6 +23,9 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
   const label = useSelectedModelLabel();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const normalizedQuery = query.trim().toLowerCase();
   const filteredProviders = normalizedQuery
     ? modelProviders.map((provider) => ({
@@ -29,16 +33,93 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
       models: provider.models.filter((model) => `${provider.name} ${model.displayName} ${model.modelId}`.toLowerCase().includes(normalizedQuery)),
     })).filter((provider) => provider.models.length > 0)
     : modelProviders;
+  const filteredModelCount = filteredProviders.reduce((count, provider) => count + provider.models.length, 0);
+
+  const closePopover = useCallback((restoreFocus = false) => {
+    setOpen(false);
+    setQuery('');
+    if (restoreFocus) {
+      const restoreTriggerFocus = () => triggerRef.current?.focus({ preventScroll: true });
+      const focusNeedsRestoration = () => !document.activeElement || document.activeElement === document.body || document.activeElement === document.documentElement;
+      restoreTriggerFocus();
+      window.queueMicrotask(() => {
+        if (focusNeedsRestoration()) restoreTriggerFocus();
+      });
+      window.requestAnimationFrame(() => {
+        if (focusNeedsRestoration()) restoreTriggerFocus();
+      });
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    searchRef.current?.focus({ preventScroll: true });
+    const focusFrame = requestAnimationFrame(() => {
+      if (!popoverRef.current?.contains(document.activeElement)) {
+        searchRef.current?.focus({ preventScroll: true });
+      }
+    });
+    return () => cancelAnimationFrame(focusFrame);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      closePopover(false);
+    };
+    window.addEventListener('pointerdown', closeOnOutsidePointer);
+    return () => {
+      window.removeEventListener('pointerdown', closeOnOutsidePointer);
+    };
+  }, [closePopover, open]);
+
+  const onPopoverKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closePopover(true);
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const options = Array.from(popoverRef.current?.querySelectorAll<HTMLButtonElement>('button[data-model-option]:not([disabled])') ?? []);
+    if (options.length === 0) return;
+    event.preventDefault();
+    const currentIndex = options.indexOf(document.activeElement as HTMLButtonElement);
+    const nextIndex = event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? options.length - 1
+        : event.key === 'ArrowDown'
+          ? (currentIndex + 1 + options.length) % options.length
+          : currentIndex < 0 ? options.length - 1 : (currentIndex - 1 + options.length) % options.length;
+    options[nextIndex]?.focus();
+  };
 
   return (
     <div className="relative">
       <button
+        ref={triggerRef}
         type="button"
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => open ? closePopover(false) : setOpen(true)}
+        onKeyDown={(event) => {
+          if (!open && (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault();
+            setOpen(true);
+          } else if (open && event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            closePopover(true);
+          }
+        }}
+        aria-haspopup="dialog"
+        aria-expanded={open}
         className={cn(
-          'flex items-center gap-1.5 rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-1 text-xs text-wg-text-secondary transition-colors hover:border-wg-border-default hover:text-wg-text-primary',
+          'flex h-7 items-center gap-1.5 rounded border border-wg-border-subtle bg-wg-bg-surface px-2 text-xs text-wg-text-secondary transition-colors hover:border-wg-border-default hover:text-wg-text-primary',
           compact && 'border-transparent bg-transparent px-1.5',
         )}
+        aria-label="Choose model"
         title="Choose model"
       >
         <span className="max-w-[180px] truncate">{label}</span>
@@ -46,26 +127,43 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
       </button>
 
       {open && (
-        <div className={cn(
+        <div ref={popoverRef} role="dialog" aria-label="Choose model" onKeyDown={onPopoverKeyDown} className={cn(
           'absolute right-0 z-50 w-[360px] rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-3 shadow-2xl shadow-black/30',
           compact ? 'bottom-full mb-2' : 'top-full mt-2',
         )}>
           <div className="mb-3 flex items-center gap-2">
             <input
+              ref={searchRef}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search models"
+              aria-label="Search models"
               className="min-w-0 flex-1 rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary focus:border-wg-honey focus:outline-none"
             />
-            <button type="button" onClick={() => setConnectProviderOpen(true)} title="Connect provider" className="rounded border border-wg-border-subtle bg-wg-bg-surface p-2 text-wg-text-muted transition-colors hover:text-wg-text-primary">
+            <button type="button" onClick={() => { closePopover(false); triggerRef.current?.focus(); setConnectProviderOpen(true); }} title="Connect provider" className="rounded border border-wg-border-subtle bg-wg-bg-surface p-2 text-wg-text-muted transition-colors hover:text-wg-text-primary">
               <Plus size={14} />
             </button>
-            <button type="button" onClick={() => setModelSettingsOpen(true)} title="Model settings" className="rounded border border-wg-border-subtle bg-wg-bg-surface p-2 text-wg-text-muted transition-colors hover:text-wg-text-primary">
+            <button type="button" onClick={() => { closePopover(false); triggerRef.current?.focus(); setModelSettingsOpen(true); }} title="Model settings" className="rounded border border-wg-border-subtle bg-wg-bg-surface p-2 text-wg-text-muted transition-colors hover:text-wg-text-primary">
               <SlidersHorizontal size={14} />
             </button>
           </div>
 
           <div className="max-h-[360px] overflow-y-auto pr-1">
+            {filteredModelCount === 0 && (
+              <div className="rounded-md border border-wg-border-subtle bg-wg-bg-surface px-3 py-4 text-center">
+                <p className="text-xs text-wg-text-muted">No models match &quot;{query.trim()}&quot;.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    requestAnimationFrame(() => searchRef.current?.focus());
+                  }}
+                  className="mt-3 rounded border border-wg-border-default px-2.5 py-1 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-panel hover:text-wg-text-primary"
+                >
+                  Clear search
+                </button>
+              </div>
+            )}
             {filteredProviders.map((provider) => (
               <section key={provider.id} className="mb-3 last:mb-0">
                 <div className="mb-1 flex items-center justify-between px-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">
@@ -80,11 +178,12 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
                       <button
                         key={`${provider.id}:${model.modelId}`}
                         type="button"
+                        data-model-option
                         disabled={disabled}
                         title={disabled ? model.disabledReason ?? 'Connect provider before using this model.' : `Use ${model.displayName}`}
                         onClick={() => {
                           setSelectedModel({ providerId: provider.id, modelId: model.modelId, source: 'session' });
-                          setOpen(false);
+                          closePopover(true);
                         }}
                         className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-1.5 text-left text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-45"
                       >
@@ -121,6 +220,9 @@ export function ConnectModelProviderDialog() {
   const [envKey, setEnvKey] = useState('ZAI_API_KEY');
   const [localSecret, setLocalSecret] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const providerIdRef = useRef<HTMLInputElement>(null);
+  const close = useCallback(() => setOpen(false), [setOpen]);
+  const { containerRef: dialogRef, onKeyDown: onDialogKeyDown } = useModalFocus<HTMLDivElement>({ open, onClose: close, initialFocusRef: providerIdRef });
   const [saving, setSaving] = useState(false);
 
   if (!open) return null;
@@ -158,18 +260,18 @@ export function ConnectModelProviderDialog() {
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/45 p-4">
-      <div className="w-full max-w-lg rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5 shadow-2xl">
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="model-provider-dialog-title" tabIndex={-1} onKeyDown={onDialogKeyDown} className="w-full max-w-lg rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5 shadow-2xl">
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-medium text-wg-text-primary">Model provider settings</h2>
+            <h2 id="model-provider-dialog-title" className="text-lg font-medium text-wg-text-primary">Model provider settings</h2>
             <p className="mt-1 text-sm text-wg-text-muted">Waggle Desktop writes OpenCode-like Waggle config and injects run-scoped credentials without persisting raw keys in renderer state.</p>
           </div>
-          <button type="button" onClick={() => setOpen(false)} className="text-wg-text-muted hover:text-wg-text-primary">×</button>
+          <button type="button" onClick={close} aria-label="Close model provider dialog" title="Close" className="text-wg-text-muted hover:text-wg-text-primary">×</button>
         </div>
         <div className="grid gap-3">
           <label className="text-xs text-wg-text-muted">Provider id
-            <input value={providerId} onChange={(event) => setProviderId(event.target.value)} placeholder="zai" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary" />
+            <input ref={providerIdRef} value={providerId} onChange={(event) => setProviderId(event.target.value)} placeholder="zai" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary" />
           </label>
           <label className="text-xs text-wg-text-muted">Provider type
             <select value={kind} onChange={(event) => { const next = event.target.value as ModelProviderKind; setKind(next); setDisplayName(modelProviderKindLabels[next]); setBaseURL(next === 'ollama' ? 'http://localhost:11434/v1' : next === 'openai-compatible' ? '' : baseURL); }} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary">
@@ -224,21 +326,38 @@ export function ModelSettingsPopover() {
   const open = useUIStore((state) => state.modelSettingsOpen);
   const setOpen = useUIStore((state) => state.setModelSettingsOpen);
   const reasoningEffort = useUIStore((state) => state.reasoningEffort);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => setOpen(false), [setOpen]);
+  const { containerRef: dialogRef, onKeyDown: onDialogKeyDown } = useModalFocus<HTMLDivElement>({
+    open,
+    onClose: close,
+    initialFocusRef: closeButtonRef,
+  });
 
   if (!open) return null;
 
   return (
-    <div className="fixed right-20 top-14 z-[70] w-80 rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-4 shadow-2xl shadow-black/30">
-      <div className="mb-3 flex items-center justify-between">
-        <div className="text-sm font-medium text-wg-text-primary">Model settings</div>
-        <button type="button" onClick={() => setOpen(false)} className="text-wg-text-muted hover:text-wg-text-primary">×</button>
-      </div>
-      <div className="space-y-3 text-xs text-wg-text-muted">
-        <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
-          <div className="mb-1 text-wg-text-secondary">Reasoning default</div>
-          <div className="font-mono text-wg-text-primary">{reasoningEffort}</div>
+    <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="model-settings-dialog-title"
+        tabIndex={-1}
+        onKeyDown={onDialogKeyDown}
+        className="w-full max-w-sm rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-4 shadow-2xl shadow-black/30"
+      >
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <h2 id="model-settings-dialog-title" className="text-sm font-medium text-wg-text-primary">Model settings</h2>
+          <button ref={closeButtonRef} type="button" onClick={close} aria-label="Close model settings" title="Close" className="text-wg-text-muted hover:text-wg-text-primary">×</button>
         </div>
-        <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">Temperature and max token controls are held for Control Plane model profile support.</div>
+        <div className="space-y-3 text-xs text-wg-text-muted">
+          <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+            <div className="mb-1 text-wg-text-secondary">Reasoning default</div>
+            <div className="font-mono text-wg-text-primary">{reasoningEffort}</div>
+          </div>
+          <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">Temperature and max token controls are held for Control Plane model profile support.</div>
+        </div>
       </div>
     </div>
   );

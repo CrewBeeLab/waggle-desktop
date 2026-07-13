@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
 import type { RunEvidenceBundle } from '@crewbeelab/waggle-sdk/interactive';
-import type { JsonObject, RunModelSurface, RunPermissionBoundaryView, RunProviderSurface } from '@crewbeelab/waggle-sdk/contracts';
-import { Activity, Braces, Download, FileCode2, GitPullRequest, ShieldQuestion, X } from 'lucide-react';
+import type { JsonObject, ProjectFileContentResponse, RunModelSurface, RunPermissionBoundaryView, RunProviderSurface } from '@crewbeelab/waggle-sdk/contracts';
+import { Activity, Braces, Check, Copy, Download, FileCode2, GitPullRequest, ShieldQuestion, X } from 'lucide-react';
+import { createBoundedJsonPreview } from '@/app/layout/bounded-json-preview';
 import { countEvidenceItems, settledValue, summarizeRunEvent } from '@/app/layout/inspector-view-model';
 import { useUIStore, type InspectorTab } from '@/app/state/ui-store';
+import { evaluateConfirmationReview } from '@/features/runs/confirmation-review';
+import { compactWorkbenchQuery, useMediaQuery } from '@/shared/hooks/use-media-query';
 import { cn } from '@/shared/lib/cn';
 import { demoProviderAvailability, demoRunModelSurface, demoRunProviderSurface } from '@/shared/fixtures/demo-workspace';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
@@ -30,6 +33,7 @@ const developerTabs: InspectorTabDefinition[] = [
 ];
 
 export function ContextualInspector() {
+  const compactWorkbench = useMediaQuery(compactWorkbenchQuery);
   const inspectorCollapsed = useUIStore((state) => state.inspectorCollapsed);
   const toggleInspector = useUIStore((state) => state.toggleInspector);
   const developerMode = useUIStore((state) => state.developerMode);
@@ -40,11 +44,15 @@ export function ContextualInspector() {
   const client = useWaggleRuntimeStore((state) => state.client);
   const server = useWaggleRuntimeStore((state) => state.server);
   const projectFiles = useWaggleRuntimeStore((state) => state.projectFiles);
+  const sessions = useWaggleRuntimeStore((state) => state.sessions);
   const projectChanges = useWaggleRuntimeStore((state) => state.projectChanges);
+  const loadProjectChangeDiff = useWaggleRuntimeStore((state) => state.loadProjectChangeDiff);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
+  const confirmationDecisionsInFlight = useWaggleRuntimeStore((state) => state.confirmationDecisionsInFlight);
   const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
   const [evidence, setEvidence] = useState<RunEvidenceBundle | null>(null);
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
+  const [evidenceLoading, setEvidenceLoading] = useState(false);
   const [providerSurface, setProviderSurface] = useState<RunProviderSurface | null>(null);
   const [providerSurfaceError, setProviderSurfaceError] = useState<string | null>(null);
   const [providerSurfaceExplain, setProviderSurfaceExplain] = useState<unknown>(null);
@@ -55,14 +63,25 @@ export function ContextualInspector() {
   const [runModelSurfaceExplainError, setRunModelSurfaceExplainError] = useState<string | null>(null);
   const [runPermissionBoundary, setRunPermissionBoundary] = useState<RunPermissionBoundaryView | null>(null);
   const [runPermissionBoundaryError, setRunPermissionBoundaryError] = useState<string | null>(null);
+  const [runPermissionBoundaryLoading, setRunPermissionBoundaryLoading] = useState(false);
   const [runTrace, setRunTrace] = useState<JsonObject | null>(null);
   const [runTraceError, setRunTraceError] = useState<string | null>(null);
+  const [runTraceLoading, setRunTraceLoading] = useState(false);
   const [runAudit, setRunAudit] = useState<JsonObject | null>(null);
   const [runAuditError, setRunAuditError] = useState<string | null>(null);
+  const [runAuditLoading, setRunAuditLoading] = useState(false);
+  const [activityEvents, setActivityEvents] = useState<RunEvidenceBundle['events']>([]);
+  const [activityError, setActivityError] = useState<string | null>(null);
+  const [activityLoading, setActivityLoading] = useState(false);
+  const [activityLimit, setActivityLimit] = useState(100);
   const [clipboardMessage, setClipboardMessage] = useState<string | null>(null);
+  const [identifiersCopied, setIdentifiersCopied] = useState(false);
+  const [fileContent, setFileContent] = useState<ProjectFileContentResponse | null>(null);
+  const [fileContentLoading, setFileContentLoading] = useState(false);
+  const [fileContentError, setFileContentError] = useState<string | null>(null);
 
   const evidenceSummary = useMemo(() => {
-    if (!evidence) return undefined;
+    if (!evidence || activeTab !== 'developer.auditBundle') return undefined;
 
     return {
       events: evidence.events.length,
@@ -80,7 +99,7 @@ export function ContextualInspector() {
       productCommits: countEvidenceItems(evidence, ['productCommitRecords', 'product_commit_records', 'productCommits', 'commitResults']),
       callbacks: countEvidenceItems(evidence, ['callbackDeliveries', 'callback_deliveries', 'callbackOutbox', 'callback_outbox']),
     };
-  }, [evidence, providerSurface, runAudit, runModelSurface, runPermissionBoundary, runTrace]);
+  }, [activeTab, evidence, providerSurface, runAudit, runModelSurface, runPermissionBoundary, runTrace]);
 
   const availableTabs = useMemo(() => {
     return developerMode ? [...baseTabs, ...developerTabs] : baseTabs;
@@ -103,13 +122,66 @@ export function ContextualInspector() {
     }
   }, [activeTab, availableTabs, setActiveTab]);
 
-  const selectedRunId = 'runId' in selectedObject ? selectedObject.runId : undefined;
   const selectedPath = selectedObject.type === 'file' ? selectedObject.path : undefined;
   const selectedFile = selectedPath ? projectFiles.nodes.find((file) => file.path === selectedPath) : undefined;
   const selectedChange = selectedPath ? projectChanges.changes.find((change) => change.path === selectedPath) : undefined;
+  const selectedRunId = 'runId' in selectedObject ? selectedObject.runId : selectedChange?.runId;
+  const selectedIdentifiers = [
+    'projectId' in selectedObject ? ['projectId', selectedObject.projectId] : undefined,
+    'sessionId' in selectedObject ? ['sessionId', selectedObject.sessionId] : undefined,
+    selectedRunId ? ['runId', selectedRunId] : undefined,
+    selectedObject.type === 'toolCall' ? ['toolCallId', selectedObject.toolCallId] : undefined,
+    selectedObject.type === 'confirmation' ? ['confirmationId', selectedObject.confirmationId] : undefined,
+    selectedObject.type === 'boundary' ? ['boundaryId', selectedObject.boundaryId] : undefined,
+    selectedObject.type === 'traceEvent' ? ['eventId', selectedObject.eventId] : undefined,
+    selectedChange?.diffId ? ['diffId', selectedChange.diffId] : undefined,
+  ].filter((entry): entry is string[] => Boolean(entry?.[1]));
   const activeApproval = selectedRunId ? pendingActions.find((action) => action.runId === selectedRunId) : pendingActions[0];
+  const activeApprovalDecision = activeApproval ? confirmationDecisionsInFlight[activeApproval.id] : undefined;
+  const activeApprovalReview = activeApproval
+    ? evaluateConfirmationReview(activeApproval, projectChanges.changes)
+    : { ready: false, status: 'missing' as const, matchingChanges: [] };
   const activeBoundary = runPermissionBoundary ?? evidence?.boundary ?? null;
-  const canExportAuditBundle = Boolean(selectedRunId && (evidence || providerSurface || runModelSurface || runTrace || runAudit || activeBoundary));
+  const canExportAuditBundle = Boolean(selectedRunId && (evidence || activityEvents.length > 0 || providerSurface || runModelSurface || runTrace || runAudit || activeBoundary));
+  const needsEvidence = developerMode && ['developer.auditBundle', 'developer.raw'].includes(activeTab);
+  const needsActivityEvents = developerMode && ['developer.activityLog', 'developer.auditBundle', 'developer.raw'].includes(activeTab);
+  const needsBoundary = developerMode && ['developer.boundary', 'developer.auditBundle', 'developer.raw'].includes(activeTab);
+  const needsTraceAndAudit = developerMode && ['developer.auditBundle', 'developer.raw'].includes(activeTab);
+  const needsProviderSurface = developerMode && ['developer.providerSurface', 'developer.auditBundle', 'developer.raw'].includes(activeTab);
+  const needsModelSurface = developerMode && ['developer.auditBundle', 'developer.raw'].includes(activeTab);
+
+  useEffect(() => {
+    if (activeTab !== 'changes' || !selectedChange?.runId || !selectedChange.diffId || selectedChange.diffStatus !== 'idle') return;
+    void loadProjectChangeDiff(selectedChange.runId, selectedChange.diffId, selectedChange.path);
+  }, [activeTab, loadProjectChangeDiff, selectedChange]);
+
+  useEffect(() => {
+    if (!selectedPath || selectedObject.type !== 'file' || selectedFile?.kind !== 'file' || server.mode !== 'live' || server.status !== 'connected') {
+      setFileContent(null);
+      setFileContentError(null);
+      setFileContentLoading(false);
+      return;
+    }
+    let cancelled = false;
+    const actorRef = sessions.find((session) => session.projectId === selectedObject.projectId)?.actorRef ?? 'desktop:user';
+    setFileContent(null);
+    setFileContentError(null);
+    setFileContentLoading(true);
+    void client.sdk.projects.fileContent(selectedObject.projectId, {
+      actorRef,
+      path: selectedPath,
+      startLine: 1,
+      endLine: 400,
+      maxBytes: 128_000,
+    }).then((content) => {
+      if (!cancelled) setFileContent(content);
+    }).catch((error) => {
+      if (!cancelled) setFileContentError(error instanceof Error ? error.message : 'Unable to load file content.');
+    }).finally(() => {
+      if (!cancelled) setFileContentLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [client, selectedFile?.kind, selectedObject, selectedPath, server.mode, server.status, sessions]);
   const copySelectedPath = async () => {
     if (!selectedPath) return;
     try {
@@ -119,6 +191,25 @@ export function ContextualInspector() {
       setClipboardMessage('Clipboard is unavailable in this environment.');
     }
   };
+
+  const copySelectedIdentifiers = async () => {
+    if (selectedIdentifiers.length === 0) return;
+    try {
+      await navigator.clipboard.writeText(selectedIdentifiers.map(([key, value]) => `${key}=${value}`).join('\n'));
+      setIdentifiersCopied(true);
+    } catch {
+      setIdentifiersCopied(false);
+    }
+  };
+
+  const retrySelectedDiff = () => {
+    if (!selectedChange?.runId || !selectedChange.diffId) return;
+    void loadProjectChangeDiff(selectedChange.runId, selectedChange.diffId, selectedChange.path);
+  };
+
+  useEffect(() => {
+    setIdentifiersCopied(false);
+  }, [selectedObject]);
 
   const decideApproval = async (decision: 'approve' | 'deny') => {
     if (!activeApproval) return;
@@ -131,53 +222,114 @@ export function ContextualInspector() {
   };
 
   useEffect(() => {
-    if (!selectedRunId || server.mode === 'fixture') {
-      setEvidence(null);
-      setEvidenceError(null);
-      setRunPermissionBoundary(null);
-      setRunPermissionBoundaryError(null);
-      setRunTrace(null);
-      setRunTraceError(null);
-      setRunAudit(null);
-      setRunAuditError(null);
-      return;
-    }
-
-    let cancelled = false;
-
-    void (async () => {
-      const [nextEvidence, nextBoundary, nextTrace, nextAudit] = await Promise.all([
-        settledValue(client.fetchEvidence(selectedRunId)),
-        settledValue(client.sdk.runs.runPermissionBoundary(selectedRunId)),
-        settledValue(client.sdk.runs.trace(selectedRunId)),
-        settledValue(client.sdk.runs.audit(selectedRunId)),
-      ]);
-
-      if (cancelled) return;
-
-      setEvidence(nextEvidence.value);
-      setEvidenceError(nextEvidence.error);
-      setRunPermissionBoundary(nextBoundary.value ?? nextEvidence.value?.boundary ?? null);
-      setRunPermissionBoundaryError(nextBoundary.error);
-      setRunTrace(nextTrace.value ?? nextEvidence.value?.trace ?? null);
-      setRunTraceError(nextTrace.error);
-      setRunAudit(nextAudit.value ?? nextEvidence.value?.audit ?? null);
-      setRunAuditError(nextAudit.error);
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [client, selectedRunId, server.mode]);
+    setEvidence(null);
+    setEvidenceError(null);
+    setEvidenceLoading(false);
+    setRunPermissionBoundary(null);
+    setRunPermissionBoundaryError(null);
+    setRunPermissionBoundaryLoading(false);
+    setRunTrace(null);
+    setRunTraceError(null);
+    setRunTraceLoading(false);
+    setRunAudit(null);
+    setRunAuditError(null);
+    setRunAuditLoading(false);
+    setActivityEvents([]);
+    setActivityError(null);
+    setActivityLoading(false);
+    setProviderSurface(null);
+    setProviderSurfaceError(null);
+    setProviderSurfaceExplain(null);
+    setProviderSurfaceExplainError(null);
+    setRunModelSurface(null);
+    setRunModelSurfaceError(null);
+    setRunModelSurfaceExplain(null);
+    setRunModelSurfaceExplainError(null);
+    setActivityLimit(100);
+  }, [selectedRunId]);
 
   useEffect(() => {
-    if (!selectedRunId) {
-      setRunModelSurface(null);
-      setRunModelSurfaceError(null);
-      setRunModelSurfaceExplain(null);
-      setRunModelSurfaceExplainError(null);
-      return;
-    }
+    if (!selectedRunId || server.mode !== 'live' || server.status !== 'connected' || !needsEvidence || evidence || evidenceError || evidenceLoading) return;
+    let cancelled = false;
+    setEvidenceLoading(true);
+    void settledValue(client.fetchEvidence(selectedRunId)).then((nextEvidence) => {
+      if (cancelled) return;
+      setEvidence(nextEvidence.value);
+      setEvidenceError(nextEvidence.error);
+      if (nextEvidence.value) {
+        setRunPermissionBoundary((current) => current ?? nextEvidence.value?.boundary ?? null);
+        setRunTrace((current) => current ?? nextEvidence.value?.trace ?? null);
+        setRunAudit((current) => current ?? nextEvidence.value?.audit ?? null);
+      }
+      setEvidenceLoading(false);
+    });
+    return () => { cancelled = true; setEvidenceLoading(false); };
+  }, [client, evidence, evidenceError, needsEvidence, selectedRunId, server.mode, server.status]);
+
+  useEffect(() => {
+    if (!selectedRunId || server.mode !== 'live' || server.status !== 'connected' || !needsActivityEvents || activityEvents.length > 0 || activityError || activityLoading) return;
+    let cancelled = false;
+    setActivityLoading(true);
+    void (async () => {
+      const nextEvents: RunEvidenceBundle['events'][number][] = [];
+      try {
+        for await (const event of client.sdk.runs.events(selectedRunId, { fromSequence: 0, limit: 2_000, includeDeveloperEvents: true, includeUnknown: true })) {
+          nextEvents.push('runId' in event
+            ? { kind: 'run_event', id: event.id, runId: event.runId, sequence: event.sequence, type: event.type, timestamp: event.timestamp, payload: event.payload, raw: event }
+            : { kind: 'unknown', raw: event.raw });
+          if (nextEvents.length >= 2_000) break;
+        }
+        if (!cancelled) setActivityEvents(nextEvents);
+      } catch (error) {
+        if (!cancelled) setActivityError(error instanceof Error ? error.message : 'Unable to load activity records.');
+      } finally {
+        if (!cancelled) setActivityLoading(false);
+      }
+    })();
+    return () => { cancelled = true; setActivityLoading(false); };
+  }, [activityError, activityEvents.length, client, needsActivityEvents, selectedRunId, server.mode, server.status]);
+
+  useEffect(() => {
+    if (!selectedRunId || server.mode !== 'live' || server.status !== 'connected' || needsEvidence || !needsBoundary || runPermissionBoundary || runPermissionBoundaryError || runPermissionBoundaryLoading) return;
+    let cancelled = false;
+    setRunPermissionBoundaryLoading(true);
+    void settledValue(client.sdk.runs.runPermissionBoundary(selectedRunId)).then((nextBoundary) => {
+      if (cancelled) return;
+      setRunPermissionBoundary(nextBoundary.value ?? evidence?.boundary ?? null);
+      setRunPermissionBoundaryError(nextBoundary.error);
+      setRunPermissionBoundaryLoading(false);
+    });
+    return () => { cancelled = true; setRunPermissionBoundaryLoading(false); };
+  }, [client, evidence?.boundary, needsBoundary, needsEvidence, runPermissionBoundary, runPermissionBoundaryError, selectedRunId, server.mode, server.status]);
+
+  useEffect(() => {
+    if (!selectedRunId || server.mode !== 'live' || server.status !== 'connected' || needsEvidence || !needsTraceAndAudit || runTrace || runTraceError || runTraceLoading) return;
+    let cancelled = false;
+    setRunTraceLoading(true);
+    void settledValue(client.sdk.runs.trace(selectedRunId)).then((nextTrace) => {
+      if (cancelled) return;
+      setRunTrace(nextTrace.value ?? evidence?.trace ?? null);
+      setRunTraceError(nextTrace.error);
+      setRunTraceLoading(false);
+    });
+    return () => { cancelled = true; setRunTraceLoading(false); };
+  }, [client, evidence?.trace, needsEvidence, needsTraceAndAudit, runTrace, runTraceError, selectedRunId, server.mode, server.status]);
+
+  useEffect(() => {
+    if (!selectedRunId || server.mode !== 'live' || server.status !== 'connected' || needsEvidence || !needsTraceAndAudit || runAudit || runAuditError || runAuditLoading) return;
+    let cancelled = false;
+    setRunAuditLoading(true);
+    void settledValue(client.sdk.runs.audit(selectedRunId)).then((nextAudit) => {
+      if (cancelled) return;
+      setRunAudit(nextAudit.value ?? evidence?.audit ?? null);
+      setRunAuditError(nextAudit.error);
+      setRunAuditLoading(false);
+    });
+    return () => { cancelled = true; setRunAuditLoading(false); };
+  }, [client, evidence?.audit, needsEvidence, needsTraceAndAudit, runAudit, runAuditError, selectedRunId, server.mode, server.status]);
+
+  useEffect(() => {
+    if (!selectedRunId || !needsModelSurface || runModelSurface || runModelSurfaceError) return;
 
     if (server.mode === 'fixture') {
       setRunModelSurface(demoRunModelSurface);
@@ -186,6 +338,7 @@ export function ContextualInspector() {
       setRunModelSurfaceExplainError(null);
       return;
     }
+    if (server.mode !== 'live' || server.status !== 'connected') return;
 
     let cancelled = false;
 
@@ -206,16 +359,10 @@ export function ContextualInspector() {
     return () => {
       cancelled = true;
     };
-  }, [client, selectedRunId, server.mode]);
+  }, [client, needsModelSurface, runModelSurface, runModelSurfaceError, selectedRunId, server.mode, server.status]);
 
   useEffect(() => {
-    if (!selectedRunId) {
-      setProviderSurface(null);
-      setProviderSurfaceError(null);
-      setProviderSurfaceExplain(null);
-      setProviderSurfaceExplainError(null);
-      return;
-    }
+    if (!selectedRunId || !needsProviderSurface || providerSurface || providerSurfaceError) return;
 
     if (server.mode === 'fixture') {
       setProviderSurface(demoRunProviderSurface);
@@ -224,6 +371,7 @@ export function ContextualInspector() {
       setProviderSurfaceExplainError(null);
       return;
     }
+    if (server.mode !== 'live' || server.status !== 'connected') return;
 
     let cancelled = false;
 
@@ -244,7 +392,42 @@ export function ContextualInspector() {
     return () => {
       cancelled = true;
     };
-  }, [client, selectedRunId, server.mode]);
+  }, [client, needsProviderSurface, providerSurface, providerSurfaceError, selectedRunId, server.mode, server.status]);
+
+  const activityEventCount = activityEvents.length;
+  const activityStart = Math.max(0, activityEventCount - activityLimit);
+  const visibleActivityEvents = useMemo(
+    () => activityEvents.slice(activityStart),
+    [activityEvents, activityStart],
+  );
+  const developerDataLoading = evidenceLoading || activityLoading || runPermissionBoundaryLoading || runTraceLoading || runAuditLoading;
+  const rawPreview = useMemo(() => {
+    if (!developerMode || activeTab !== 'developer.raw') return undefined;
+    return createBoundedJsonPreview({
+      evidence: evidence ?? null,
+      developerEvents: activityEvents,
+      runPermissionBoundary: runPermissionBoundary ?? evidence?.boundary ?? null,
+      trace: runTrace ?? evidence?.trace ?? null,
+      audit: runAudit ?? evidence?.audit ?? null,
+      providerSurface,
+      providerSurfaceExplain,
+      runModelSurface,
+      runModelSurfaceExplain,
+      errors: {
+        evidence: evidenceError,
+        developerEvents: activityError,
+        runPermissionBoundary: runPermissionBoundaryError,
+        trace: runTraceError,
+        audit: runAuditError,
+        providerSurface: providerSurfaceError,
+        providerSurfaceExplain: providerSurfaceExplainError,
+        runModelSurface: runModelSurfaceError,
+        runModelSurfaceExplain: runModelSurfaceExplainError,
+      },
+      mode: server.mode,
+      message: evidence || activityEvents.length > 0 || providerSurface || runModelSurface || runTrace || runAudit ? undefined : 'Raw audit data is unavailable for the selected task.',
+    });
+  }, [activeTab, activityError, activityEvents, developerMode, evidence, evidenceError, providerSurface, providerSurfaceError, providerSurfaceExplain, providerSurfaceExplainError, runAudit, runAuditError, runModelSurface, runModelSurfaceError, runModelSurfaceExplain, runModelSurfaceExplainError, runPermissionBoundary, runPermissionBoundaryError, runTrace, runTraceError, server.mode]);
 
   const exportEvidence = async () => {
     if (!selectedRunId) return;
@@ -255,6 +438,8 @@ export function ContextualInspector() {
       runId: selectedRunId,
       records: {
         evidence,
+        developerEvents: activityEvents,
+        developerEventsWindow: { limit: 2_000, truncated: activityEvents.length >= 2_000 },
         runPermissionBoundary: runPermissionBoundary ?? evidence?.boundary ?? null,
         trace: runTrace ?? evidence?.trace ?? null,
         audit: runAudit ?? evidence?.audit ?? null,
@@ -265,6 +450,7 @@ export function ContextualInspector() {
       },
       unavailable: {
         evidence: evidenceError,
+        developerEvents: activityError,
         runPermissionBoundary: runPermissionBoundaryError,
         trace: runTraceError,
         audit: runAuditError,
@@ -297,10 +483,25 @@ export function ContextualInspector() {
   if (inspectorCollapsed) return null;
 
   return (
-    <div className="relative flex w-[380px] flex-shrink-0 flex-col border-l border-wg-border-subtle bg-wg-bg-app">
+    <div
+      data-workbench-inspector-mode={compactWorkbench ? 'overlay' : 'docked'}
+      className={cn(
+        'flex w-[380px] max-w-[calc(100%-48px)] flex-col border-l border-wg-border-subtle bg-wg-bg-app',
+        compactWorkbench
+          ? 'absolute inset-y-0 right-0 z-30 shadow-2xl shadow-black/40'
+          : 'relative flex-shrink-0',
+      )}
+    >
       <div className="z-10 flex h-11 items-center justify-between truncate border-b border-wg-border-subtle bg-wg-bg-app px-4 text-[11px] text-wg-text-secondary font-semibold uppercase tracking-wider">
         <span>Inspector</span>
-        {developerMode && selectedRunId && <span className="font-mono text-[10px] normal-case text-wg-text-faint">{selectedRunId}</span>}
+        {developerMode && selectedIdentifiers.length > 0 && (
+          <div className="flex min-w-0 items-center gap-1 normal-case">
+            {selectedRunId && <span className="max-w-[245px] truncate font-mono text-[10px] text-wg-text-faint">{selectedRunId}</span>}
+            <button type="button" onClick={() => void copySelectedIdentifiers()} aria-label={identifiersCopied ? 'Identifiers copied' : 'Copy selected identifiers'} aria-live="polite" title="Copy selected identifiers" className="shrink-0 rounded p-1 text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
+              {identifiersCopied ? <Check size={12} /> : <Copy size={12} />}
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="z-10 flex h-[42px] items-center justify-between border-b border-wg-border-subtle bg-wg-bg-surface/50 px-2 backdrop-blur-sm">
@@ -319,7 +520,7 @@ export function ContextualInspector() {
             </button>
           ))}
         </div>
-        <button onClick={toggleInspector} className="rounded-md p-1.5 text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
+        <button type="button" onClick={toggleInspector} aria-label="Close Inspector" title="Close Inspector" className="rounded-md p-1.5 text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
           <X size={15} />
         </button>
       </div>
@@ -333,15 +534,25 @@ export function ContextualInspector() {
                   <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">File</div>
                   <div className="font-mono text-xs text-wg-text-primary">{selectedPath}</div>
                   <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">
-                    {selectedFile ? `Discovered from ${selectedFile.source}. Local files are not read by the Desktop renderer.` : 'Selected path is not in the current SDK-backed file view yet.'}
+                    {selectedFile ? `Loaded through the governed ${selectedFile.source} view. The Desktop renderer does not read local files directly.` : 'Selected path is not in the current SDK-backed file view yet.'}
                   </p>
                 </div>
-                <pre className="overflow-x-auto rounded border border-wg-border-subtle bg-wg-bg-app p-3 font-mono text-[11px] leading-relaxed text-wg-text-secondary">
-{selectedChange?.diff ?? `// ${selectedPath}
-// The SDK currently exposes filesystem binding, artifacts, tool calls, and evidence paths.
-// A public file content/read-range endpoint is required before Desktop can render live file contents.
-// If this path is modified by a patch ask, open Changes or export the audit bundle.`}
-                </pre>
+                {fileContentLoading && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">Loading governed file preview...</div>}
+                {fileContentError && (
+                  <div className="rounded border border-wg-danger/30 bg-wg-danger/5 p-3 text-xs leading-relaxed text-wg-danger">
+                    <div className="font-medium">File preview unavailable</div>
+                <div className="mt-1 break-words font-mono text-[10px] text-wg-danger">{fileContentError}</div>
+                  </div>
+                )}
+                {fileContent && (
+                  <div className="overflow-hidden rounded border border-wg-border-subtle bg-wg-bg-app">
+                    <div className="flex items-center justify-between border-b border-wg-border-subtle px-3 py-2 text-[10px] text-wg-text-faint">
+                      <span>Lines {fileContent.startLine}-{fileContent.endLine} of {fileContent.totalLines}</span>
+                      {fileContent.truncated && <span>Preview truncated</span>}
+                    </div>
+                    <pre className="max-h-[52vh] overflow-auto p-3 font-mono text-[11px] leading-relaxed text-wg-text-secondary custom-scrollbar">{fileContent.content}</pre>
+                  </div>
+                )}
               </>
             ) : (
               <div className="space-y-3">
@@ -391,15 +602,35 @@ export function ContextualInspector() {
                 <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">{change.source}</div>
                 <div className="flex items-center justify-between gap-3 text-wg-text-primary">
                   <span className="font-mono text-xs">{change.path}</span>
-                  <span className="rounded px-1.5 py-0.5 font-mono text-[10px] text-wg-honey">{change.status}</span>
+                  <div className="flex items-center gap-2">
+                    {(change.additions !== undefined || change.deletions !== undefined) && (
+                      <span className="font-mono text-[10px]"><span className="text-wg-success">+{change.additions ?? 0}</span> <span className="text-wg-danger">-{change.deletions ?? 0}</span></span>
+                    )}
+                    <span className="rounded px-1.5 py-0.5 font-mono text-[10px] text-wg-honey">{change.status}</span>
+                  </div>
                 </div>
                 <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">{change.summary}</p>
               </div>
             ))}
             {projectChanges.changes.length === 0 && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-xs text-wg-text-muted">{projectChanges.message ?? 'No changed files reported yet.'}</div>}
-            <pre className="overflow-x-auto rounded border border-wg-border-subtle bg-wg-bg-app p-3 font-mono text-[11px] leading-relaxed text-wg-text-secondary">
-{selectedChange?.diff ?? 'Diff content is not available from the current SDK public surface. Export Audit Bundle to inspect raw evidence, or expose a Control Plane diff endpoint.'}
-            </pre>
+            {selectedChange?.diffStatus === 'loading' ? (
+              <div className="rounded border border-wg-border-subtle bg-wg-bg-app p-3 text-xs text-wg-text-muted" role="status">Loading governed diff...</div>
+            ) : selectedChange?.diff ? (
+              <pre aria-label={`Diff for ${selectedChange.path}`} className="max-h-[52vh] overflow-auto whitespace-pre rounded border border-wg-border-subtle bg-wg-bg-app p-3 font-mono text-[11px] leading-relaxed text-wg-text-secondary custom-scrollbar">{selectedChange.diff}</pre>
+            ) : selectedChange ? (
+              <div
+                className={cn('rounded border bg-wg-bg-app p-3 text-xs leading-relaxed', selectedChange.diffStatus === 'error' ? 'border-wg-danger/35 text-wg-danger' : 'border-wg-border-subtle text-wg-text-muted')}
+                role={selectedChange.diffStatus === 'error' ? 'alert' : 'status'}
+              >
+                <div className="font-medium text-wg-text-primary">{selectedChange.diffStatus === 'error' ? 'Could not load governed diff' : 'Diff is not ready'}</div>
+                <p className="mt-1">{selectedChange.diffUnavailableReason ?? 'No reviewable diff is linked to this file yet.'}</p>
+                {selectedChange.runId && selectedChange.diffId && (
+                  <button type="button" onClick={retrySelectedDiff} className="mt-3 rounded border border-wg-border-default bg-wg-bg-surface px-2.5 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">Retry diff</button>
+                )}
+              </div>
+            ) : (
+              <div className="rounded border border-wg-border-subtle bg-wg-bg-app p-3 text-xs leading-relaxed text-wg-text-muted">Select a changed file to review its diff.</div>
+            )}
             <div className="flex gap-2">
                 <button type="button" onClick={() => void copySelectedPath()} disabled={!selectedPath} className="flex-1 rounded border border-wg-border-subtle bg-wg-bg-surface py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">Copy path</button>
                 <button type="button" onClick={() => setActiveTab('approval')} disabled={!activeApproval} className="flex-1 rounded border border-wg-border-default bg-wg-bg-surface py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">Review approval</button>
@@ -418,11 +649,17 @@ export function ContextualInspector() {
               <div className="mt-3 flex items-center justify-between gap-2">
                 <button type="button" onClick={() => setActiveTab('changes')} disabled={!activeApproval} className="rounded border border-wg-border-default bg-wg-bg-panel px-3 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">Review diff</button>
                 <div className="ml-auto flex gap-2">
-                  <button type="button" onClick={() => void decideApproval('deny')} disabled={!activeApproval || server.mode === 'fixture'} className="rounded border border-wg-border-default bg-transparent px-3 py-1.5 text-xs font-medium text-wg-text-muted transition-colors hover:border-wg-danger/40 hover:text-wg-danger disabled:cursor-not-allowed disabled:opacity-50">Deny</button>
-                  <button type="button" onClick={() => void decideApproval('approve')} disabled={!activeApproval || server.mode === 'fixture'} className="rounded border border-wg-honey/35 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-50">Approve once</button>
+                  <button type="button" onClick={() => void decideApproval('deny')} disabled={!activeApproval || server.mode !== 'live' || server.status !== 'connected' || Boolean(activeApprovalDecision)} className="rounded border border-wg-border-default bg-transparent px-3 py-1.5 text-xs font-medium text-wg-text-muted transition-colors hover:border-wg-danger/40 hover:text-wg-danger disabled:cursor-not-allowed disabled:opacity-50">{activeApprovalDecision === 'deny' ? 'Denying…' : 'Deny'}</button>
+                  <button type="button" onClick={() => void decideApproval('approve')} disabled={!activeApproval || server.mode !== 'live' || server.status !== 'connected' || Boolean(activeApprovalDecision) || !activeApprovalReview.ready} className="rounded border border-wg-honey/35 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-50">{activeApprovalDecision === 'approve' ? 'Approving…' : 'Approve once'}</button>
                 </div>
               </div>
             </div>
+            {activeApprovalDecision && <div className="rounded border border-wg-border-subtle bg-wg-bg-app px-3 py-2 text-xs text-wg-text-muted" role="status">Submitting decision to the Control Plane…</div>}
+            {activeApproval && !activeApprovalReview.ready && (
+              <div className="rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs leading-relaxed text-wg-honey" role="status">
+                {activeApprovalReview.reason}
+              </div>
+            )}
             <div className="rounded border border-wg-border-subtle bg-wg-bg-app p-3 text-xs leading-relaxed text-wg-text-muted">
               Approval decisions are sent through the SDK to the Control Plane. The server remains the permission authority.
             </div>
@@ -431,6 +668,7 @@ export function ContextualInspector() {
 
         {activeTab === 'developer.boundary' && developerMode && (
           <div className="space-y-3 text-sm text-wg-text-muted">
+            {runPermissionBoundaryLoading && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs" role="status">Loading permission boundary...</div>}
             {activeBoundary ? (
               <>
                 <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
@@ -502,17 +740,26 @@ export function ContextualInspector() {
 
         {activeTab === 'developer.activityLog' && developerMode && (
           <div className="space-y-2 text-sm text-wg-text-muted">
-            {evidence?.events.length ? evidence.events.map((event, index) => (
-              <div key={`${event.kind}-${event.kind === 'run_event' ? event.sequence : index}`} className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+            {activityLoading && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs" role="status">Loading activity records...</div>}
+            {activityError && <div className="rounded border border-wg-honey/30 bg-wg-honey/10 p-3 text-xs text-wg-honey">{activityError}</div>}
+            {activityStart > 0 && (
+              <button type="button" onClick={() => setActivityLimit((current) => current + 100)} className="w-full rounded border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-xs font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary">
+                Show 100 earlier events · {activityStart} hidden
+              </button>
+            )}
+            {visibleActivityEvents.map((event, index) => (
+              <div key={`${event.kind}-${event.kind === 'run_event' ? event.sequence : activityStart + index}`} className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3" style={{ contentVisibility: 'auto', containIntrinsicSize: '64px' }}>
                 <div className="text-sm text-wg-text-primary">{summarizeRunEvent(event)}</div>
                 <div className="mt-1 font-mono text-[10px] text-wg-text-faint">{event.kind === 'run_event' ? `#${event.sequence} ${event.type}` : 'unknown event'}</div>
               </div>
-            )) : <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4">No activity timeline events yet. Start or select a live run to see the task timeline.</div>}
+            ))}
+            {!activityLoading && !activityError && visibleActivityEvents.length === 0 && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4">No activity timeline events yet. Start or select a live run to see the task timeline.</div>}
           </div>
         )}
 
         {activeTab === 'developer.auditBundle' && developerMode && (
           <div className="space-y-3">
+            {developerDataLoading && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted" role="status">Loading audit records...</div>}
             <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">
               <div className="mb-2 text-sm font-medium text-wg-text-primary">Developer audit</div>
               <div className="mb-2 grid grid-cols-2 gap-2 font-mono text-[11px] text-wg-text-secondary">
@@ -531,30 +778,13 @@ export function ContextualInspector() {
 
         {activeTab === 'developer.raw' && developerMode && (
           <div className="space-y-3">
-          <pre className="overflow-x-auto rounded border border-wg-border-subtle bg-wg-bg-app p-3 font-mono text-[10px] leading-relaxed text-wg-text-secondary">
-            {JSON.stringify({
-              evidence: evidence ?? null,
-              runPermissionBoundary: runPermissionBoundary ?? evidence?.boundary ?? null,
-              trace: runTrace ?? evidence?.trace ?? null,
-              audit: runAudit ?? evidence?.audit ?? null,
-              providerSurface,
-              providerSurfaceExplain,
-              runModelSurface,
-              runModelSurfaceExplain,
-              errors: {
-                evidence: evidenceError,
-                runPermissionBoundary: runPermissionBoundaryError,
-                trace: runTraceError,
-                audit: runAuditError,
-                providerSurface: providerSurfaceError,
-                providerSurfaceExplain: providerSurfaceExplainError,
-                runModelSurface: runModelSurfaceError,
-                runModelSurfaceExplain: runModelSurfaceExplainError,
-              },
-              mode: server.mode,
-              message: evidence || providerSurface || runModelSurface || runTrace || runAudit ? undefined : 'Raw audit data is unavailable for the selected task.',
-            }, null, 2)}
-          </pre>
+            {developerDataLoading && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted" role="status">Loading raw developer records...</div>}
+            {rawPreview?.truncated && (
+              <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs leading-relaxed text-wg-text-muted">
+                Screen preview is bounded for responsiveness. Export the audit bundle for the complete available payload.
+              </div>
+            )}
+            <pre aria-label="Bounded raw developer preview" className="max-h-[68vh] overflow-auto rounded border border-wg-border-subtle bg-wg-bg-app p-3 font-mono text-[10px] leading-relaxed text-wg-text-secondary custom-scrollbar">{rawPreview?.text ?? 'No raw developer records loaded.'}</pre>
           </div>
         )}
       </div>

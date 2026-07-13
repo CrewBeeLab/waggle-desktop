@@ -1,13 +1,28 @@
+import { useEffect, useRef } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { ContextualInspector } from '@/app/layout/ContextualInspector';
 import { StatusBar } from '@/app/layout/StatusBar';
 import { TopCommandBar } from '@/app/layout/TopCommandBar';
 import { UtilityDrawers } from '@/app/layout/UtilityDrawers';
+import { useUIStore } from '@/app/state/ui-store';
 import { ConnectModelProviderDialog, ModelSettingsPopover } from '@/features/models/components/ModelProviderControls';
+import { SessionActionDialog } from '@/features/workbench/components/SessionActionDialog';
+import { compactWorkbenchQuery, useMediaQuery } from '@/shared/hooks/use-media-query';
 
 export function AppShell() {
   const location = useLocation();
   const isWorkbench = location.pathname.startsWith('/workbench/');
+  const compactWorkbench = useMediaQuery(compactWorkbenchQuery);
+  const setInspectorCollapsed = useUIStore((state) => state.setInspectorCollapsed);
+  const wasCompactWorkbenchRef = useRef(false);
+
+  useEffect(() => {
+    const compactWorkbenchActive = isWorkbench && compactWorkbench;
+    if (compactWorkbenchActive && !wasCompactWorkbenchRef.current) {
+      setInspectorCollapsed(true);
+    }
+    wasCompactWorkbenchRef.current = compactWorkbenchActive;
+  }, [compactWorkbench, isWorkbench, setInspectorCollapsed]);
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-wg-bg-app text-wg-text-primary">
@@ -24,6 +39,7 @@ export function AppShell() {
       <UtilityDrawers />
       <ConnectModelProviderDialog />
       <ModelSettingsPopover />
+      <SessionActionDialog />
     </div>
   );
 }

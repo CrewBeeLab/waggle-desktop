@@ -16,6 +16,27 @@ interface FrontendFeatureTestGroup {
 
 const unique = <T>(items: T[]) => Array.from(new Set(items));
 
+const parseHexColor = (value: string) => {
+  const match = value.trim().match(/^#([0-9a-f]{6})$/i);
+  assert.ok(match, `Expected a six-digit hex color, received ${value}.`);
+  const hex = match[1];
+  return [0, 2, 4].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16));
+};
+
+const relativeLuminance = (color: number[]) => {
+  const [red, green, blue] = color.map((channel) => {
+    const value = channel / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return (0.2126 * red) + (0.7152 * green) + (0.0722 * blue);
+};
+
+const contrastRatio = (foreground: string, background: string) => {
+  const foregroundLuminance = relativeLuminance(parseHexColor(foreground));
+  const backgroundLuminance = relativeLuminance(parseHexColor(background));
+  return (Math.max(foregroundLuminance, backgroundLuminance) + 0.05) / (Math.min(foregroundLuminance, backgroundLuminance) + 0.05);
+};
+
 export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
   {
     feature: 'Startup, Control Plane connection, and routing',
@@ -27,11 +48,11 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
       'scripts/tests/smoke/runtime-control-plane.test.ts',
       'scripts/desktop-harness-smoke.mjs',
     ],
-    notes: 'Covers start window, connection state, default URL, last selection restore, and route guards. Harness adds a real Electron happy path.',
+    notes: 'Covers the task-oriented Start window, connection state, default URL, last selection restore, and route guards. Harness verifies connected-mode density, Project search, and safe archive focus in real Electron.',
   },
   {
     feature: 'Project lifecycle',
-    caseIds: ['FE-PRJ-01', 'FE-PRJ-02', 'FE-PRJ-03'],
+    caseIds: ['FE-PRJ-01', 'FE-PRJ-02', 'FE-PRJ-03', 'FE-PRJ-06'],
     layer: 'harness',
     command: 'npm run test:desktop:harness',
     codeRefs: [
@@ -39,11 +60,23 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
       'scripts/tests/smoke/navigation-and-gateway.test.ts',
       'scripts/desktop-harness-smoke.mjs',
     ],
-    notes: 'Checks typeless Project creation contracts and exercises project open/archive surfaces; process_local folder picker remains Electron/manual for arbitrary local folders.',
+    notes: 'Checks typeless Project creation contracts, path normalization/reuse, Project search/open/archive confirmation, structured local-filesystem boundary guidance, and ordinary/developer Project Settings disclosure.',
+  },
+  {
+    feature: 'Project picker workspace-summary projection',
+    caseIds: ['FE-PRJ-04', 'FE-PRJ-05'],
+    layer: 'live',
+    command: 'npm run test:desktop:project-picker',
+    codeRefs: [
+      'tests/ui/waggle-desktop.cases.json',
+      '.codex/skills/frontend-ui-interaction-testing/scripts/run-ui-cases.mjs',
+      'src/shared/waggle/project-location.ts',
+    ],
+    notes: 'Uses CDP Network capture against the production Desktop to prove one Project-list request, zero filesystem-detail fanout, and safe local/managed/Product workspace labels from SDK 0.8.12 workspaceSummary.',
   },
   {
     feature: 'Session lifecycle',
-    caseIds: ['FE-SES-01', 'FE-SES-02', 'FE-SES-03', 'FE-SES-04'],
+    caseIds: ['FE-SES-01', 'FE-SES-02', 'FE-SES-03', 'FE-SES-04', 'FE-SES-05', 'FE-SES-06', 'FE-SES-07', 'FE-SES-08', 'FE-SES-09', 'FE-SES-10', 'FE-SES-11'],
     layer: 'smoke',
     command: 'npm test',
     codeRefs: [
@@ -51,11 +84,11 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
       'scripts/tests/smoke/runtime-control-plane.test.ts',
       'scripts/desktop-harness-smoke.mjs',
     ],
-    notes: 'Covers Session-first create/open/rename/archive paths and no run-centric URL routing.',
+    notes: 'Covers Session-first create/open/rename/archive paths, first-message title fallback, deep-link/reload selection recovery, Project-scoped latest-request-wins Session loading, and no run-centric URL routing.',
   },
   {
     feature: 'Composer, AgentPackage selection, model selection, and run creation',
-    caseIds: ['FE-RUN-01', 'FE-RUN-02', 'FE-RUN-03', 'FE-RUN-04', 'FE-RUN-05', 'FE-RUN-06', 'FE-RUN-07', 'FE-RUN-08', 'FE-RUN-09'],
+    caseIds: ['FE-RUN-01', 'FE-RUN-02', 'FE-RUN-03', 'FE-RUN-04', 'FE-RUN-05', 'FE-RUN-06', 'FE-RUN-07', 'FE-RUN-08', 'FE-RUN-09', 'FE-RUN-10', 'FE-RUN-11', 'FE-RUN-12', 'FE-RUN-13'],
     layer: 'smoke',
     command: 'npm test',
     codeRefs: [
@@ -64,11 +97,11 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
       'scripts/tests/smoke/inspector-and-model-surfaces.test.ts',
       'scripts/desktop-harness-smoke.mjs',
     ],
-    notes: 'Covers session-scoped run creation, Enter handling source checks, cancellation surfaces, package/model selectors, and run-scoped model credential safety.',
+    notes: 'Covers session-scoped run creation, Enter handling, keyboard-accessible slash commands and governed file mentions, cancellation surfaces, package/model selectors, and run-scoped model credential safety.',
   },
   {
     feature: 'Streaming chat, low-noise activity, and error transparency',
-    caseIds: ['FE-CHAT-01', 'FE-CHAT-02', 'FE-CHAT-03', 'FE-CHAT-04', 'FE-CHAT-05', 'FE-CHAT-06', 'FE-CHAT-07', 'FE-CHAT-08', 'FE-CHAT-09'],
+    caseIds: ['FE-CHAT-01', 'FE-CHAT-02', 'FE-CHAT-03', 'FE-CHAT-04', 'FE-CHAT-05', 'FE-CHAT-06', 'FE-CHAT-07', 'FE-CHAT-08', 'FE-CHAT-09', 'FE-CHAT-10', 'FE-CHAT-11'],
     layer: 'smoke',
     command: 'npm test',
     codeRefs: [
@@ -100,7 +133,7 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
       'scripts/tests/smoke/inspector-and-model-surfaces.test.ts',
       'scripts/desktop-harness-smoke.mjs',
     ],
-    notes: 'Covers projected files/changes from artifacts, evidence, confirmations, and clear unavailable placeholders. Real file content/diff requires backend SDK support.',
+    notes: 'Covers governed Project file tree/content APIs, projected changes from artifacts/evidence/confirmations, and clear denied/unavailable states. Real diff content remains backend-dependent.',
   },
   {
     feature: 'Inspector, Developer Mode, governance records, and evidence export',
@@ -115,20 +148,21 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
     notes: 'Covers base vs Developer tabs, boundary/provider/trace/evidence/raw availability, and audit bundle export seams.',
   },
   {
-    feature: 'Diagnostics, settings, model config, and Product Mode reference',
-    caseIds: ['FE-SET-01', 'FE-SET-02', 'FE-SET-03', 'FE-SET-04', 'FE-SET-05', 'FE-SET-06', 'FE-SET-07', 'FE-SET-08'],
+    feature: 'Diagnostics, task-oriented settings, model config, and developer reference',
+    caseIds: ['FE-SET-01', 'FE-SET-02', 'FE-SET-03', 'FE-SET-04', 'FE-SET-05', 'FE-SET-06', 'FE-SET-07', 'FE-SET-08', 'FE-SET-09'],
     layer: 'harness',
-    command: 'npm run test:desktop:harness',
+    command: 'npm run test:desktop:harness && npm run test:desktop:settings',
     codeRefs: [
       'scripts/tests/smoke/inspector-and-model-surfaces.test.ts',
       'scripts/tests/smoke/runtime-control-plane.test.ts',
       'scripts/desktop-harness-smoke.mjs',
+      'tests/ui/waggle-desktop.cases.json',
     ],
-    notes: 'Covers diagnostics drawer, model provider UI, config/auth safety, settings content, sidecar P1 boundary, and product reference guidance.',
+    notes: 'Covers diagnostics, model provider UI, config/auth safety, low-noise ordinary Settings, Developer Mode disclosure, unavailable sidecar truthfulness, product-reference boundaries, and bounded scrolling at the minimum viewport.',
   },
   {
     feature: 'Renderer, Electron bridge, and credential security boundaries',
-    caseIds: ['FE-SEC-01', 'FE-SEC-02', 'FE-SEC-03', 'FE-SEC-04', 'FE-SEC-05'],
+    caseIds: ['FE-SEC-01', 'FE-SEC-02', 'FE-SEC-03', 'FE-SEC-04', 'FE-SEC-05', 'FE-SEC-06', 'FE-SEC-07', 'FE-SEC-08'],
     layer: 'smoke',
     command: 'npm test',
     codeRefs: [
@@ -140,14 +174,14 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
   },
   {
     feature: 'Visual noise, accessibility, and performance risk checks',
-    caseIds: ['FE-VIS-01', 'FE-VIS-02', 'FE-A11Y-01', 'FE-A11Y-02', 'FE-PERF-01', 'FE-PERF-02', 'FE-PERF-03'],
+    caseIds: ['FE-VIS-01', 'FE-VIS-02', 'FE-VIS-03', 'FE-VIS-04', 'FE-VIS-05', 'FE-VIS-06', 'FE-VIS-07', 'FE-A11Y-01', 'FE-A11Y-02', 'FE-A11Y-03', 'FE-A11Y-04', 'FE-A11Y-05', 'FE-A11Y-06', 'FE-A11Y-07', 'FE-PERF-01', 'FE-PERF-02', 'FE-PERF-03', 'FE-PERF-04'],
     layer: 'manual',
     command: 'npm run test:frontend:matrix',
     codeRefs: [
       'scripts/tests/smoke/frontend-feature-matrix.test.ts',
       'docs/frontend-feature-test-matrix.md',
     ],
-    notes: 'Documents manual and load-test obligations that are not fully automated yet; matrix test guarantees they remain visible and mapped.',
+    notes: 'FE-PERF-01/02/03/04 have automated buffer, Electron Harness, and build-output budgets; visual and accessibility judgment retains explicit manual obligations.',
   },
 ];
 
@@ -160,6 +194,7 @@ export const verifyFrontendFeatureMatrix = async () => {
     readPackageJson(),
   ]);
   const harnessSource = await readProjectFile('scripts/desktop-harness-smoke.mjs');
+  const tokenSource = await readProjectFile('src/styles/tokens.css');
 
   const ids = allCaseIds();
   assert.equal(ids.length, unique(ids).length, 'Frontend feature test case IDs must be unique.');
@@ -172,6 +207,7 @@ export const verifyFrontendFeatureMatrix = async () => {
   assert.match(testCasesDoc, /frontend-feature-test-matrix\.md/);
   assert.equal(packageJson.scripts?.['test:frontend:matrix'], 'tsx scripts/tests/frontend-feature-matrix.ts');
   assert.equal(packageJson.scripts?.['test:frontend:user-flows'], 'node scripts/desktop-harness-smoke.mjs');
+  assert.match(packageJson.scripts?.['test:desktop:project-picker'] ?? '', /--case FE-PRJ-04,FE-PRJ-05/);
   assert.match(matrixDoc, /test:frontend:user-flows/);
   assert.match(matrixDoc, /AI\/manual user-operation runbook/);
   assert.match(matrixDoc, /Expected user-visible result/);
@@ -181,6 +217,24 @@ export const verifyFrontendFeatureMatrix = async () => {
   assert.match(harnessSource, /\[harness:user-flow\]/);
   assert.match(harnessSource, /clickText/);
   assert.match(harnessSource, /setTextarea/);
+
+  const tokenValues = new Map(Array.from(tokenSource.matchAll(/--color-(wg-[\w-]+):\s*(#[0-9a-f]{6});/gi), (match) => [match[1], match[2]]));
+  const brightestSurface = tokenValues.get('wg-bg-elevated');
+  assert.ok(brightestSurface, 'The elevated surface token must remain available for contrast checks.');
+  for (const token of ['wg-text-primary', 'wg-text-secondary', 'wg-text-muted', 'wg-text-faint', 'wg-honey', 'wg-cyan', 'wg-cyan-soft', 'wg-danger', 'wg-success']) {
+    const value = tokenValues.get(token);
+    assert.ok(value, `Missing semantic text color token ${token}.`);
+    assert.ok(contrastRatio(value, brightestSurface) >= 4.5, `${token} must maintain at least 4.5:1 contrast on the brightest standard surface.`);
+  }
+
+  const dangerTextSources = await Promise.all([
+    'src/app/layout/ContextualInspector.tsx',
+    'src/features/runs/components/ChatStream.tsx',
+    'src/features/runs/components/RunErrorNoticePanel.tsx',
+    'src/features/runs/pages/RunConsolePage.tsx',
+    'src/features/workbench/pages/EmptyWorkbenchPage.tsx',
+  ].map(readProjectFile));
+  assert.doesNotMatch(dangerTextSources.join('\n'), /text-wg-danger\/(?:[0-8]?\d)/, 'Error text must not lose required contrast through opacity modifiers.');
 
   for (const codeRef of unique(frontendFeatureTestGroups.flatMap((group) => group.codeRefs))) {
     const source = await readProjectFile(codeRef);

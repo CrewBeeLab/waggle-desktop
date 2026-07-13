@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { demoProviderAvailability, demoRunModelSurface, demoRunProviderSurface } from '../../../src/shared/fixtures/demo-workspace.ts';
-import { extractPackageList, resolveAgentPackageIdForSession } from '../../../src/shared/waggle/runtime-projections.ts';
+import { evaluateConfirmationReview } from '../../../src/features/runs/confirmation-review.ts';
+import { collectDiffReferences, collectPathCandidates, extractLatestRunStatus, extractLatestRunUpdatedAt, extractPackageList, mapConfirmation, mapConfirmationToChange, mapProject, mapRunDiffFile, mapSession, resolveAgentPackageIdForSession, titleFromFirstUserMessage } from '../../../src/shared/waggle/runtime-projections.ts';
 import { readProjectFile } from '../helpers/project.ts';
 
 export const verifyRuntimeControlPlaneSmoke = async () => {
@@ -41,6 +42,11 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.match(runtimeArchitectureSource, /policy:\s*{/);
   assert.doesNotMatch(runtimeStore, /sdk\.runs\.create\(/);
   assert.match(runtimeArchitectureSource, /refreshProjectSessions/);
+  assert.match(runtimeArchitectureSource, /projectsStatus/);
+  assert.match(runtimeArchitectureSource, /projectsStatus: 'loading'/);
+  assert.match(runtimeStore, /runtimeInitializationInFlight/);
+  assert.match(runtimeStore, /if \(runtimeInitializationInFlight\) return runtimeInitializationInFlight/);
+  assert.match(runtimeArchitectureSource, /projects\.projects\.length > 0 \? 'ready' : 'empty'/);
   assert.match(runtimeArchitectureSource, /createProjectSession/);
   assert.match(runtimeArchitectureSource, /updateProjectSessionTitle/);
   assert.match(runtimeArchitectureSource, /sessions\.update/);
@@ -54,7 +60,29 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.doesNotMatch(runtimeStore, /closeSession/);
   assert.match(runtimeArchitectureSource, /refreshProjectFiles/);
   assert.match(runtimeArchitectureSource, /refreshProjectChanges/);
+  assert.match(runtimeStore, /sdk\.runs\.diff\(runId, reference\.diffId\)/);
+  assert.match(runtimeArchitectureSource, /loadProjectChangeDiff/);
+  assert.match(runtimeStore, /sdk\.runs\.diffFile\(runId, diffId, path\)/);
+  assert.doesNotMatch(runtimeStore, /Promise\.all\(paths\.map/);
+  assert.match(runtimeStore, /diffStatus: 'loading'/);
+  assert.match(runtimeStore, /upsertRuntimeChange/);
   assert.match(runtimeArchitectureSource, /decidePendingAction/);
+  assert.match(runtimeConnection, /streamRunWithStatus/);
+  assert.match(runtimeConnection, /report\('sse'/);
+  assert.match(runtimeConnection, /report\('polling'/);
+  assert.match(runtimeConnection, /report\('reconnecting'/);
+  assert.match(runtimeConnection, /eventPreference === 'auto'/);
+  assert.match(runtimeConnection, /Polling-only live updates are active\./);
+  assert.match(runtimeConnection, /eventPreferenceStorageKey = 'waggle\.desktop\.eventPreference'/);
+  assert.match(runtimeStore, /setEventPreference/);
+  assert.match(runtimeStore, /createRuntimeClient\(state\.server\.url, activeAuthToken, eventPreference\)/);
+  assert.ok(runtimeConnection.indexOf('Restoring ordered Run history before live updates.') < runtimeConnection.indexOf('Connecting to the live SSE event stream.'));
+  assert.match(runtimeConnection, /sequence !== undefined && sequence <= lastSequence/);
+  assert.match(runtimeConnection, /replayed >= 500/);
+  assert.doesNotMatch(runtimeConnection, /yield \{ kind: 'unknown', raw: error \}/);
+  assert.match(runtimeStore, /confirmationDecisionsInFlight\[confirmationId\]/);
+  assert.match(runtimeStore, /delete confirmationDecisionsInFlight\[confirmationId\]/);
+  assert.match(runtimeStore, /finally/);
   assert.match(runtimeArchitectureSource, /modelRequest/);
   assert.match(runtimeArchitectureSource, /canStartRuns/);
   assert.match(runtimeArchitectureSource, /isRunnableAgentPackage/);
@@ -89,7 +117,12 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.match(runtimeArchitectureSource, /activeAuthToken = previousAuthToken/);
   assert.match(runtimeArchitectureSource, /projects:\s*\[\]/);
   assert.match(runtimeStore, /pendingActions:\s*\[\]/);
-  assert.match(runtimeArchitectureSource, /Sending requires a live Waggle Control Plane connection/);
+  assert.match(runtimeModels, /ConnectionMode = 'live' \| 'fixture' \| 'offline'/);
+  assert.match(runtimeStore, /mode: 'offline'/);
+  assert.match(runtimeStore, /status: 'disconnected'/);
+  assert.match(runtimeStore, /requireLiveConnection\(get\(\)\.server, 'Sending'\)/);
+  assert.match(runtimeStore, /requireLiveConnection\(get\(\)\.server, 'Project creation'\)/);
+  assert.doesNotMatch(runtimeStore, /catch \(error\)[\s\S]{0,500}mode: 'fixture'/);
   assert.doesNotMatch(runtimeArchitectureSource, /return \{ runId: 'run_8A9B1', sessionId: 'sess_2' \}/);
   assert.match(runtimeArchitectureSource, /Waggle Desktop Direct Mode model selection/);
   assert.match(runtimeArchitectureSource, /A runnable AgentPackage-backed session is required before sending/);
@@ -97,7 +130,25 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.match(runtimeStore, /projects\.getSession\(projectId, explicitSessionId\)/);
   assert.match(runtimeArchitectureSource, /reasoningEffort/);
   assert.match(runtimeArchitectureSource, /projects\.listSessions/);
+  assert.match(runtimeArchitectureSource, /sessionsProjectId/);
+  assert.match(runtimeStore, /projectSessionsRequestVersion/);
+  assert.match(runtimeStore, /if \(requestVersion !== projectSessionsRequestVersion\) return/);
+  assert.match(runtimeStore, /get\(\)\.sessionsProjectId !== projectId/);
+  assert.match(runtimeStore, /responseBody\?\.message/);
+  assert.match(runtimeStore, /host_path_not_accessible_from_container/);
   assert.match(runtimeArchitectureSource, /projects\.artifacts/);
+  assert.match(runtimeArchitectureSource, /projects\.files\(projectId/);
+  assert.match(runtimeArchitectureSource, /actorRef/);
+  assert.match(runtimeArchitectureSource, /This governed workspace has no visible files/);
+  assert.match(runtimeStore, /extractComposerFileReferences\(taskInput\)/);
+  assert.match(runtimeStore, /extractLatestRunStatus\(runs\)/);
+  assert.match(runtimeStore, /extractLatestRunUpdatedAt\(runs\)/);
+  assert.match(runtimeStore, /updateSessionRunState/);
+  assert.match(runtimeStore, /updatedAt: update\.updatedAt \?\? session\.updatedAt/);
+  assert.doesNotMatch(runtimeStore, /updateSessionRunState:[\s\S]*?updatedAt: new Date\(\)\.toISOString\(\)[\s\S]*?initialize:/);
+  assert.match(runtimeStore, /knownFilePaths\.has\(path\)/);
+  assert.match(runtimeStore, /contextPatch/);
+  assert.match(runtimeStore, /waggle_desktop_project_files/);
   assert.match(runtimeArchitectureSource, /decideConfirmation/);
   assert.doesNotMatch(runtimeArchitectureSource, /extractFirstPackageId/);
   assert.doesNotMatch(runtimeArchitectureSource, /defaultAgentPackageId/);
@@ -114,4 +165,173 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.equal(packages[0]?.canStartRuns, false);
   assert.equal(packages[1]?.canStartRuns, true);
   assert.equal(resolveAgentPackageIdForSession(packages), 'sample.assistant');
+
+  const projectBase = {
+    projectId: 'project_workspace_summary',
+    displayName: 'Same name',
+    status: 'active',
+    createdAt: '2026-07-13T00:00:00.000Z',
+    updatedAt: '2026-07-13T00:00:00.000Z',
+  } as Parameters<typeof mapProject>[0];
+  assert.deepEqual(mapProject({
+    ...projectBase,
+    metadata: { labels: ['managed-workspace'] },
+    workspaceSummary: { classification: 'local_folder', displayPath: 'E:\\work\\alpha' },
+  }).location, {
+    kind: 'local_folder',
+    displayPath: 'E:\\work\\alpha',
+    identityPath: 'E:\\work\\alpha',
+  });
+  assert.deepEqual(mapProject({
+    ...projectBase,
+    metadata: { labels: ['local-filesystem'] },
+    workspaceSummary: { classification: 'product_workspace' },
+  }).location, { kind: 'product', label: 'Product workspace' });
+  assert.deepEqual(mapProject({
+    ...projectBase,
+    workspaceSummary: { classification: 'unavailable' },
+  }).location, { kind: 'workspace', label: 'Workspace unavailable' });
+
+  const inferredTitleSession = mapSession({
+    id: 'session_title_smoke',
+    sessionId: 'session_title_smoke',
+    projectId: 'project_title_smoke',
+    environmentId: 'environment_title_smoke',
+    actorUserId: 'desktop:user',
+    packageRef: { id: 'sample.assistant', version: '1.0.0' },
+    status: 'active',
+    createdAt: '2026-07-13T00:00:00.000Z',
+    updatedAt: '2026-07-13T00:00:00.000Z',
+    metadata: {
+      messages: [
+        { role: 'assistant', content: 'Earlier system response' },
+        { role: 'user', content: 'Please inspect the authentication middleware and propose a safe patch.' },
+      ],
+    },
+  });
+  assert.equal(inferredTitleSession.title, 'inspect the authentication middleware...');
+
+  const explicitTitleSession = mapSession({
+    id: 'session_explicit_title',
+    sessionId: 'session_explicit_title',
+    projectId: 'project_title_smoke',
+    environmentId: 'environment_title_smoke',
+    actorUserId: 'desktop:user',
+    packageRef: { id: 'sample.assistant', version: '1.0.0' },
+    status: 'active',
+    createdAt: '2026-07-13T00:00:00.000Z',
+    updatedAt: '2026-07-13T00:00:00.000Z',
+    metadata: {
+      title: 'Authentication review',
+      messages: [{ role: 'user', content: 'This message must not replace an explicit title.' }],
+    },
+  });
+  assert.equal(explicitTitleSession.title, 'Authentication review');
+  assert.equal(extractLatestRunStatus({ runs: [{ runId: 'run_1', status: 'created' }, { runId: 'run_2', status: 'waiting_for_confirmation' }] }), 'waiting_approval');
+  const historicalRunUpdatedAt = '2026-07-12T19:10:29.729Z';
+  const unorderedRuns = {
+    runs: [
+      { runId: 'run_latest', status: 'succeeded', createdAt: '2026-07-12T18:56:29.045Z', updatedAt: historicalRunUpdatedAt },
+      { runId: 'run_earlier', status: 'failed', createdAt: '2026-07-12T18:04:27.182Z', updatedAt: '2026-07-12T18:05:33.427Z' },
+    ],
+  };
+  assert.equal(extractLatestRunStatus(unorderedRuns), 'done');
+  assert.equal(extractLatestRunUpdatedAt(unorderedRuns), historicalRunUpdatedAt);
+  assert.equal(mapSession({
+    id: 'session_run_status',
+    sessionId: 'session_run_status',
+    projectId: 'project_title_smoke',
+    environmentId: 'environment_title_smoke',
+    actorUserId: 'desktop:user',
+    packageRef: { id: 'sample.assistant', version: '1.0.0' },
+    status: 'active',
+    createdAt: '2026-07-13T00:00:00.000Z',
+    updatedAt: '2026-07-13T00:00:00.000Z',
+  }, 'run_2', undefined, 'done', historicalRunUpdatedAt).status, 'done');
+  assert.equal(mapSession({
+    id: 'session_run_activity',
+    sessionId: 'session_run_activity',
+    projectId: 'project_title_smoke',
+    environmentId: 'environment_title_smoke',
+    actorUserId: 'desktop:user',
+    packageRef: { id: 'sample.assistant', version: '1.0.0' },
+    status: 'active',
+    createdAt: '2026-07-13T00:00:00.000Z',
+    updatedAt: '2026-07-13T02:00:00.000Z',
+  }, 'run_latest', undefined, 'done', historicalRunUpdatedAt).updatedAt, historicalRunUpdatedAt);
+  assert.equal(
+    titleFromFirstUserMessage('Use the shell.exec tool exactly once with command: echo WAGGLE_MARKER. After the result, report stdout.'),
+    'shell.exec tool exactly once with...',
+  );
+
+  const diffReferences = collectDiffReferences({
+    type: 'confirmation.required',
+    diffRef: { diffId: 'diff_smoke', path: 'src/app.ts' },
+    payload: {
+      diffId: 'diff_smoke',
+      changedFiles: [{ path: 'src/app.ts', additions: 2, deletions: 1 }],
+      diffSummary: '1 file changed',
+    },
+  });
+  assert.deepEqual(diffReferences, [{ diffId: 'diff_smoke', paths: ['src/app.ts'], summary: '1 file changed' }]);
+  const largeEvidenceDiffReferences = collectDiffReferences({
+    events: Array.from({ length: 2_100 }, (_, index) => ({ type: 'message.delta', payload: { index } })),
+    diffSnapshots: [{
+      diffId: 'diff_after_large_event_log',
+      diffSummary: '1 file changed',
+      changedFiles: [{ path: 'src/history.ts', additions: 1, deletions: 0 }],
+    }],
+  });
+  assert.deepEqual(largeEvidenceDiffReferences, [{
+    diffId: 'diff_after_large_event_log',
+    paths: ['src/history.ts'],
+    summary: '1 file changed',
+  }]);
+  const mappedConfirmation = mapConfirmation({
+    id: 'confirmation_diff_smoke',
+    runId: 'run_smoke',
+    requiredReview: 'diff',
+    diffRef: { diffId: 'diff_smoke' },
+  });
+  assert.equal(mappedConfirmation.diffId, 'diff_smoke');
+  const confirmationChange = mapConfirmationToChange({
+    id: 'confirmation_diff_smoke',
+    runId: 'run_smoke',
+    path: 'src/app.ts',
+    diffRef: { diffId: 'diff_smoke', path: 'src/app.ts' },
+  });
+  assert.equal(confirmationChange.diff, undefined);
+  assert.equal(confirmationChange.diffStatus, 'idle');
+  assert.doesNotMatch(confirmationChange.diffUnavailableReason ?? '', /Review required for/);
+  const mappedDiff = mapRunDiffFile('run_smoke', 'diff_smoke', {
+    diffId: 'diff_smoke',
+    file: { path: 'src/app.ts', status: 'modified', additions: 2, deletions: 1, patch: '@@ -1 +1 @@\n-old\n+new' },
+  }, 'src/app.ts', '1 file changed');
+  assert.equal(mappedDiff.diff, '@@ -1 +1 @@\n-old\n+new');
+  assert.equal(mappedDiff.additions, 2);
+  assert.equal(mappedDiff.deletions, 1);
+  assert.equal(mappedDiff.source, 'diff');
+  const reviewRequest = {
+    id: 'confirmation_diff_smoke',
+    runId: 'run_smoke',
+    target: 'src/app.ts',
+    diffId: 'diff_smoke',
+    requiredReview: 'diff' as const,
+  };
+  assert.equal(evaluateConfirmationReview(reviewRequest, [confirmationChange]).ready, false);
+  assert.equal(evaluateConfirmationReview(reviewRequest, [{ ...confirmationChange, diffStatus: 'error' }]).status, 'failed');
+  assert.equal(evaluateConfirmationReview(reviewRequest, [mappedDiff]).ready, true);
+  assert.equal(evaluateConfirmationReview(reviewRequest, [mappedDiff, { ...confirmationChange, path: 'src/other.ts' }]).ready, true);
+  assert.equal(evaluateConfirmationReview({ ...reviewRequest, requiredReview: 'command', diffId: undefined }, []).ready, true);
+  assert.equal(evaluateConfirmationReview({ ...reviewRequest, requiredReview: 'file', diffId: undefined }, [mappedDiff], new Set(['src/app.ts'])).ready, true);
+  assert.deepEqual(Array.from(collectPathCandidates({
+    records: [
+      { target: 'sample.read' },
+      { target: 'workspace.tree' },
+      { target: 'waggle.memory.recall' },
+      { path: 'README.md' },
+      { path: 'src/custom.component' },
+      { artifactPath: 'hello.py' },
+    ],
+  })), ['README.md', 'src/custom.component', 'hello.py']);
 };

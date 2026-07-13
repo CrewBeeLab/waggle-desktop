@@ -87,7 +87,7 @@ npm run package:development
 npm run package:release
 ```
 
-- `npm run ci` = typecheck + smoke tests + Electron build + web build.
+- `npm run ci` = typecheck + smoke tests + Electron build + web build + bundle budget verification.
 - `package:development` creates unpacked dogfood artifacts.
 - `package:release` creates installer/release artifacts.
 

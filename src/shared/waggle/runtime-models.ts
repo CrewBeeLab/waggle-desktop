@@ -1,20 +1,44 @@
-import type { WaggleInteractiveClient } from '@crewbeelab/waggle-sdk/interactive';
+import type { ClientRunEvent, WaggleInteractiveClient } from '@crewbeelab/waggle-sdk/interactive';
 import type {
   ClientBootstrapResponse,
   ClientCompatibilityResponse,
   CreateSessionRunRequest,
   JsonObject,
 } from '@crewbeelab/waggle-sdk/contracts';
+import type { RuntimeProjectLocation } from '@/shared/waggle/project-location';
 
-export type ConnectionMode = 'live' | 'fixture';
+export type ConnectionMode = 'live' | 'fixture' | 'offline';
 export type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'degraded' | 'disconnected';
 export type RuntimeDataStatus = 'idle' | 'loading' | 'ready' | 'empty' | 'denied' | 'error' | 'unavailable' | 'fixture';
+
+export type RuntimeRunEventTransportMode = 'connecting' | 'sse' | 'polling' | 'reconnecting';
+export type RuntimeEventPreference = 'auto' | 'polling';
+
+export interface RuntimeRunEventTransportStatus {
+  runId: string;
+  mode: RuntimeRunEventTransportMode;
+  detail: string;
+  consecutiveFailures: number;
+  lastSequence: number;
+  lastError?: string;
+}
+
+export interface WaggleDesktopRuntimeClient extends WaggleInteractiveClient {
+  streamRunWithStatus: (runId: string, options?: {
+    readonly afterSequence?: number;
+    readonly signal?: AbortSignal;
+    readonly onTransportStatus?: (status: RuntimeRunEventTransportStatus) => void;
+  }) => AsyncIterable<ClientRunEvent>;
+}
 
 export interface RuntimeProject {
   id: string;
   name: string;
   status: 'succeeded' | 'failed' | 'active' | 'archived' | string;
   origin: 'sdk' | 'fixture';
+  createdAt?: string;
+  updatedAt?: string;
+  location?: RuntimeProjectLocation;
 }
 
 export interface RuntimeServer {
@@ -39,6 +63,10 @@ export interface RuntimePendingAction {
   sessionTitle: string;
   title: string;
   description: string;
+  toolName?: string;
+  target?: string;
+  diffId?: string;
+  requiredReview?: 'diff' | 'command' | 'file' | 'none';
   boundary: string;
   requestedAt: string;
   origin: 'sdk' | 'fixture';
@@ -62,6 +90,7 @@ export interface RuntimeSession {
   title: string;
   status: 'idle' | 'running' | 'waiting_approval' | 'done' | 'failed' | 'cancelled' | string;
   agentPackageId: string;
+  actorRef: string;
   pendingActions: number;
   lastMessagePreview?: string;
   updatedAt: string;
@@ -77,10 +106,13 @@ export interface RuntimeFileNode {
   kind: 'directory' | 'file';
   expanded?: boolean;
   status?: 'M' | 'G' | 'A' | string;
-  source: 'artifact' | 'evidence' | 'fixture';
+  source: 'workspace' | 'artifact' | 'evidence' | 'fixture';
+  size?: number;
+  modifiedAt?: string;
 }
 
 export interface RuntimeProjectFilesState {
+  projectId?: string;
   status: RuntimeDataStatus;
   nodes: RuntimeFileNode[];
   message?: string;
@@ -89,11 +121,16 @@ export interface RuntimeProjectFilesState {
 export interface RuntimeChange {
   id: string;
   path: string;
-  status: 'pending' | 'generated' | 'modified' | 'unknown';
+  status: 'pending' | 'generated' | 'modified' | 'added' | 'deleted' | 'renamed' | 'unknown';
   runId?: string;
   summary: string;
+  diffId?: string;
   diff?: string;
-  source: 'artifact' | 'confirmation' | 'tool_call' | 'evidence' | 'fixture';
+  diffStatus?: 'idle' | 'loading' | 'ready' | 'unavailable' | 'error';
+  diffUnavailableReason?: string;
+  additions?: number;
+  deletions?: number;
+  source: 'diff' | 'artifact' | 'confirmation' | 'tool_call' | 'evidence' | 'fixture';
 }
 
 export interface RuntimeChangesState {
@@ -137,18 +174,26 @@ export interface CreateProjectOptions {
 }
 
 export interface WaggleRuntimeState {
-  client: WaggleInteractiveClient;
+  client: WaggleDesktopRuntimeClient;
   server: RuntimeServer;
   bootstrap?: ClientBootstrapResponse;
   compatibility?: ClientCompatibilityResponse;
   doctor?: JsonObject;
+  projectsStatus: RuntimeDataStatus;
   projects: RuntimeProject[];
   sessions: RuntimeSession[];
+  sessionsProjectId?: string;
   projectFiles: RuntimeProjectFilesState;
   projectChanges: RuntimeChangesState;
   agentPackages: RuntimeAgentPackage[];
   capabilities: RuntimeCapability[];
   pendingActions: RuntimePendingAction[];
+  confirmationDecisionsInFlight: Record<string, 'approve' | 'deny'>;
+  activeRunTransport?: RuntimeRunEventTransportStatus;
+  eventPreference: RuntimeEventPreference;
+  setActiveRunTransport: (status?: RuntimeRunEventTransportStatus) => void;
+  setEventPreference: (preference: RuntimeEventPreference) => void;
+  updateSessionRunState: (sessionId: string, update: { runId?: string; status: RuntimeSession['status']; pendingActions?: number; updatedAt?: string }) => void;
   initialize: () => Promise<void>;
   setControlPlaneUrl: (url: string, options?: { authToken?: string }) => Promise<void>;
   createProject: (options?: CreateProjectOptions) => Promise<string>;
@@ -160,6 +205,7 @@ export interface WaggleRuntimeState {
   refreshProjectSessions: (projectId?: string) => Promise<void>;
   refreshProjectFiles: (projectId?: string, runId?: string) => Promise<void>;
   refreshProjectChanges: (projectId?: string, runId?: string) => Promise<void>;
+  loadProjectChangeDiff: (runId: string, diffId: string, path: string) => Promise<void>;
   refreshAgentPackages: (projectId?: string) => Promise<void>;
   refreshDiagnostics: () => Promise<void>;
   refreshPendingActions: (runId?: string) => Promise<void>;

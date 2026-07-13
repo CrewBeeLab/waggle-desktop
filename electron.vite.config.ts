@@ -2,6 +2,7 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'node:path';
+import { rendererManualChunks } from './build/renderer-manual-chunks';
 
 export default defineConfig({
   main: {
@@ -38,6 +39,9 @@ export default defineConfig({
       outDir: 'dist-electron/renderer',
       rollupOptions: {
         input: path.resolve(__dirname, 'index.html'),
+        output: {
+          manualChunks: rendererManualChunks,
+        },
       },
     },
   },

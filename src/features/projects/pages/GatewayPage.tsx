@@ -1,8 +1,13 @@
-import { useEffect, useState } from 'react';
-import { Activity, ChevronRight, FolderKanban, Globe, Hexagon, KeyRound, Plus } from 'lucide-react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { Activity, Archive, ChevronDown, ChevronUp, FolderKanban, Globe, KeyRound, Plus, Search, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
+import { ProjectArchiveDialog } from '@/features/projects/components/ProjectArchiveDialog';
+import { projectLocationIdentity, projectLocationLabel } from '@/shared/waggle/project-location';
+import type { RuntimeProject } from '@/shared/waggle/runtime-models';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
+
+const RECENT_PROJECT_LIMIT = 10;
 
 export function GatewayPage() {
   const navigate = useNavigate();
@@ -11,8 +16,10 @@ export function GatewayPage() {
   const projects = useWaggleRuntimeStore((state) => state.projects);
   const setControlPlaneUrl = useWaggleRuntimeStore((state) => state.setControlPlaneUrl);
   const createProject = useWaggleRuntimeStore((state) => state.createProject);
-  const archiveProject = useWaggleRuntimeStore((state) => state.archiveProject);
   const [openingProjectId, setOpeningProjectId] = useState<string | null>(null);
+  const [archiveCandidate, setArchiveCandidate] = useState<RuntimeProject | undefined>();
+  const [projectQuery, setProjectQuery] = useState('');
+  const [showAllProjects, setShowAllProjects] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
   const [serverUrlDraft, setServerUrlDraft] = useState(server.url);
   const [tokenDraft, setTokenDraft] = useState('');
@@ -22,7 +29,32 @@ export function GatewayPage() {
   const [creatingLocalProject, setCreatingLocalProject] = useState(false);
   const [creatingManagedProject, setCreatingManagedProject] = useState(false);
   const isConnected = server.mode === 'live' && server.status === 'connected';
-  const liveProjects = projects.filter((project) => project.origin === 'sdk');
+  const liveProjects = useMemo(() => projects
+    .filter((project) => project.origin === 'sdk')
+    .sort((left, right) => Date.parse(right.updatedAt ?? '') - Date.parse(left.updatedAt ?? '')), [projects]);
+  const deferredProjectQuery = useDeferredValue(projectQuery);
+  const filteredProjects = useMemo(() => {
+    const query = deferredProjectQuery.trim().toLowerCase();
+    return query ? liveProjects.filter((project) => `${project.name} ${projectLocationLabel(project.location)}`.toLowerCase().includes(query)) : liveProjects;
+  }, [deferredProjectQuery, liveProjects]);
+  const hasProjectQuery = Boolean(deferredProjectQuery.trim());
+  const visibleProjects = useMemo(() => (
+    hasProjectQuery || showAllProjects ? filteredProjects : filteredProjects.slice(0, RECENT_PROJECT_LIMIT)
+  ), [filteredProjects, hasProjectQuery, showAllProjects]);
+  const hiddenProjectCount = hasProjectQuery || showAllProjects ? 0 : Math.max(0, filteredProjects.length - visibleProjects.length);
+  const projectCountLabel = hasProjectQuery
+    ? `${filteredProjects.length} of ${liveProjects.length}`
+    : hiddenProjectCount > 0
+      ? `${visibleProjects.length} of ${liveProjects.length}`
+      : `${filteredProjects.length}`;
+  const projectIdentityCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    liveProjects.forEach((project) => {
+      const key = `${project.name.toLowerCase()}|${projectLocationIdentity(project.location)}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    });
+    return counts;
+  }, [liveProjects]);
 
   useEffect(() => {
     setServerUrlDraft(server.url);
@@ -113,20 +145,6 @@ export function GatewayPage() {
     }
   };
 
-  const archiveExistingProject = async (projectId: string) => {
-    setOpenError(null);
-    if (!isConnected) {
-      setOpenError('Connect Control Plane before archiving a Project. Use the Connection panel on this page.');
-      return;
-    }
-
-    try {
-      await archiveProject(projectId);
-    } catch (error) {
-      setOpenError(error instanceof Error ? error.message : 'Unable to archive Project.');
-    }
-  };
-
   const openLocalFolder = async () => {
     setOpenError(null);
 
@@ -156,165 +174,126 @@ export function GatewayPage() {
 
   return (
     <div data-testid="gateway-scroll-container" className="h-full min-h-0 overflow-y-auto bg-wg-bg-app custom-scrollbar">
-      <div className="mx-auto flex min-h-full w-full max-w-[1180px] flex-col px-5 py-7 sm:px-8 lg:px-10 lg:py-9">
-        <div className="mb-7 flex shrink-0 items-center gap-4 border-b border-wg-border-subtle pb-6">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-wg-border-subtle bg-wg-bg-panel shadow-lg">
-            <Hexagon size={26} className="text-wg-honey drop-shadow-sm" />
+      <div className="mx-auto min-h-full w-full max-w-5xl px-5 py-7 sm:px-8 lg:py-9">
+        <header className="flex flex-wrap items-end justify-between gap-4 border-b border-wg-border-subtle pb-5">
+          <div>
+            <h1 className="text-xl font-semibold text-wg-text-primary">Projects</h1>
+            <p className="mt-1 text-sm text-wg-text-muted">Resume work or open a folder on this computer.</p>
           </div>
-          <div className="min-w-0">
-            <h1 className="text-2xl font-semibold text-wg-text-primary">Waggle Desktop</h1>
-            <p className="mt-1 text-sm leading-relaxed text-wg-text-secondary">
-              Open a Project Workbench to run powerful agents within trusted local boundaries.
-            </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => void openLocalFolder()} disabled={!isConnected || creatingLocalProject} className="flex items-center gap-1.5 rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-2 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-50">
+              <FolderKanban size={14} /> {creatingLocalProject ? 'Opening…' : 'Open Local Folder'}
+            </button>
+            <button type="button" onClick={() => void createManagedProject()} disabled={!isConnected || creatingManagedProject} className="flex items-center gap-1.5 rounded border border-wg-border-default px-3 py-2 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">
+              <Plus size={14} /> {creatingManagedProject ? 'Creating…' : 'New Workspace'}
+            </button>
           </div>
-        </div>
+        </header>
 
-        <div className="grid flex-1 items-start gap-7 lg:grid-cols-[360px_minmax(0,1fr)] xl:grid-cols-[380px_minmax(0,1fr)]">
-          <div className="min-w-0 lg:sticky lg:top-6">
-            <div className="flex flex-col rounded-xl border border-wg-border-subtle bg-wg-bg-panel/50 overflow-hidden backdrop-blur-sm">
-              <div className="border-b border-wg-border-subtle bg-wg-bg-surface/50 px-4 py-3 flex items-center justify-between">
-                <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-wg-text-secondary">
-                  <Globe size={14} /> Connection
-                </h3>
-                <span className={server.status === 'connected' ? 'flex items-center gap-1.5 text-[10px] font-medium text-wg-success uppercase tracking-wider' : 'flex items-center gap-1.5 text-[10px] font-medium text-wg-honey uppercase tracking-wider'}>
-                  <span className={server.status === 'connected' ? 'h-1.5 w-1.5 rounded-full bg-wg-success' : 'h-1.5 w-1.5 rounded-full bg-wg-honey'} />
-                  {connecting || server.status === 'connecting' ? 'Connecting' : isConnected ? 'Connected' : 'Not connected'}
-                </span>
+        {!isConnected && (
+          <section className="border-b border-wg-border-subtle py-6" aria-labelledby="gateway-connection-title">
+            <div className="mb-4 flex items-center justify-between gap-4">
+              <div>
+                <h2 id="gateway-connection-title" className="flex items-center gap-2 text-sm font-medium text-wg-text-primary"><Globe size={15} /> Connect to Waggle</h2>
+                <p className="mt-1 text-xs text-wg-text-muted">Connect before opening or creating projects.</p>
               </div>
-
-              <div className="p-4 space-y-4">
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-wg-text-secondary">Server URL</label>
-                  <input
-                    type="text"
-                    value={serverUrlDraft}
-                    onChange={(event) => setServerUrlDraft(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') void reconnect();
-                    }}
-                    className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary transition-all focus:border-wg-honey focus:ring-1 focus:ring-wg-honey/30 outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-wg-text-secondary">
-                    <KeyRound size={13} /> Bearer token
-                  </label>
-                  <input
-                    type="password"
-                    value={tokenDraft}
-                    placeholder={tokenStatus === 'stored' ? 'Stored token loaded' : 'Optional Control Plane token'}
-                    onChange={(event) => setTokenDraft(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') void reconnect();
-                    }}
-                    className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary transition-all focus:border-wg-honey focus:ring-1 focus:ring-wg-honey/30 outline-none"
-                  />
-                </div>
-
-                <div className="flex items-center gap-2 pt-2">
-                  <button type="button" onClick={() => void reconnect()} disabled={connecting || server.status === 'connecting'} className="flex-1 rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs font-medium text-wg-text-primary transition-all hover:border-wg-honey/50 hover:bg-wg-bg-elevated hover:text-wg-honey disabled:cursor-wait disabled:opacity-60">
-                    {connecting || server.status === 'connecting' ? 'Connecting…' : 'Save & Connect'}
-                  </button>
-                  <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded-md border border-wg-border-subtle bg-wg-bg-surface p-2 text-wg-text-muted transition-colors hover:text-wg-text-primary" title="Diagnostics">
-                    <Activity size={16} />
-                  </button>
-                </div>
-                {connectionMessage && <div className="rounded-md border border-wg-success/30 bg-wg-success/10 px-3 py-2 text-xs text-wg-success">{connectionMessage}</div>}
-                {openError && <div className="rounded-md border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">{openError}</div>}
-                {!isConnected && !openError && (
-                  <div className="rounded-md border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-xs leading-relaxed text-wg-text-muted">
-                    Connect first to open or create real Projects. The default URL is cached after a successful connection.
-                  </div>
-                )}
+              <span className="text-xs text-wg-honey">{connecting || server.status === 'connecting' ? 'Connecting…' : 'Not connected'}</span>
+            </div>
+            <div className="grid gap-4 md:grid-cols-2">
+              <div>
+                <label htmlFor="gateway-server-url" className="mb-1.5 block text-xs text-wg-text-secondary">Server URL</label>
+                <input id="gateway-server-url" type="url" value={serverUrlDraft} onChange={(event) => setServerUrlDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void reconnect(); }} spellCheck={false} className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary outline-none transition-colors focus:border-wg-honey focus:ring-1 focus:ring-wg-honey/30" />
               </div>
-              <div className="border-t border-wg-border-subtle bg-wg-bg-surface/30 p-4">
-                <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-wg-text-secondary">
-                  Default Agent
-                </div>
-                <div className="rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary">
-                  Control Plane default or selected agent
-                </div>
-                <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">
-                  The selected package and agent are reused for new Session runs. Without a selection, Waggle resolves the safe default.
-                </p>
+              <div>
+                <label htmlFor="gateway-bearer-token" className="mb-1.5 flex items-center gap-1.5 text-xs text-wg-text-secondary"><KeyRound size={13} /> Bearer token</label>
+                <input id="gateway-bearer-token" type="password" value={tokenDraft} placeholder={tokenStatus === 'stored' ? 'Stored token loaded' : 'Optional'} onChange={(event) => setTokenDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void reconnect(); }} autoComplete="off" className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary outline-none transition-colors focus:border-wg-honey focus:ring-1 focus:ring-wg-honey/30" />
               </div>
             </div>
-          </div>
-
-          <div className="flex min-w-0 flex-col lg:min-h-[500px]">
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-wg-text-primary">Recent Projects</h3>
-              <button type="button" onClick={() => void createManagedProject()} disabled={!isConnected || creatingManagedProject} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">
-                <Plus size={14} /> New Managed Workspace
-              </button>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded border border-wg-border-subtle p-2 text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary" title="Diagnostics" aria-label="Open diagnostics"><Activity size={15} /></button>
+              <button type="button" onClick={() => void reconnect()} disabled={connecting || server.status === 'connecting'} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-4 py-2 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-wait disabled:opacity-60">{connecting || server.status === 'connecting' ? 'Connecting…' : 'Save & Connect'}</button>
             </div>
+          </section>
+        )}
 
-            <div className="flex flex-1 flex-col gap-2.5">
-              <button type="button" onClick={() => void openLocalFolder()} disabled={!isConnected || creatingLocalProject} className="group flex w-full items-center gap-4 rounded-xl border border-dashed border-wg-border-strong bg-wg-bg-surface/20 p-4 text-left transition-all hover:border-wg-honey/50 hover:bg-wg-bg-surface disabled:cursor-not-allowed disabled:opacity-60">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-dashed border-wg-border-strong bg-wg-bg-surface text-wg-text-muted transition-colors group-hover:border-wg-honey/50 group-hover:text-wg-honey">
-                  <FolderKanban size={18} />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-medium text-wg-text-primary">{creatingLocalProject ? 'Creating Project…' : 'Open Local Folder'}</div>
-                  <div className="mt-0.5 truncate text-xs text-wg-text-muted">Use the selected machine folder as a process_local desktop workspace</div>
-                </div>
-              </button>
+        {(connectionMessage || openError) && <div role={openError ? 'alert' : 'status'} className={openError ? 'mt-4 border-l-2 border-wg-danger pl-3 text-xs text-wg-danger' : 'mt-4 border-l-2 border-wg-success pl-3 text-xs text-wg-success'}>{openError ?? connectionMessage}</div>}
 
-              {!isConnected && (
-                <div className="flex min-h-[220px] flex-1 items-center justify-center border-t border-wg-border-subtle px-8 text-center">
-                  <div className="max-w-md">
-                    <Globe size={22} className="mx-auto mb-3 text-wg-text-faint" />
-                    <div className="text-sm font-medium text-wg-text-secondary">Connect to load Projects</div>
-                    <p className="mt-1 text-xs leading-relaxed text-wg-text-muted">
-                      Save a Control Plane connection to open local folders and managed workspaces.
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {isConnected && liveProjects.length === 0 && (
-                <div className="flex min-h-[220px] flex-1 items-center justify-center border-t border-wg-border-subtle px-8 text-center">
-                  <div className="max-w-md">
-                    <FolderKanban size={22} className="mx-auto mb-3 text-wg-text-faint" />
-                    <div className="text-sm font-medium text-wg-text-secondary">No Projects yet</div>
-                    <p className="mt-1 text-xs leading-relaxed text-wg-text-muted">
-                      Create a managed workspace or open a local folder to start your first Project.
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {liveProjects.map((project) => (
+        <section className="py-6" aria-labelledby="recent-projects-title">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-baseline gap-2">
+              <h2 id="recent-projects-title" className="text-sm font-medium text-wg-text-primary">Recent Projects</h2>
+              {isConnected && <span className="text-xs text-wg-text-faint">{projectCountLabel}</span>}
+              {isConnected && !hasProjectQuery && liveProjects.length > RECENT_PROJECT_LIMIT && (
                 <button
-                  key={project.id}
-                  onClick={() => void openProject(project.id, project.origin)}
-                  disabled={openingProjectId === project.id}
-                  className="group flex w-full items-center gap-4 rounded-xl border border-wg-border-subtle bg-wg-bg-panel/50 p-4 text-left transition-all hover:border-wg-border-default hover:bg-wg-bg-elevated"
+                  type="button"
+                  onClick={() => setShowAllProjects((visible) => !visible)}
+                  aria-controls="recent-project-list"
+                  aria-expanded={showAllProjects}
+                  aria-label={showAllProjects ? 'Show recent projects only' : `Show ${hiddenProjectCount} more projects`}
+                  className="flex min-h-8 items-center gap-1 rounded px-2 text-xs text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary"
                 >
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-wg-border-subtle bg-wg-bg-surface text-wg-text-secondary transition-colors group-hover:text-wg-text-primary">
-                    <FolderKanban size={18} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium text-wg-text-primary">{project.name}</div>
-                    <div className="mt-0.5 flex items-center gap-2 truncate font-mono text-[11px] text-wg-text-muted">
-                      Control Plane Project
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span role="button" tabIndex={0} onClick={(event) => { event.stopPropagation(); void archiveExistingProject(project.id); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); void archiveExistingProject(project.id); } }} className="rounded border border-wg-border-subtle px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted opacity-0 transition-opacity hover:border-wg-honey/40 hover:text-wg-honey group-hover:opacity-100">
-                      Archive
-                    </span>
-                    {openingProjectId === project.id && <span className="font-mono text-[10px] uppercase tracking-wider text-wg-honey">opening...</span>}
-                    <Activity size={14} className={project.status === 'failed' ? 'text-wg-danger' : 'text-wg-success'} />
-                    <ChevronRight size={16} className="text-wg-text-faint transition-transform group-hover:translate-x-1 group-hover:text-wg-text-secondary" />
-                  </div>
+                  {showAllProjects ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  {showAllProjects ? 'Show recent' : 'Show all'}
                 </button>
+              )}
+            </div>
+            {isConnected && liveProjects.length > 0 && (
+              <div className="relative w-full sm:w-64">
+                <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-wg-text-faint" />
+                <input value={projectQuery} onChange={(event) => setProjectQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') setProjectQuery(''); }} placeholder="Search projects" aria-label="Search projects" className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface py-2 pl-8 pr-8 text-xs text-wg-text-primary outline-none transition-colors placeholder:text-wg-text-faint focus:border-wg-honey" />
+                {projectQuery && <button type="button" onClick={() => setProjectQuery('')} aria-label="Clear project search" title="Clear search" className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-wg-text-muted hover:bg-wg-bg-elevated hover:text-wg-text-primary"><X size={13} /></button>}
+              </div>
+            )}
+          </div>
+
+          {!isConnected && (
+            <div className="mt-5 border-y border-wg-border-subtle py-12 text-center">
+              <Globe size={20} className="mx-auto text-wg-text-faint" />
+              <div className="mt-3 text-sm font-medium text-wg-text-secondary">Projects appear after you connect</div>
+            </div>
+          )}
+
+          {isConnected && liveProjects.length === 0 && (
+            <div className="mt-5 border-y border-wg-border-subtle py-12 text-center">
+              <FolderKanban size={20} className="mx-auto text-wg-text-faint" />
+              <div className="mt-3 text-sm font-medium text-wg-text-secondary">No projects yet</div>
+              <p className="mt-1 text-xs text-wg-text-muted">Open a local folder or create a managed workspace.</p>
+            </div>
+          )}
+
+          {isConnected && liveProjects.length > 0 && filteredProjects.length === 0 && (
+            <div className="mt-5 border-y border-wg-border-subtle py-10 text-center text-sm text-wg-text-muted">No projects match &quot;{deferredProjectQuery.trim()}&quot;.</div>
+          )}
+
+          {isConnected && filteredProjects.length > 0 && (
+            <div id="recent-project-list" className="mt-4 divide-y divide-wg-border-subtle border-y border-wg-border-subtle">
+              {visibleProjects.map((project) => (
+                <div key={project.id} className="group flex min-w-0 items-stretch hover:bg-wg-bg-surface/60 focus-within:bg-wg-bg-surface/60">
+                  <button type="button" onClick={() => void openProject(project.id, project.origin)} disabled={openingProjectId === project.id} aria-label={`Open project ${project.name}`} title={[project.name, projectLocationLabel(project.location)].filter(Boolean).join(' · ')} className="flex min-w-0 flex-1 items-center gap-3 px-2 py-2.5 text-left disabled:opacity-60">
+                    <FolderKanban size={16} className="shrink-0 text-wg-text-muted" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-wg-text-primary">{project.name}</span>
+                      {projectLocationLabel(project.location) && (
+                        <span className="mt-0.5 block truncate text-[11px] text-wg-text-muted" title={projectLocationLabel(project.location)}>
+                          {projectLocationLabel(project.location)}
+                          {(projectIdentityCounts.get(`${project.name.toLowerCase()}|${projectLocationIdentity(project.location)}`) ?? 0) > 1 && project.createdAt
+                            ? ` · Added ${new Date(project.createdAt).toLocaleString()}`
+                            : ''}
+                        </span>
+                      )}
+                    </span>
+                    {openingProjectId === project.id && <span className="shrink-0 text-[10px] font-medium text-wg-honey">Opening…</span>}
+                    {project.status === 'failed' && <span className="shrink-0 text-[10px] font-medium text-wg-danger">Needs attention</span>}
+                  </button>
+                  <button type="button" onClick={() => setArchiveCandidate(project)} aria-label={`Archive project ${project.name}`} title="Archive project" className="m-1.5 rounded p-2 text-wg-text-muted opacity-0 transition-opacity hover:bg-wg-bg-elevated hover:text-wg-danger focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"><Archive size={14} /></button>
+                </div>
               ))}
             </div>
-          </div>
-        </div>
+          )}
+
+        </section>
       </div>
+      <ProjectArchiveDialog project={archiveCandidate} onClose={() => setArchiveCandidate(undefined)} />
     </div>
   );
 }

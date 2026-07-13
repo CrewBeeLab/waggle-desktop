@@ -24,6 +24,7 @@ npm run typecheck
 npm test
 npm run build
 npm run build:web
+npm run test:bundle
 ```
 
 CI does not run live Control Plane tests. Live model/provider/tool verification is environment-dependent and documented in [`agent-harness-testing.md`](./agent-harness-testing.md#4-live-control-plane-smoke).

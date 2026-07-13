@@ -1,26 +1,29 @@
 import type { RunEvidenceBundle } from '@crewbeelab/waggle-sdk/interactive';
 
-export const countEvidenceItems = (value: unknown, keys: readonly string[]): number => {
-  if (!value || typeof value !== 'object') return 0;
-
-  if (Array.isArray(value)) {
-    return value.reduce((total, item) => total + countEvidenceItems(item, keys), 0);
-  }
-
-  const record = value as Record<string, unknown>;
+export const countEvidenceItems = (value: unknown, keys: readonly string[], maxNodes = 5_000): number => {
+  const targetKeys = new Set(keys.map((key) => key.toLowerCase()));
+  const seen = new WeakSet<object>();
   let count = 0;
+  let visitedNodes = 0;
 
-  for (const [key, child] of Object.entries(record)) {
-    const normalizedKey = key.toLowerCase();
-    const matched = keys.some((candidate) => normalizedKey === candidate.toLowerCase());
-
-    if (matched) {
-      count += Array.isArray(child) ? child.length : child && typeof child === 'object' ? 1 : 0;
+  const visit = (candidate: unknown) => {
+    if (!candidate || typeof candidate !== 'object' || visitedNodes >= maxNodes || seen.has(candidate)) return;
+    visitedNodes += 1;
+    seen.add(candidate);
+    if (Array.isArray(candidate)) {
+      for (const item of candidate) visit(item);
+      return;
     }
+    for (const [key, child] of Object.entries(candidate as Record<string, unknown>)) {
+      if (targetKeys.has(key.toLowerCase())) {
+        count += Array.isArray(child) ? child.length : child && typeof child === 'object' ? 1 : 0;
+      }
+      visit(child);
+      if (visitedNodes >= maxNodes) break;
+    }
+  };
 
-    count += countEvidenceItems(child, keys);
-  }
-
+  visit(value);
   return count;
 };
 

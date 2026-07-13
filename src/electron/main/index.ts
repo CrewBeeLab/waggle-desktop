@@ -4,6 +4,7 @@ import path from 'node:path';
 import { ServerProfileStore } from './server-profile-store';
 import { WaggleModelConfigStore } from './waggle-model-config-store';
 import type { ServerProfile } from '../shared/desktop-api';
+import { normalizeAllowedExternalUrl } from '../../shared/security/external-url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const profileStore = new ServerProfileStore();
@@ -27,7 +28,8 @@ function createWindow() {
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url);
+    const externalUrl = normalizeAllowedExternalUrl(url);
+    if (externalUrl) void shell.openExternal(externalUrl);
     return { action: 'deny' };
   });
 
@@ -39,7 +41,8 @@ function createWindow() {
 
     if (currentUrl && url !== currentUrl && !isDevRendererNavigation) {
       event.preventDefault();
-      void shell.openExternal(url);
+      const externalUrl = normalizeAllowedExternalUrl(url);
+      if (externalUrl) void shell.openExternal(externalUrl);
     }
   });
 
@@ -99,7 +102,11 @@ function registerIpc() {
   ipcMain.handle('waggleConfig:getAuthKey', (_event, providerId: string) => waggleModelConfigStore.getAuthKey(providerId));
 
   ipcMain.handle('dialog:openDirectory', async () => {
-    const result = await dialog.showOpenDialog({ properties: ['openDirectory'] });
+    const result = await dialog.showOpenDialog({
+      title: 'Open folder as Waggle Project',
+      buttonLabel: 'Open Project',
+      properties: ['openDirectory'],
+    });
     return result.canceled ? undefined : result.filePaths[0];
   });
 
@@ -111,7 +118,11 @@ function registerIpc() {
     return result.filePath;
   });
 
-  ipcMain.handle('shell:openExternal', (_event, url: string) => shell.openExternal(url));
+  ipcMain.handle('shell:openExternal', (_event, url: string) => {
+    const externalUrl = normalizeAllowedExternalUrl(url);
+    if (!externalUrl) throw new Error('external_url_not_allowed');
+    return shell.openExternal(externalUrl);
+  });
   ipcMain.handle('shell:openPath', (_event, targetPath: string) => shell.openPath(targetPath));
   ipcMain.handle('notification:show', (_event, title: string, body?: string) => {
     if (Notification.isSupported()) {

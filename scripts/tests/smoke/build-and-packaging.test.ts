@@ -6,7 +6,11 @@ export const verifyBuildAndPackagingSmoke = async () => {
 
   assert.equal(packageJson.dependencies?.['@crewbeelab/waggle-sdk'], '^0.8.12');
   assert.equal(packageJson.scripts?.test, 'tsx scripts/tests/desktop-smoke.ts');
-  assert.equal(packageJson.scripts?.ci, 'npm run typecheck && npm test && npm run build && npm run build:web');
+  assert.equal(packageJson.scripts?.ci, 'npm run typecheck && npm test && npm run test:ui-toolkit && npm run build && npm run build:web && npm run test:bundle');
+  assert.equal(packageJson.scripts?.['test:bundle'], 'node scripts/tests/bundle-budget.mjs');
+  assert.match(packageJson.scripts?.['test:ui-toolkit'] ?? '', /frontend-ui-interaction-testing\/scripts\/test-toolkit\.mjs/);
+  assert.match(packageJson.scripts?.['test:desktop:ui-cases'] ?? '', /run-ui-cases\.mjs --cases tests\/ui\/waggle-desktop\.cases\.json/);
+  assert.match(packageJson.scripts?.['test:desktop:project-picker'] ?? '', /run-ui-cases\.mjs .*--case FE-PRJ-04/);
   assert.equal(packageJson.scripts?.clean, 'node scripts/clean.mjs');
   assert.equal(packageJson.scripts?.typecheck, 'tsc --noEmit');
   assert.equal(packageJson.scripts?.['package:development'], 'npm run build && electron-builder --dir --publish=never');
@@ -37,6 +41,10 @@ export const verifyBuildAndPackagingSmoke = async () => {
   const desktopStartCurrentScript = await readProjectFile('scripts/desktop-start-current.ps1');
   const desktopInstallScript = await readProjectFile('scripts/desktop-install.ps1');
   const desktopBuildInstallScript = await readProjectFile('scripts/desktop-build-install.ps1');
+  const liveUiSendScript = await readProjectFile('scripts/tests/live-ui-send.mjs');
+  const uiTestingSkill = await readProjectFile('.codex/skills/frontend-ui-interaction-testing/SKILL.md');
+  const uiCaseRunner = await readProjectFile('.codex/skills/frontend-ui-interaction-testing/scripts/run-ui-cases.mjs');
+  const uiCases = await readProjectFile('tests/ui/waggle-desktop.cases.json');
   assert.match(desktopBuildScript, /release\/local\/\$Channel/);
   assert.match(desktopBuildScript, /ai\.waggle\.desktop\.development/);
   assert.match(desktopBuildScript, /Waggle Desktop Development/);
@@ -64,6 +72,15 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(desktopBuildInstallScript, /desktop-install\.ps1/);
   assert.match(desktopBuildInstallScript, /waggle-desktop-development/);
   assert.match(desktopBuildInstallScript, /\$Channel -ne 'development'/);
+  assert.match(liveUiSendScript, /tool-calls\/\$\{encodeURIComponent\(toolCallId\)\}/);
+  assert.match(liveUiSendScript, /output\?view=preview/);
+  assert.match(liveUiSendScript, /no governed stdoutPreview/);
+  assert.doesNotMatch(liveUiSendScript, /toolCallsResponse/);
+  assert.doesNotMatch(liveUiSendScript, /toolCall\?\.output\?\.stdout/);
+  assert.match(uiTestingSkill, /keep each project's requirements, selectors, and expected outcomes in a versioned JSON case file/i);
+  assert.match(uiCaseRunner, /Input\.dispatchMouseEvent/);
+  assert.match(uiCaseRunner, /Page\.captureScreenshot/);
+  assert.match(uiCases, /"FE-A11Y-07"/);
 
   const ciWorkflow = await readProjectFile('.github/workflows/ci.yml');
   const developmentWorkflow = await readProjectFile('.github/workflows/package-development.yml');

@@ -6,14 +6,16 @@ import type {
   RunModelRequest,
 } from '@crewbeelab/waggle-sdk/contracts';
 import { create } from 'zustand';
-import { demoServer } from '@/shared/fixtures/demo-workspace';
+import { extractComposerFileReferences } from '@/features/runs/composer-file-references';
 import {
   createRuntimeClient,
   defaultAuthToken,
   forceFixtureMode,
   formatControlPlaneConnectionError,
   normalizeControlPlaneUrl,
+  persistEventPreference,
   persistControlPlaneConnection,
+  readEventPreference,
   readDesktopControlPlaneConnection,
   readStoredControlPlaneUrl,
   resetRuntimeConnectionState,
@@ -27,15 +29,21 @@ import {
   fixtureProjects,
   fixtureSessions,
 } from '@/shared/waggle/runtime-fixtures';
-import type { RuntimeChange, RuntimeCreateSessionRunRequest, WaggleRuntimeState } from '@/shared/waggle/runtime-models';
+import type { RuntimeChange, RuntimeCreateSessionRunRequest, RuntimeProject, RuntimeServer, WaggleDesktopRuntimeClient, WaggleRuntimeState } from '@/shared/waggle/runtime-models';
+import {
+  findExistingLocalProject,
+} from '@/shared/waggle/project-location';
 import {
   artifactToFilePath,
   basenameFromPath,
   capabilityFromBootstrap,
+  collectDiffReferences,
   collectPathCandidates,
   createDesktopSessionId,
   createFileTree,
   extractLatestRunId,
+  extractLatestRunStatus,
+  extractLatestRunUpdatedAt,
   extractPackageList,
   isRunnableAgentPackage,
   isOpenProjectSession,
@@ -43,6 +51,7 @@ import {
   mapConfirmation,
   mapConfirmationToChange,
   mapProject,
+  mapRunDiffFile,
   mapSession,
   resolveAgentPackageIdForSession,
   titleFromFirstUserMessage,
@@ -70,12 +79,55 @@ export type {
 let activeAuthToken = defaultAuthToken;
 let activeDesktopProfileId: string | undefined;
 let skipDesktopConnectionReadOnce = false;
+let runtimeInitializationInFlight: Promise<void> | undefined;
+let projectSessionsRequestVersion = 0;
 
 const initialApiBaseUrl = readStoredControlPlaneUrl();
-const initialClient = createRuntimeClient(initialApiBaseUrl);
+const initialEventPreference = readEventPreference();
+const initialClient = createRuntimeClient(initialApiBaseUrl, defaultAuthToken, initialEventPreference);
 
 const localFilesystemBoundaryMessage =
   'The connected Waggle Control Plane cannot access the selected local folder. Waggle Desktop binds local folders as process_local desktop workspaces, so the Control Plane or Desktop sidecar must run where it can directly access the selected path. It will not substitute a Docker container path such as /tmp or /app. Run a local Desktop sidecar, or mount this folder into the Control Plane container with an explicit host-to-container path mapping and use the container path, then create/open the Project again.';
+
+const changeSourceRank: Record<RuntimeChange['source'], number> = {
+  evidence: 0,
+  tool_call: 1,
+  artifact: 2,
+  confirmation: 3,
+  fixture: 4,
+  diff: 5,
+};
+
+const upsertRuntimeChange = (changes: Map<string, RuntimeChange>, change: RuntimeChange) => {
+  const existing = changes.get(change.path);
+  if (!existing) {
+    changes.set(change.path, change);
+    return;
+  }
+  const primary = changeSourceRank[change.source] >= changeSourceRank[existing.source] ? change : existing;
+  const secondary = primary === change ? existing : change;
+  const diff = primary.diff ?? secondary.diff;
+  const confirmationSummary = change.source === 'confirmation'
+    ? change.summary
+    : existing.source === 'confirmation'
+      ? existing.summary
+      : undefined;
+  changes.set(change.path, {
+    ...secondary,
+    ...primary,
+    status: existing.status === 'pending' || change.status === 'pending' ? 'pending' : primary.status,
+    summary: confirmationSummary ?? primary.summary,
+    ...(diff ? { diff, diffUnavailableReason: undefined } : {}),
+  });
+};
+
+const isLiveConnection = (server: RuntimeServer) => server.mode === 'live' && server.status === 'connected';
+
+const requireLiveConnection = (server: RuntimeServer, operation: string) => {
+  if (!isLiveConnection(server)) {
+    throw new Error(`${operation} requires a live Waggle Control Plane connection.`);
+  }
+};
 
 const parseProjectIdFromCreateResponse = (payload: unknown) => {
   const root = jsonRecord(payload);
@@ -117,12 +169,23 @@ const createProjectViaHttp = async (apiBaseUrl: string, authToken: string, reque
   return projectId;
 };
 
+function errorTextCandidates(error: unknown) {
+  const errorRecord = jsonRecord(error);
+  const responseBody = jsonRecord(errorRecord?.responseBody);
+  return [
+    error instanceof Error ? error.message : typeof error === 'string' ? error : undefined,
+    responseBody?.message,
+    responseBody?.code,
+    responseBody?.error,
+  ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+}
+
 function isLocalFilesystemVisibilityError(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error ?? '');
-  const normalized = message.toLowerCase();
+  const normalized = errorTextCandidates(error).join(' ').toLowerCase();
   return (
     (normalized.includes('enoent') && normalized.includes('stat')) ||
     normalized.includes('no such file or directory') ||
+    normalized.includes('host_path_not_accessible_from_container') ||
     normalized.includes('workspace_shell_requires_local_filesystem') ||
     normalized.includes('workspace_shell_requires_filesystem') ||
     normalized.includes('shell_requires_filesystem')
@@ -130,7 +193,9 @@ function isLocalFilesystemVisibilityError(error: unknown) {
 }
 
 function localFilesystemAccessError(error: unknown, rootPath?: string) {
-  const detail = error instanceof Error ? error.message : String(error ?? 'Unknown filesystem error.');
+  const detail = errorTextCandidates(error).find((value) => value.toLowerCase().includes('host_path_not_accessible_from_container'))
+    ?? errorTextCandidates(error)[0]
+    ?? 'Unknown filesystem error.';
   const pathMessage = rootPath ? ` Selected folder: ${rootPath}.` : '';
   return new Error(`${localFilesystemBoundaryMessage}${pathMessage} Backend detail: ${detail}`);
 }
@@ -138,17 +203,43 @@ function localFilesystemAccessError(error: unknown, rootPath?: string) {
 export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   client: initialClient,
   server: resetRuntimeConnectionState(initialApiBaseUrl),
-  projects: fixtureProjects(),
-  sessions: fixtureSessions(),
-  projectFiles: fixtureProjectFiles(),
-  projectChanges: fixtureProjectChanges(),
-  agentPackages: fixtureAgentPackages(),
-  capabilities: fixtureCapabilities(),
-  pendingActions: fixturePendingActions(),
+  projectsStatus: forceFixtureMode ? 'fixture' : 'idle',
+  projects: forceFixtureMode ? fixtureProjects() : [],
+  sessions: forceFixtureMode ? fixtureSessions() : [],
+  sessionsProjectId: undefined,
+  projectFiles: forceFixtureMode ? fixtureProjectFiles() : { status: 'idle', nodes: [] },
+  projectChanges: forceFixtureMode ? fixtureProjectChanges() : { status: 'idle', changes: [] },
+  agentPackages: forceFixtureMode ? fixtureAgentPackages() : [],
+  capabilities: forceFixtureMode ? fixtureCapabilities() : [],
+  pendingActions: forceFixtureMode ? fixturePendingActions() : [],
+  confirmationDecisionsInFlight: {},
+  activeRunTransport: undefined,
+  eventPreference: initialEventPreference,
+  setActiveRunTransport: (activeRunTransport) => set({ activeRunTransport }),
+  setEventPreference: (eventPreference) => {
+    persistEventPreference(eventPreference);
+    set((state) => ({
+      eventPreference,
+      activeRunTransport: undefined,
+      client: createRuntimeClient(state.server.url, activeAuthToken, eventPreference),
+    }));
+  },
+  updateSessionRunState: (sessionId, update) => set((state) => ({
+    sessions: state.sessions.map((session) => session.id === sessionId ? {
+      ...session,
+      ...update,
+      pendingActions: update.pendingActions ?? session.pendingActions,
+      updatedAt: update.updatedAt ?? session.updatedAt,
+    } : session),
+  })),
 
   initialize: async () => {
+    if (runtimeInitializationInFlight) return runtimeInitializationInFlight;
+    projectSessionsRequestVersion += 1;
+    const initialization = (async () => {
     if (forceFixtureMode) {
       set((state) => ({
+        projectsStatus: 'fixture',
         server: { ...state.server, status: 'degraded', mode: 'fixture', lastError: 'Demo mode forced by VITE_WAGGLE_FIXTURE_MODE=1.' },
       }));
       return;
@@ -160,7 +251,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       activeAuthToken = desktopConnection.authToken;
       activeDesktopProfileId = desktopConnection.profileId;
       set({
-        client: createRuntimeClient(desktopConnection.apiBaseUrl, activeAuthToken),
+        client: createRuntimeClient(desktopConnection.apiBaseUrl, activeAuthToken, get().eventPreference),
         server: resetRuntimeConnectionState(desktopConnection.apiBaseUrl),
       });
     }
@@ -168,7 +259,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     const runtimeClient = get().client;
     const serverUrl = get().server.url;
 
-    set((state) => ({ server: { ...state.server, status: 'connecting', mode: 'live', lastError: undefined } }));
+    set((state) => ({ projectsStatus: 'loading', server: { ...state.server, status: 'connecting', mode: 'live', lastError: undefined } }));
 
     try {
       const bootstrap = await runtimeClient.bootstrap();
@@ -188,16 +279,20 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       }
 
       const projects = await runtimeClient.listProjects();
+      const mappedProjects = projects.projects.map(mapProject);
 
       set({
         bootstrap,
         compatibility,
         doctor,
-        projects: projects.projects.map(mapProject),
+        projectsStatus: projects.projects.length > 0 ? 'ready' : 'empty',
+        projects: mappedProjects,
         sessions: [],
+        sessionsProjectId: undefined,
         projectFiles: { status: 'idle', nodes: [] },
         projectChanges: { status: 'idle', changes: [] },
         pendingActions: [],
+        confirmationDecisionsInFlight: {},
         agentPackages: fixtureAgentPackages(),
         capabilities: capabilityFromBootstrap(bootstrap, compatibility),
         server: {
@@ -211,23 +306,36 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       });
     } catch (error) {
       set({
+        projectsStatus: 'error',
         projects: [],
         sessions: [],
+        sessionsProjectId: undefined,
         projectFiles: { status: 'idle', nodes: [], message: 'Connect to a live Control Plane to load project files.' },
         projectChanges: { status: 'idle', changes: [], message: 'Connect to a live Control Plane to load changes.' },
-        capabilities: fixtureCapabilities(),
+        bootstrap: undefined,
+        compatibility: undefined,
+        doctor: undefined,
+        capabilities: [],
         pendingActions: [],
-        agentPackages: fixtureAgentPackages(),
+        confirmationDecisionsInFlight: {},
+        agentPackages: [],
         server: {
           url: serverUrl,
-          status: 'degraded',
-          mode: 'fixture',
-          version: demoServer.version,
-          protocolVersion: demoServer.protocolVersion,
-          eventStream: 'fixture',
+          status: 'disconnected',
+          mode: 'offline',
+          version: 'unavailable',
+          protocolVersion: 'unavailable',
+          eventStream: 'unavailable',
           lastError: formatControlPlaneConnectionError(error, serverUrl),
         },
       });
+    }
+    })();
+    runtimeInitializationInFlight = initialization;
+    try {
+      await initialization;
+    } finally {
+      if (runtimeInitializationInFlight === initialization) runtimeInitializationInFlight = undefined;
     }
   },
 
@@ -239,15 +347,17 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     if (options?.authToken !== undefined) {
       activeAuthToken = options.authToken.trim();
     }
-
     set({
-      client: createRuntimeClient(normalizedUrl, activeAuthToken),
+      client: createRuntimeClient(normalizedUrl, activeAuthToken, get().eventPreference),
+      projectsStatus: 'loading',
       projects: [],
       sessions: [],
+      sessionsProjectId: undefined,
       projectFiles: { status: 'idle', nodes: [] },
       projectChanges: { status: 'idle', changes: [] },
       agentPackages: fixtureAgentPackages(),
       pendingActions: [],
+      confirmationDecisionsInFlight: {},
       server: resetRuntimeConnectionState(normalizedUrl),
     });
 
@@ -267,8 +377,12 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
 
   createProject: async (options) => {
     const normalizedRootPath = options?.rootPath?.trim();
-    if (get().server.mode === 'fixture') {
-      throw new Error('Project creation requires a live Waggle Control Plane connection.');
+    requireLiveConnection(get().server, 'Project creation');
+
+    if (normalizedRootPath) {
+      const currentProjects = get().projects;
+      const existingProject = findExistingLocalProject(currentProjects, normalizedRootPath);
+      if (existingProject) return existingProject.id;
     }
 
     const request: CreateProjectRequest = {
@@ -320,29 +434,38 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   },
 
   archiveProject: async (projectId) => {
-    if (get().server.mode === 'fixture') {
-      throw new Error('Project archive requires a live Waggle Control Plane connection.');
-    }
+    requireLiveConnection(get().server, 'Project archive');
     await get().client.sdk.projects.archive(projectId);
     await get().refreshProjects();
   },
 
   refreshProjects: async () => {
-    if (get().server.mode === 'fixture') return;
+    const server = get().server;
+    if (server.mode === 'fixture') {
+      set({ projectsStatus: 'fixture' });
+      return;
+    }
+    if (!isLiveConnection(server)) {
+      set({ projectsStatus: 'error', projects: [] });
+      return;
+    }
+
+    set({ projectsStatus: 'loading' });
     try {
-      const projects = await get().client.listProjects();
-      set({ projects: projects.projects.map(mapProject) });
+      const runtimeClient = get().client;
+      const projects = await runtimeClient.listProjects();
+      const mappedProjects = projects.projects.map(mapProject);
+      set({ projectsStatus: projects.projects.length > 0 ? 'ready' : 'empty', projects: mappedProjects });
     } catch (error) {
       set((state) => ({
+        projectsStatus: 'error',
         server: { ...state.server, status: 'degraded', lastError: error instanceof Error ? error.message : 'Unable to refresh projects.' },
       }));
     }
   },
 
   createProjectSession: async (projectId, options) => {
-    if (get().server.mode === 'fixture') {
-      throw new Error('Session creation requires a live Waggle Control Plane connection.');
-    }
+    requireLiveConnection(get().server, 'Session creation');
 
     const agentPackageId = resolveAgentPackageIdForSession(get().agentPackages, options?.agentPackageId);
     if (!agentPackageId) {
@@ -379,17 +502,13 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   },
 
   archiveProjectSession: async (projectId, sessionId) => {
-    if (get().server.mode === 'fixture') {
-      throw new Error('Session archive requires a live Waggle Control Plane connection.');
-    }
+    requireLiveConnection(get().server, 'Session archive');
     await get().client.sdk.projects.archiveSession(projectId, sessionId, { archivedBy: 'desktop:user' });
     await get().refreshProjectSessions(projectId);
   },
 
   updateProjectSessionTitle: async (projectId, sessionId, title) => {
-    if (get().server.mode === 'fixture') {
-      throw new Error('Session rename requires a live Waggle Control Plane connection.');
-    }
+    requireLiveConnection(get().server, 'Session rename');
 
     const normalizedTitle = title.trim();
     if (!normalizedTitle) {
@@ -413,13 +532,23 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   },
 
   refreshProjectSessions: async (projectId) => {
-    if (get().server.mode === 'fixture') {
-      set({ sessions: fixtureSessions() });
+    const requestVersion = ++projectSessionsRequestVersion;
+    const server = get().server;
+    if (server.mode === 'fixture') {
+      set({ sessions: fixtureSessions(), sessionsProjectId: projectId });
+      return;
+    }
+    if (!isLiveConnection(server)) {
+      set({ sessions: [], sessionsProjectId: projectId });
       return;
     }
     if (!projectId) {
-      set({ sessions: [] });
+      set({ sessions: [], sessionsProjectId: undefined });
       return;
+    }
+
+    if (get().sessionsProjectId !== projectId) {
+      set({ sessions: [], sessionsProjectId: projectId });
     }
 
     try {
@@ -429,11 +558,23 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       const sessions = await Promise.all(openSessions.map(async (session) => {
         const runs = await get().client.sdk.sessions.runs(session.sessionId).catch(() => undefined);
         const sessionId = session.sessionId || session.id;
-        return mapSession(session, extractLatestRunId(runs) ?? currentRunIds.get(sessionId), projectId);
+        return mapSession(
+          session,
+          extractLatestRunId(runs) ?? currentRunIds.get(sessionId),
+          projectId,
+          extractLatestRunStatus(runs),
+          extractLatestRunUpdatedAt(runs),
+        );
       }));
+      if (requestVersion !== projectSessionsRequestVersion) return;
       set((state) => {
-        const latestRunIds = new Map(state.sessions.map((session) => [session.id, session.runId]));
+        const latestRunIds = new Map(
+          state.sessionsProjectId === projectId
+            ? state.sessions.map((session) => [session.id, session.runId])
+            : [],
+        );
         return {
+          sessionsProjectId: projectId,
           sessions: sessions.map((session) => ({
             ...session,
             runId: session.runId ?? latestRunIds.get(session.id),
@@ -441,16 +582,23 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         };
       });
     } catch (error) {
+      if (requestVersion !== projectSessionsRequestVersion) return;
       set((state) => ({
         sessions: [],
-        server: { ...state.server, status: 'degraded', lastError: error instanceof Error ? error.message : 'Unable to refresh sessions.' },
+        sessionsProjectId: projectId,
+        server: { ...state.server, lastError: error instanceof Error ? error.message : 'Unable to refresh sessions.' },
       }));
     }
   },
 
   refreshProjectFiles: async (projectId, runId) => {
-    if (get().server.mode === 'fixture') {
-      set({ projectFiles: fixtureProjectFiles() });
+    const server = get().server;
+    if (server.mode === 'fixture') {
+      set({ projectFiles: { ...fixtureProjectFiles(), projectId } });
+      return;
+    }
+    if (!isLiveConnection(server)) {
+      set({ projectFiles: { projectId, status: 'unavailable', nodes: [], message: 'Project files are unavailable while the Control Plane is disconnected.' } });
       return;
     }
     if (!projectId) {
@@ -458,36 +606,40 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       return;
     }
 
-    set({ projectFiles: { status: 'loading', nodes: [] } });
+    set({ projectFiles: { projectId, status: 'loading', nodes: [] } });
     try {
-      await get().client.sdk.projects.filesystem(projectId);
-      const artifacts = await get().client.sdk.projects.artifacts(projectId).catch(() => ({ projectId, artifacts: [] }));
-      const pathRefs = artifacts.artifacts.map(artifactToFilePath);
-
-      if (runId) {
-        const [toolCalls, evidence] = await Promise.all([
-          get().client.sdk.runs.toolCalls(runId).catch(() => undefined),
-          get().client.sdk.runs.evidence(runId).catch(() => undefined),
-        ]);
-        for (const path of collectPathCandidates(toolCalls)) pathRefs.push({ path, status: 'M', source: 'evidence' });
-        for (const path of collectPathCandidates(evidence)) pathRefs.push({ path, status: 'M', source: 'evidence' });
+      const actorRef = get().sessions.find((session) => session.projectId === projectId)?.actorRef ?? 'desktop:user';
+      const entries: Array<{ path: string; name: string; kind: 'file' | 'directory' | 'other'; size?: number; modifiedAt?: string }> = [];
+      let cursor: string | undefined;
+      let truncated = false;
+      for (let page = 0; page < 4; page += 1) {
+        const response = await get().client.sdk.projects.files(projectId, { actorRef, path: '.', depth: 6, limit: 500, cursor });
+        entries.push(...response.entries);
+        cursor = response.nextCursor;
+        truncated = response.truncated;
+        if (!cursor) break;
       }
-
-      const nodes = createFileTree(pathRefs);
+      const nodes = createFileTree(entries.map((entry) => ({ ...entry, source: 'workspace' as const })));
       set({
         projectFiles: nodes.length > 0
-          ? { status: 'ready', nodes }
-          : { status: 'unavailable', nodes: [], message: 'The Control Plane SDK exposes filesystem binding and artifacts, but no public file tree/read endpoint yet. Run artifacts and evidence paths will appear here when available.' },
+          ? { projectId, status: 'ready', nodes, ...(truncated ? { message: `Showing the first ${entries.length} governed workspace entries.` } : {}) }
+          : { projectId, status: 'empty', nodes: [], message: 'This governed workspace has no visible files.' },
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unable to load project files.';
-      set({ projectFiles: { status: message.toLowerCase().includes('denied') ? 'denied' : 'error', nodes: [], message } });
+      const normalized = message.toLowerCase();
+      set({ projectFiles: { projectId, status: normalized.includes('denied') || normalized.includes('secret_redacted') ? 'denied' : normalized.includes('404') || normalized.includes('not_found') ? 'unavailable' : 'error', nodes: [], message } });
     }
   },
 
   refreshProjectChanges: async (projectId, runId) => {
-    if (get().server.mode === 'fixture') {
+    const server = get().server;
+    if (server.mode === 'fixture') {
       set({ projectChanges: fixtureProjectChanges() });
+      return;
+    }
+    if (!isLiveConnection(server)) {
+      set({ projectChanges: { status: 'unavailable', changes: [], message: 'Project changes are unavailable while the Control Plane is disconnected.' } });
       return;
     }
     if (!projectId) {
@@ -500,7 +652,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       const changes = new Map<string, RuntimeChange>();
       const artifacts = await get().client.sdk.projects.artifacts(projectId).catch(() => ({ projectId, artifacts: [] }));
       for (const artifact of artifacts.artifacts) {
-        changes.set(`artifact:${artifact.artifactId}`, {
+        upsertRuntimeChange(changes, {
           id: `artifact:${artifact.artifactId}`,
           path: artifact.path,
           status: 'generated',
@@ -511,21 +663,30 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       }
 
       if (runId) {
-        const [confirmations, toolCalls, evidence] = await Promise.all([
+        const [confirmations, evidence] = await Promise.all([
           get().client.listPendingConfirmations(runId).catch(() => []),
-          get().client.sdk.runs.toolCalls(runId).catch(() => undefined),
           get().client.sdk.runs.evidence(runId).catch(() => undefined),
         ]);
         for (const confirmation of confirmations) {
           const change = mapConfirmationToChange(confirmation);
-          changes.set(`confirmation:${change.id}`, change);
-        }
-        for (const path of collectPathCandidates(toolCalls)) {
-          changes.set(`tool:${path}`, { id: `tool:${path}`, path, status: 'modified', runId, summary: 'Path referenced by run tool calls.', source: 'tool_call' });
+          upsertRuntimeChange(changes, change);
         }
         for (const path of collectPathCandidates(evidence)) {
-          if (!changes.has(`tool:${path}`)) {
-            changes.set(`evidence:${path}`, { id: `evidence:${path}`, path, status: 'unknown', runId, summary: 'Path referenced by run evidence.', source: 'evidence' });
+          upsertRuntimeChange(changes, { id: `evidence:${path}`, path, status: 'unknown', runId, summary: 'Path referenced by run evidence.', source: 'evidence' });
+        }
+
+        const diffReferences = collectDiffReferences([confirmations, evidence]);
+        for (const reference of diffReferences) {
+          const diffSummary = await get().client.sdk.runs.diff(runId, reference.diffId).catch(() => undefined);
+          const summaryReferences = collectDiffReferences([reference, diffSummary]);
+          const paths = Array.from(new Set(summaryReferences.flatMap((item) => item.paths))).slice(0, 100);
+          const summary = summaryReferences.find((item) => item.summary)?.summary ?? reference.summary;
+          const summaryRecord = jsonRecord(diffSummary);
+          const summaryFiles = Array.isArray(summaryRecord?.changedFiles) ? summaryRecord.changedFiles : [];
+          for (const path of paths) {
+            const summaryFile = summaryFiles.find((candidate) => jsonRecord(candidate)?.path === path);
+            const change = mapRunDiffFile(runId, reference.diffId, { file: summaryFile ?? { path } }, path, summary);
+            upsertRuntimeChange(changes, { ...change, diffStatus: 'idle', diffUnavailableReason: undefined });
           }
         }
       }
@@ -541,9 +702,49 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     }
   },
 
+  loadProjectChangeDiff: async (runId, diffId, path) => {
+    if (!isLiveConnection(get().server)) return;
+    const existing = get().projectChanges.changes.find((change) => change.path === path && change.diffId === diffId);
+    if (!existing || existing.diffStatus === 'loading' || existing.diffStatus === 'ready') return;
+    set((state) => ({
+      projectChanges: {
+        ...state.projectChanges,
+        changes: state.projectChanges.changes.map((change) => change.path === path && change.diffId === diffId
+          ? { ...change, diffStatus: 'loading', diffUnavailableReason: undefined }
+          : change),
+      },
+    }));
+    try {
+      const response = await get().client.sdk.runs.diffFile(runId, diffId, path);
+      const loaded = mapRunDiffFile(runId, diffId, response, path, existing.summary);
+      set((state) => ({
+        projectChanges: {
+          ...state.projectChanges,
+          changes: state.projectChanges.changes.map((change) => change.path === path && change.diffId === diffId
+            ? { ...change, ...loaded, status: change.status === 'pending' ? 'pending' : loaded.status }
+            : change),
+        },
+      }));
+    } catch (error) {
+      set((state) => ({
+        projectChanges: {
+          ...state.projectChanges,
+          changes: state.projectChanges.changes.map((change) => change.path === path && change.diffId === diffId
+            ? { ...change, diff: undefined, diffStatus: 'error', diffUnavailableReason: error instanceof Error ? error.message : 'Unable to load governed diff content.' }
+            : change),
+        },
+      }));
+    }
+  },
+
   refreshAgentPackages: async (projectId?: string) => {
-    if (get().server.mode === 'fixture') {
+    const server = get().server;
+    if (server.mode === 'fixture') {
       set({ agentPackages: fixtureAgentPackages() });
+      return;
+    }
+    if (!isLiveConnection(server)) {
+      set({ agentPackages: [] });
       return;
     }
 
@@ -554,13 +755,13 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     } catch (error) {
       set((state) => ({
         agentPackages: [],
-        server: { ...state.server, status: 'degraded', lastError: error instanceof Error ? error.message : 'Unable to refresh AgentPackages.' },
+        server: { ...state.server, lastError: error instanceof Error ? error.message : 'Unable to refresh AgentPackages.' },
       }));
     }
   },
 
   refreshDiagnostics: async () => {
-    if (get().server.mode === 'fixture') return;
+    if (!isLiveConnection(get().server)) return;
     try {
       const runtimeClient = get().client;
       const [bootstrap, compatibility, doctor] = await Promise.all([
@@ -591,8 +792,13 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   },
 
   refreshPendingActions: async (runId?: string) => {
-    if (get().server.mode === 'fixture') {
+    const server = get().server;
+    if (server.mode === 'fixture') {
       set({ pendingActions: fixturePendingActions() });
+      return;
+    }
+    if (!isLiveConnection(server)) {
+      set({ pendingActions: [] });
       return;
     }
 
@@ -610,25 +816,39 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   },
 
   decidePendingAction: async (runId, confirmationId, decision) => {
-    if (get().server.mode === 'fixture') {
-      throw new Error('Demo approval is illustrative. Connect Control Plane to decide confirmations.');
+    requireLiveConnection(get().server, 'Approval decisions');
+    if (get().confirmationDecisionsInFlight[confirmationId]) return;
+    set((state) => ({
+      confirmationDecisionsInFlight: { ...state.confirmationDecisionsInFlight, [confirmationId]: decision },
+    }));
+    try {
+      await get().client.decideConfirmation(runId, confirmationId, {
+        decision,
+        decidedBy: 'desktop:user',
+        reason: decision === 'approve' ? 'Approved once from Waggle Desktop.' : 'Denied from Waggle Desktop.',
+        metadata: { surface: 'waggle-desktop', scope: 'once' },
+      });
+      await get().refreshPendingActions(runId);
+    } finally {
+      set((state) => {
+        const confirmationDecisionsInFlight = { ...state.confirmationDecisionsInFlight };
+        delete confirmationDecisionsInFlight[confirmationId];
+        return { confirmationDecisionsInFlight };
+      });
     }
-    await get().client.decideConfirmation(runId, confirmationId, {
-      decision,
-      decidedBy: 'desktop:user',
-      reason: decision === 'approve' ? 'Approved once from Waggle Desktop.' : 'Denied from Waggle Desktop.',
-      metadata: { surface: 'waggle-desktop', scope: 'once' },
-    });
-    await get().refreshPendingActions(runId);
   },
 
   createWorkbenchRun: async (projectId: string, options) => {
-    if (get().server.mode === 'fixture') {
-      throw new Error('Sending requires a live Waggle Control Plane connection.');
-    }
+    requireLiveConnection(get().server, 'Sending');
 
     const runtimeClient = get().client;
     const taskInput = options?.task?.trim() || 'Continue this Waggle Desktop task.';
+    const knownFilePaths = new Set(
+      get().projectFiles.projectId === projectId
+        ? get().projectFiles.nodes.filter((file) => file.kind === 'file').map((file) => file.path)
+        : [],
+    );
+    const fileReferences = extractComposerFileReferences(taskInput).filter((path) => knownFilePaths.has(path));
     const waggleAuthProviderId = options?.model?.credentialRef?.match(/^\{waggle_auth:([^}]+)\}$/)?.[1] ?? options?.model?.providerId;
     const inlineModelSecret = options?.model?.credentialSource === 'waggle_auth' && waggleAuthProviderId && window.waggleDesktop
       ? await window.waggleDesktop.waggleConfig.getAuthKey(waggleAuthProviderId)
@@ -682,7 +902,13 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
           task: taskInput,
           surface: 'waggle-desktop',
           mode: 'direct',
+          ...(fileReferences.length > 0 ? { fileReferences } : {}),
         },
+        ...(fileReferences.length > 0 ? {
+          contextPatch: {
+            fileReferences: fileReferences.map((path) => ({ path, source: 'waggle_desktop_project_files' })),
+          },
+        } : {}),
         ...(modelRequest ? { modelRequest } : {}),
         runOptions: {
           stream: true,
@@ -710,7 +936,13 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       if (!createdRunId) throw new Error('Control Plane did not return a run id for the created AgentRun.');
       void runtimeClient.sdk.runs.execute(createdRunId).catch(() => undefined);
       set((state) => ({
-        sessions: state.sessions.map((session) => session.id === sessionId ? { ...session, runId: createdRunId } : session),
+        sessions: state.sessions.map((session) => session.id === sessionId ? {
+          ...session,
+          runId: createdRunId,
+          status: 'running',
+          pendingActions: 0,
+          updatedAt: new Date().toISOString(),
+        } : session),
       }));
       void get().refreshProjectSessions(projectId).then(() => {
         set((state) => ({

@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frontend-ui-cases.v1",
+  "title": "Frontend UI interaction case file",
+  "type": "object",
+  "required": ["version", "suite", "cases"],
+  "properties": {
+    "version": { "const": 1 },
+    "suite": { "type": "string", "minLength": 1 },
+    "target": {
+      "type": "object",
+      "properties": {
+        "discoveryUrl": { "type": "string" },
+        "page": {
+          "type": "object",
+          "properties": {
+            "titleIncludes": { "type": "string" },
+            "urlIncludes": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "defaults": {
+      "type": "object",
+      "properties": {
+        "timeoutMs": { "type": "number", "exclusiveMinimum": 0 },
+        "screenshotOnFailure": { "type": "boolean" },
+        "continueOnFailure": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "steps"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "title": { "type": "string", "minLength": 1 },
+          "requirement": { "type": "string" },
+          "risk": { "enum": ["low", "medium", "high", "critical"] },
+          "tags": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+          "timeoutMs": { "type": "number", "exclusiveMinimum": 0 },
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["action"],
+              "properties": {
+                "action": {
+                  "enum": [
+                    "wait", "clearNetworkLog", "reload", "waitForSelector", "waitForText", "click", "input", "press", "scroll",
+                    "assertVisible", "assertHidden", "assertText", "assertNotText", "assertAttribute",
+                    "assertValue", "assertFocus", "assertGeometry", "assertInViewport",
+                    "assertNoHorizontalOverflow", "assertUrl", "assertExpression", "assertNetworkCount", "setViewport",
+                    "resetViewport", "screenshot"
+                  ]
+                },
+                "label": { "type": "string" },
+                "selector": { "type": "string" },
+                "index": { "type": "integer", "minimum": 0 },
+                "state": { "enum": ["visible", "hidden", "attached", "detached"] },
+                "text": { "type": "string" },
+                "value": {},
+                "name": { "type": "string" },
+                "key": { "type": "string" },
+                "code": { "type": "string" },
+                "keyCode": { "type": "number" },
+                "modifiers": { "type": "array", "items": { "enum": ["alt", "control", "meta", "shift"] } },
+                "block": { "enum": ["start", "center", "end", "nearest"] },
+                "inline": { "enum": ["start", "center", "end", "nearest"] },
+                "timeoutMs": { "type": "number", "exclusiveMinimum": 0 },
+                "ms": { "type": "number", "minimum": 0 },
+                "exact": { "type": "boolean" },
+                "absent": { "type": "boolean" },
+                "minWidth": { "type": "number" },
+                "maxWidth": { "type": "number" },
+                "minHeight": { "type": "number" },
+                "maxHeight": { "type": "number" },
+                "tolerance": { "type": "number", "minimum": 0 },
+                "includes": { "type": "string" },
+                "notIncludes": { "type": "string" },
+                "expression": { "type": "string" },
+                "equals": {},
+                "message": { "type": "string" },
+                "urlPattern": { "type": "string" },
+                "method": { "type": "string" },
+                "resourceType": { "type": "string" },
+                "count": { "type": "integer", "minimum": 0 },
+                "minCount": { "type": "integer", "minimum": 0 },
+                "maxCount": { "type": "integer", "minimum": 0 },
+                "ignoreCache": { "type": "boolean" },
+                "width": { "type": "integer", "minimum": 1 },
+                "height": { "type": "integer", "minimum": 1 },
+                "deviceScaleFactor": { "type": "number", "exclusiveMinimum": 0 },
+                "mobile": { "type": "boolean" },
+                "fullPage": { "type": "boolean" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

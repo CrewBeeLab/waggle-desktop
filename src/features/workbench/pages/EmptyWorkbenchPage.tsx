@@ -1,8 +1,9 @@
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowRight, MessageSquarePlus } from 'lucide-react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
 import { ComposerSelectors } from '@/features/runs/components/ComposerSelectors';
+import { WorkbenchComposerInput } from '@/features/runs/components/WorkbenchComposerInput';
 import { RunErrorNoticePanel } from '@/features/runs/components/RunErrorNoticePanel';
 import { createComposerRunOptions, resolveComposerModel } from '@/features/runs/composer-run-request';
 import { describeComposerSendError, type RunErrorNotice } from '@/features/runs/run-error-view-model';
@@ -43,22 +44,22 @@ export function EmptyWorkbenchPage() {
   const draftMode = new URLSearchParams(location.search).get('draft') === '1';
   const sessionId = draftMode ? undefined : routeSessionId ?? (selectedObject.type === 'session' && selectedObject.projectId === projectId ? selectedObject.sessionId : undefined);
   const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel);
-  const isOffline = server.mode === 'fixture' || server.status !== 'connected';
+  const isOffline = server.mode !== 'live' || server.status !== 'connected';
   const canSubmit = (isOffline || Boolean(text.trim())) && !creatingRun;
 
   useEffect(() => {
-    if (projectId && !draftMode && server.mode === 'live') {
+    if (projectId && !draftMode && server.mode === 'live' && server.status === 'connected') {
       void refreshProjectSessions(projectId);
     }
-  }, [draftMode, projectId, refreshProjectSessions, server.mode]);
+  }, [draftMode, projectId, refreshProjectSessions, server.mode, server.status]);
 
   useEffect(() => {
-    if (!projectId || routeSessionId || draftMode || server.mode !== 'live') return;
+    if (!projectId || routeSessionId || draftMode || server.mode !== 'live' || server.status !== 'connected') return;
     const latestSession = latestSessionForProject(sessions, projectId);
     if (latestSession) {
       navigate(`/workbench/${projectId}/session/${latestSession.id}${latestSession.runId ? `?runId=${encodeURIComponent(latestSession.runId)}` : ''}`, { replace: true });
     }
-  }, [draftMode, navigate, projectId, routeSessionId, server.mode, sessions]);
+  }, [draftMode, navigate, projectId, routeSessionId, server.mode, server.status, sessions]);
 
   useEffect(() => {
     if (projectId && routeSessionId) {
@@ -104,34 +105,29 @@ export function EmptyWorkbenchPage() {
     }
   };
 
-  const sendOnEnter = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    void startTask();
-  };
-
   return (
     <div className="flex h-full flex-col bg-wg-bg-app">
       <div className="flex-1 overflow-y-auto px-8 py-12">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-          <header className="flex flex-col items-start text-left mb-2">
-            <h1 className="text-lg font-medium tracking-tight text-wg-text-primary">Waggle Agent Workbench</h1>
+          <header className="mb-2 flex flex-col items-start text-left">
+            <h1 className="text-lg font-medium tracking-tight text-wg-text-primary">New Session</h1>
             <p className="mt-1 text-[13px] text-wg-text-secondary">
-              Analyze {project?.name || 'this project'}, safely run agents, and inspect evidence.
+              What would you like Waggle to work on in {project?.name || 'this project'}?
             </p>
           </header>
 
           <div className="relative w-full rounded-md border border-wg-border-default bg-wg-bg-surface shadow-sm focus-within:border-wg-border-strong focus-within:ring-1 focus-within:ring-wg-border-strong transition-all">
             {error && <RunErrorNoticePanel notice={error} onOpenDiagnostics={() => setDiagnosticsOpen(true)} className="m-2" />}
-            <textarea
+            <WorkbenchComposerInput
               value={text}
-              onChange={(event) => setText(event.target.value)}
-              onKeyDown={sendOnEnter}
+              onValueChange={setText}
+              onSubmit={() => void startTask()}
+              projectId={projectId}
               className="h-[120px] w-full resize-none rounded-t-md border-0 bg-transparent py-3 pl-3 pr-12 text-[13px] text-wg-text-primary focus:outline-none placeholder:text-wg-text-muted"
               placeholder={isOffline ? 'Draft a task. Connect to send it.' : 'Ask Waggle to inspect, edit, test, or explain the code...'}
               disabled={creatingRun}
             />
-            <button type="button" onClick={isOffline ? () => setConnectControlPlaneOpen(true) : () => void startTask()} disabled={!canSubmit} title={isOffline ? 'Connect Control Plane' : modelNeedsConnection ? 'Choose or connect a model' : 'Start task'} className={isOffline ? 'absolute right-3 top-3 rounded-md border border-wg-danger/40 bg-wg-danger/5 px-3 py-1.5 text-[11px] font-medium text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-50' : 'absolute right-3 top-3 rounded-md border border-wg-border-subtle bg-wg-bg-panel p-1.5 text-wg-text-primary transition-colors hover:bg-wg-border-default disabled:cursor-not-allowed disabled:opacity-50 disabled:text-wg-text-muted'}>
+            <button type="button" onClick={isOffline ? () => setConnectControlPlaneOpen(true) : () => void startTask()} disabled={!canSubmit} title={isOffline ? 'Connect Control Plane' : modelNeedsConnection ? 'Choose or connect a model' : 'Start task'} className={isOffline ? 'absolute right-3 top-3 flex h-8 items-center justify-center rounded-md border border-wg-danger/40 bg-wg-danger/5 px-3 text-[11px] font-medium text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-50' : 'absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-md border border-wg-border-subtle bg-wg-bg-panel text-wg-text-primary transition-colors hover:bg-wg-border-default disabled:cursor-not-allowed disabled:opacity-50 disabled:text-wg-text-muted'}>
               {isOffline ? 'Connect' : <ArrowRight size={14} />}
             </button>
             <ComposerSelectors />
@@ -140,7 +136,7 @@ export function EmptyWorkbenchPage() {
           {isOffline && (
             <section className="rounded-md border border-wg-danger/30 bg-wg-danger/5 p-4 text-[13px] text-wg-text-secondary">
               <div className="font-medium text-wg-danger">Waggle Control Plane is not connected.</div>
-              <p className="mt-1 text-[12px] leading-relaxed text-wg-danger/80">Connect before sending tasks. Your draft can stay in the composer while you configure the server.</p>
+              <p className="mt-1 text-[12px] leading-relaxed text-wg-danger">Connect before sending tasks. Your draft can stay in the composer while you configure the server.</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button type="button" onClick={() => setConnectControlPlaneOpen(true)} className="rounded border border-wg-danger/40 bg-wg-danger/10 px-3 py-1.5 text-[11px] font-medium text-wg-danger hover:bg-wg-danger/20 transition-colors">Connect Control Plane</button>
                 <button type="button" onClick={() => setConnectControlPlaneOpen(true)} className="rounded border border-wg-border-subtle px-3 py-1.5 text-[11px] text-wg-text-secondary hover:bg-wg-bg-surface">Edit Server URL</button>
@@ -150,7 +146,7 @@ export function EmptyWorkbenchPage() {
           )}
 
           <section className="mt-2">
-            <h2 className="text-[11px] font-medium uppercase tracking-wider text-wg-text-muted mb-3">Quick Actions</h2>
+            <h2 className="mb-3 text-[11px] font-medium uppercase tracking-wider text-wg-text-muted">Suggested tasks</h2>
             <div className="flex flex-wrap gap-2">
               {quickPrompts.map((prompt) => (
                 <button key={prompt} type="button" onClick={() => setText(prompt)} className="rounded border border-wg-border-subtle bg-wg-bg-panel/40 px-3 py-1.5 text-left text-[12px] text-wg-text-secondary transition-all hover:border-wg-border-default hover:bg-wg-bg-surface hover:text-wg-text-primary">

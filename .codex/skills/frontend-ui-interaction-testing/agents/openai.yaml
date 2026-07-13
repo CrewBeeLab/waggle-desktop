@@ -1,0 +1,4 @@
+interface:
+  display_name: "Frontend UI Interaction Testing"
+  short_description: "Design and execute reusable Chromium UI interaction tests"
+  default_prompt: "Use $frontend-ui-interaction-testing to design and run interaction-focused UI/UX tests for this project."

@@ -50,8 +50,13 @@ Both paths must honor the same runtime configuration contract:
 | `npm run test:desktop:harness` | Builds Electron, starts a mock Control Plane, drives the real renderer via CDP. |
 | `npm run test:frontend:user-flows` | Same Electron/CDP user-operation functional flow, named from the frontend feature matrix. |
 | `npm run test:frontend:matrix` | Verifies every FE-* frontend test case is documented and mapped to executable code or manual/live steps. |
+| `npm run test:ui-toolkit` | Self-tests the reusable project-local UI interaction skill and validates Waggle Desktop's declarative cases. |
+| `npm run test:desktop:ui-cases` | Drives the already-running production Desktop over CDP using `tests/ui/waggle-desktop.cases.json`; writes screenshots and a report under `.local/ui-test-artifacts`. |
+| `npm run test:desktop:project-picker` | Live CDP/Network acceptance for safe Project workspace summaries: one list request, zero filesystem-detail fanout, labels/paths visible. |
+| `npm run test:desktop:settings` | Live CDP/visual acceptance for bounded, scrollable Desktop Settings at the minimum supported viewport. |
 | `node scripts/tests/live-ui-send.mjs` | Sends a real UI message through a live Control Plane and verifies SSE deltas. |
-| `npm run ci` | CI parity: typecheck, smoke tests, Electron build, web build. |
+| `npm run test:bundle` | Verifies lazy route/vendor chunks and renderer entry/Run Console size budgets after builds. |
+| `npm run ci` | CI parity: typecheck, smoke tests, Electron build, web build, bundle budgets. |
 | `npm run desktop:build-install` | Development-channel package/install validation. Does not replace `desktop:start:current` for day-to-day source verification. |
 
 ## Maintenance rule

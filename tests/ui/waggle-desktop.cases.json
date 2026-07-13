@@ -1,0 +1,213 @@
+{
+  "$schema": "../../.codex/skills/frontend-ui-interaction-testing/references/ui-case.schema.json",
+  "version": 1,
+  "suite": "Waggle Desktop interaction acceptance",
+  "target": {
+    "discoveryUrl": "http://127.0.0.1:19224/json",
+    "page": {
+      "titleIncludes": "Waggle Desktop"
+    }
+  },
+  "defaults": {
+    "timeoutMs": 10000,
+    "screenshotOnFailure": true,
+    "continueOnFailure": false
+  },
+  "cases": [
+    {
+      "id": "FE-A11Y-07",
+      "title": "High-frequency Workbench controls remain easy to target",
+      "requirement": "Task navigation, search, selectors, and send/stop actions expose stable 28-32px targets without horizontal overflow.",
+      "risk": "high",
+      "tags": ["accessibility", "workbench", "composer"],
+      "steps": [
+        { "action": "assertUrl", "includes": "#/workbench/", "label": "Require a restored Workbench" },
+        { "action": "click", "selector": "nav[aria-label=\"Workbench activities\"] button[aria-label=\"Sessions\"]", "label": "Open Sessions" },
+        { "action": "waitForSelector", "selector": "input[aria-label=\"Search sessions\"]", "label": "Wait for Session search" },
+        { "action": "assertGeometry", "selector": "a[title=\"Open start window\"]", "minWidth": 32, "minHeight": 32, "label": "Measure Start navigation" },
+        { "action": "assertGeometry", "selector": "input[aria-label=\"Search sessions\"]", "minWidth": 32, "minHeight": 32, "label": "Measure Session search" },
+        { "action": "assertGeometry", "selector": "button[aria-label=\"Agent package\"]", "minWidth": 28, "minHeight": 28, "label": "Measure Agent selector" },
+        { "action": "assertGeometry", "selector": "button[aria-label=\"Choose model\"]", "minWidth": 28, "minHeight": 28, "label": "Measure Model selector" },
+        { "action": "assertGeometry", "selector": "button[aria-label=\"Reasoning effort\"]", "minWidth": 28, "minHeight": 28, "label": "Measure Reasoning selector" },
+        { "action": "assertGeometry", "selector": "button[title=\"Stop current response\"], button[title=\"Send message\"], button[title=\"Start task\"]", "minWidth": 32, "minHeight": 32, "label": "Measure Composer action" },
+        { "action": "input", "selector": "input[aria-label=\"Search sessions\"]", "value": "__waggle_ui_test_no_match__", "label": "Enter a no-result Session query" },
+        { "action": "assertVisible", "selector": "button[aria-label=\"Clear search\"]", "label": "Expose search clearing" },
+        { "action": "assertGeometry", "selector": "button[aria-label=\"Clear search\"]", "minWidth": 28, "minHeight": 28, "label": "Measure search clearing" },
+        { "action": "assertText", "text": "No sessions match your search.", "label": "Explain the empty result" },
+        { "action": "screenshot", "name": "session-search-empty", "label": "Capture empty search feedback" },
+        { "action": "click", "selector": "button[aria-label=\"Clear search\"]", "label": "Clear Session search" },
+        { "action": "assertValue", "selector": "input[aria-label=\"Search sessions\"]", "value": "", "label": "Verify search reset" },
+        { "action": "assertNoHorizontalOverflow", "label": "Reject document overflow" },
+        { "action": "screenshot", "name": "workbench-task-targets", "label": "Capture normal Workbench" }
+      ]
+    },
+    {
+      "id": "FE-VIS-01",
+      "title": "Command Palette is searchable and restores focus",
+      "requirement": "A discoverable command entry supports keyboard-safe search, dismissal, and focus restoration.",
+      "risk": "medium",
+      "tags": ["navigation", "keyboard", "focus"],
+      "steps": [
+        { "action": "click", "selector": "button[aria-label=\"Open command palette\"]", "label": "Open Command Palette" },
+        { "action": "waitForSelector", "selector": "input[aria-label=\"Search commands\"]", "label": "Wait for command search" },
+        { "action": "assertFocus", "selector": "input[aria-label=\"Search commands\"]", "label": "Verify initial focus" },
+        { "action": "input", "selector": "input[aria-label=\"Search commands\"]", "value": "settings", "label": "Search commands" },
+        { "action": "assertText", "selector": "[role=\"dialog\"]", "text": "Open Settings", "label": "Find Settings command" },
+        { "action": "assertInViewport", "selector": "[role=\"dialog\"]", "label": "Keep palette in viewport" },
+        { "action": "screenshot", "name": "command-palette-search", "label": "Capture command search" },
+        { "action": "press", "selector": "input[aria-label=\"Search commands\"]", "key": "Escape", "label": "Dismiss Command Palette" },
+        { "action": "assertHidden", "selector": "input[aria-label=\"Search commands\"]", "label": "Verify palette dismissal" },
+        { "action": "assertFocus", "selector": "button[aria-label=\"Open command palette\"]", "label": "Restore command trigger focus" }
+      ]
+    },
+    {
+      "id": "FE-RUN-12",
+      "title": "Model picker remains visible, searchable, and focus-safe",
+      "requirement": "Composer option menus open above the bottom Composer, expose empty feedback, and consume Escape without affecting the Run.",
+      "risk": "high",
+      "tags": ["composer", "model", "keyboard", "focus"],
+      "steps": [
+        { "action": "click", "selector": "button[aria-label=\"Choose model\"]", "label": "Open Model picker" },
+        { "action": "waitForSelector", "selector": "[role=\"dialog\"][aria-label=\"Choose model\"]", "label": "Wait for Model picker" },
+        { "action": "assertInViewport", "selector": "[role=\"dialog\"][aria-label=\"Choose model\"]", "label": "Keep Model picker in viewport" },
+        { "action": "wait", "ms": 100, "label": "Allow focus restoration frame" },
+        { "action": "assertFocus", "selector": "input[aria-label=\"Search models\"]", "label": "Focus model search" },
+        { "action": "input", "selector": "input[aria-label=\"Search models\"]", "value": "__missing_model__", "label": "Enter a no-result Model query" },
+        { "action": "assertText", "selector": "[role=\"dialog\"][aria-label=\"Choose model\"]", "text": "No models match", "label": "Explain missing Models" },
+        { "action": "screenshot", "name": "model-picker-empty", "label": "Capture Model empty state" },
+        { "action": "press", "selector": "input[aria-label=\"Search models\"]", "key": "Escape", "label": "Dismiss Model picker" },
+        { "action": "assertHidden", "selector": "[role=\"dialog\"][aria-label=\"Choose model\"]", "label": "Verify Model picker dismissal" },
+        { "action": "assertFocus", "selector": "button[aria-label=\"Choose model\"]", "label": "Restore Model trigger focus" }
+      ]
+    },
+    {
+      "id": "FE-VIS-07",
+      "title": "Compact Workbench preserves context and avoids overflow",
+      "requirement": "At the minimum supported content viewport, command chrome compacts while task controls remain reachable.",
+      "risk": "high",
+      "tags": ["responsive", "layout", "workbench"],
+      "steps": [
+        { "action": "setViewport", "width": 1027, "height": 638, "label": "Enter minimum viewport" },
+        { "action": "wait", "ms": 200, "label": "Settle responsive layout" },
+        { "action": "assertGeometry", "selector": "button[aria-label=\"Open command palette\"]", "minWidth": 28, "maxWidth": 40, "minHeight": 28, "label": "Compact command entry" },
+        { "action": "assertVisible", "selector": "a[href=\"#/start\"] span.truncate", "label": "Preserve Project context" },
+        { "action": "assertNoHorizontalOverflow", "label": "Reject compact overflow" },
+        { "action": "screenshot", "name": "compact-workbench", "label": "Capture compact layout" },
+        { "action": "resetViewport", "label": "Restore window viewport" },
+        { "action": "wait", "ms": 150, "label": "Settle restored layout" },
+        { "action": "assertNoHorizontalOverflow", "label": "Reject restored overflow" }
+      ]
+    },
+    {
+      "id": "FE-PRJ-04",
+      "title": "Project picker uses safe list summaries without filesystem fanout",
+      "requirement": "One public Project-list request renders local, managed, and Product workspace identity without one filesystem-detail request per Project.",
+      "risk": "high",
+      "tags": ["projects", "network", "performance", "privacy"],
+      "timeoutMs": 20000,
+      "steps": [
+        { "action": "clearNetworkLog", "label": "Start a clean network observation" },
+        { "action": "reload", "label": "Reload the production renderer" },
+        { "action": "waitForText", "text": "Connected", "label": "Restore the Control Plane connection" },
+        { "action": "click", "selector": "a[title=\"Open start window\"]", "label": "Open the Project picker" },
+        { "action": "waitForText", "text": "Recent Projects", "label": "Wait for Project summaries" },
+        { "action": "wait", "ms": 750, "label": "Allow list traffic to settle" },
+        { "action": "assertNetworkCount", "urlPattern": "^/waggle/v1/projects$", "method": "GET", "count": 1, "label": "Use one Project-list request" },
+        { "action": "assertNetworkCount", "urlPattern": "^/waggle/v1/projects/[^/]+/filesystem$", "method": "GET", "count": 0, "label": "Reject filesystem-detail fanout" },
+        { "action": "input", "selector": "input[aria-label=\"Search projects\"]", "value": "E:\\1-CrewBeeLab\\Waggle\\waggle", "label": "Search the complete Project collection for a local path" },
+        { "action": "assertText", "text": "E:\\1-CrewBeeLab\\Waggle\\waggle", "label": "Show a Direct local-folder path" },
+        { "action": "assertExpression", "expression": "Array.from(document.querySelectorAll('button[aria-label=\\\"Open project waggle\\\"]')).filter((element) => element.getBoundingClientRect().height > 0 && element.innerText.includes('Added')).length >= 2", "message": "Same-name Projects with the same safe path need an Added timestamp to remain distinguishable.", "label": "Distinguish duplicate local Projects" },
+        { "action": "input", "selector": "input[aria-label=\"Search projects\"]", "value": "Managed workspace", "label": "Search the complete Project collection for managed workspaces" },
+        { "action": "assertText", "text": "Managed workspace", "label": "Label managed workspaces" },
+        { "action": "input", "selector": "input[aria-label=\"Search projects\"]", "value": "Product workspace", "label": "Search the complete Project collection for Product workspaces" },
+        { "action": "assertText", "text": "Product workspace", "label": "Label Product workspaces without a host path" },
+        { "action": "input", "selector": "input[aria-label=\"Search projects\"]", "value": "", "label": "Restore the recent Project view" },
+        { "action": "assertNoHorizontalOverflow", "selector": "[data-testid=\"gateway-scroll-container\"]", "label": "Keep Project summaries bounded" },
+        { "action": "screenshot", "name": "project-picker-workspace-summaries", "label": "Capture the Project picker evidence" }
+      ]
+    },
+    {
+      "id": "FE-PRJ-05",
+      "title": "Recent Projects use progressive disclosure without weakening search",
+      "requirement": "The Project picker starts with ten recent rows, exposes the full collection on demand, and searches every Project while preserving semantic expanded state.",
+      "risk": "medium",
+      "tags": ["projects", "ux", "progressive-disclosure", "accessibility"],
+      "steps": [
+        { "action": "assertExpression", "expression": "Array.from(document.querySelectorAll('button[aria-label^=\\\"Open project \\\"]')).filter((element) => element.getBoundingClientRect().height > 0).length === 10", "message": "The default Project picker should render exactly ten recent Project rows.", "label": "Limit the default recent list" },
+        { "action": "assertExpression", "expression": "/^10 of \\d+$/.test(document.querySelector('#recent-projects-title + span')?.textContent?.trim() ?? '')", "message": "The Project count should make progressive disclosure explicit.", "label": "Explain the visible Project count" },
+        { "action": "assertVisible", "selector": "button[aria-controls=\"recent-project-list\"]", "label": "Expose the full-list control" },
+        { "action": "assertAttribute", "selector": "button[aria-controls=\"recent-project-list\"]", "name": "aria-expanded", "value": "false", "label": "Publish the collapsed semantic state" },
+        { "action": "assertGeometry", "selector": "button[aria-controls=\"recent-project-list\"]", "minHeight": 32, "label": "Keep the disclosure target usable" },
+        { "action": "screenshot", "name": "project-picker-recent-default", "label": "Capture the low-noise default" },
+        { "action": "click", "selector": "button[aria-controls=\"recent-project-list\"]", "label": "Show every Project" },
+        { "action": "assertAttribute", "selector": "button[aria-controls=\"recent-project-list\"]", "name": "aria-expanded", "value": "true", "label": "Publish the expanded semantic state" },
+        { "action": "assertExpression", "expression": "(() => { const visible = Array.from(document.querySelectorAll('button[aria-label^=\\\"Open project \\\"]')).filter((element) => element.getBoundingClientRect().height > 0).length; const count = Number(document.querySelector('#recent-projects-title + span')?.textContent?.trim()); return visible > 10 && count === visible; })()", "message": "Expanding should render the complete collection and synchronize the count.", "label": "Render the complete Project collection" },
+        { "action": "screenshot", "name": "project-picker-expanded", "label": "Capture the expanded collection" },
+        { "action": "click", "selector": "button[aria-label=\"Show recent projects only\"]", "label": "Return to recent Projects" },
+        { "action": "assertAttribute", "selector": "button[aria-controls=\"recent-project-list\"]", "name": "aria-expanded", "value": "false", "label": "Restore the collapsed semantic state" },
+        { "action": "input", "selector": "input[aria-label=\"Search projects\"]", "value": "Product workspace", "label": "Search beyond the recent subset" },
+        { "action": "waitForText", "text": "Product workspace", "selector": "#recent-project-list", "label": "Wait for the deferred full-collection search" },
+        { "action": "assertExpression", "expression": "(() => { const rows = Array.from(document.querySelectorAll('button[aria-label^=\\\"Open project \\\"]')).filter((element) => element.getBoundingClientRect().height > 0); return rows.length > 0 && rows.every((element) => element.innerText.includes('Product workspace')); })()", "message": "Search should use the full Project collection rather than the ten rendered recent rows.", "label": "Search the complete Project collection" },
+        { "action": "assertHidden", "selector": "button[aria-controls=\"recent-project-list\"]", "label": "Avoid a redundant disclosure control during search" },
+        { "action": "input", "selector": "input[aria-label=\"Search projects\"]", "value": "", "label": "Clear the Project search" },
+        { "action": "assertVisible", "selector": "button[aria-controls=\"recent-project-list\"]", "label": "Wait for the recent-list disclosure control to return" },
+        { "action": "assertExpression", "expression": "Array.from(document.querySelectorAll('button[aria-label^=\\\"Open project \\\"]')).filter((element) => element.getBoundingClientRect().height > 0).length === 10", "message": "Clearing search should restore the low-noise recent list.", "label": "Restore the default recent list" },
+        { "action": "assertNoHorizontalOverflow", "selector": "[data-testid=\"gateway-scroll-container\"]", "label": "Keep both list densities bounded" }
+      ]
+    },
+    {
+      "id": "FE-SET-09",
+      "title": "Desktop Settings remain scannable at the minimum viewport",
+      "requirement": "Connection, live updates, models, developer controls, and recovery actions remain reachable in one bounded scrolling surface without horizontal overflow.",
+      "risk": "high",
+      "tags": ["settings", "responsive", "scroll", "visual"],
+      "steps": [
+        { "action": "click", "selector": "button[aria-label=\"Open command palette\"]", "label": "Open Command Palette" },
+        { "action": "input", "selector": "input[aria-label=\"Search commands\"]", "value": "models providers configuration", "label": "Find Desktop Settings" },
+        { "action": "assertText", "selector": "[role=\"dialog\"]", "text": "Open Settings", "label": "Resolve the Settings command" },
+        { "action": "press", "selector": "input[aria-label=\"Search commands\"]", "key": "Enter", "label": "Open Desktop Settings" },
+        { "action": "waitForSelector", "selector": "[data-settings-page]", "label": "Wait for Settings" },
+        { "action": "assertUrl", "includes": "#/settings", "label": "Use the Settings route" },
+        { "action": "scroll", "selector": "[data-settings-page] header", "block": "start", "label": "Start from primary Settings" },
+        { "action": "assertVisible", "selector": "#settings-server-url", "label": "Keep the server profile reachable" },
+        { "action": "assertVisible", "selector": "#settings-bearer-token", "label": "Keep secure token editing reachable" },
+        { "action": "assertText", "text": "Automatic works best for most networks.", "label": "Explain the default live-update choice" },
+        { "action": "setViewport", "width": 1027, "height": 638, "label": "Enter the minimum viewport" },
+        { "action": "assertNoHorizontalOverflow", "selector": "[data-settings-page]", "label": "Reject Settings overflow" },
+        { "action": "screenshot", "name": "settings-compact-top", "label": "Capture primary Settings" },
+        { "action": "scroll", "selector": "#settings-troubleshooting-title", "block": "center", "label": "Reach recovery actions" },
+        { "action": "assertInViewport", "selector": "#settings-troubleshooting-title", "label": "Keep troubleshooting visible" },
+        { "action": "assertNoHorizontalOverflow", "selector": "[data-settings-page]", "label": "Keep lower Settings bounded" },
+        { "action": "screenshot", "name": "settings-compact-bottom", "label": "Capture recovery Settings" },
+        { "action": "resetViewport", "label": "Restore the window viewport" },
+        { "action": "scroll", "selector": "[data-settings-page] header", "block": "start", "label": "Restore the Settings start" }
+      ]
+    },
+    {
+      "id": "FE-SES-12",
+      "title": "New Session opens a clean draft without creating empty history",
+      "requirement": "Starting a fresh conversation is an immediate local navigation; the persistent Session is created only when the first task is submitted.",
+      "risk": "high",
+      "tags": ["sessions", "composer", "network", "low-noise"],
+      "steps": [
+        { "action": "click", "selector": "a[title=\"Open start window\"]", "label": "Open the Project picker" },
+        { "action": "waitForSelector", "selector": "button[aria-label^=\"Open project \"]", "label": "Wait for a Project" },
+        { "action": "click", "selector": "button[aria-label^=\"Open project \"]", "index": 0, "label": "Enter a Project Workbench" },
+        { "action": "waitForSelector", "selector": "textarea", "label": "Wait for the current Session composer" },
+        { "action": "clearNetworkLog", "label": "Start a clean Session request observation" },
+        { "action": "click", "selector": "button[aria-label=\"Open command palette\"]", "label": "Open Command Palette" },
+        { "action": "input", "selector": "input[aria-label=\"Search commands\"]", "value": "new session", "label": "Find New Session" },
+        { "action": "assertText", "selector": "[role=\"dialog\"]", "text": "New Session", "label": "Resolve the Session command" },
+        { "action": "press", "selector": "input[aria-label=\"Search commands\"]", "key": "Enter", "label": "Open the draft" },
+        { "action": "waitForText", "text": "What would you like Waggle to work on", "label": "Wait for the empty Workbench" },
+        { "action": "assertUrl", "includes": "?draft=1", "notIncludes": "/session/", "label": "Use an explicit non-persistent draft route" },
+        { "action": "assertExpression", "expression": "document.querySelector('button[title=\"Switch session\"]')?.innerText.trim() === 'New Session'", "message": "The draft breadcrumb must not inherit the previous Session title.", "label": "Name the draft truthfully" },
+        { "action": "assertNetworkCount", "urlPattern": "/sessions", "method": "POST", "count": 0, "label": "Avoid creating an empty Session" },
+        { "action": "assertExpression", "expression": "document.querySelectorAll('textarea').length === 1 && document.querySelector('textarea')?.value === ''", "message": "New Session should expose exactly one empty task composer.", "label": "Keep one clear primary input" },
+        { "action": "assertVisible", "selector": "button[title=\"Start task\"]", "label": "Expose one primary task action" },
+        { "action": "assertNoHorizontalOverflow", "label": "Keep the draft Workbench bounded" },
+        { "action": "screenshot", "name": "new-session-clean-draft", "label": "Capture the low-noise new Session state" }
+      ]
+    }
+  ]
+}

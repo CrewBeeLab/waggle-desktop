@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
-import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
+import type { ClientRunEvent, RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { buildActivities, buildLiveMessages } from '../../../src/features/runs/components/ChatStream.tsx';
 import { StableMarkdown } from '../../../src/features/runs/components/StableMarkdown.tsx';
+import { LiveRunEventBuffer, reduceRunViewStateWithoutHistory } from '../../../src/features/runs/live-run-event-buffer.ts';
+import {
+  composerMentionQuery,
+  extractComposerFileReferences,
+  formatComposerFileReference,
+  insertComposerFileReference,
+} from '../../../src/features/runs/composer-file-references.ts';
 import { AssistantTextStreamBuffer, buildTimelineSegments } from '../../../src/features/runs/timeline-segments.ts';
 import { describeComposerSendError, describeLiveRunError } from '../../../src/features/runs/run-error-view-model.ts';
-import { deriveRunLoopSummary } from '../../../src/features/runs/run-view-model.ts';
+import { deriveRunLoopSummary, hasAssistantMessageEvents } from '../../../src/features/runs/run-view-model.ts';
 import { readProjectFile } from '../helpers/project.ts';
 
 const verifyMarkdownGfmRenderingSmoke = () => {
@@ -17,13 +24,101 @@ const verifyMarkdownGfmRenderingSmoke = () => {
     '| `workspace.read` | Available |',
     '',
     '~~obsolete~~',
+    '',
+    '```ts',
+    'const copied = true;',
+    '```',
+    '',
+    '[Waggle docs](https://example.com/waggle) [unsafe file](file:///C:/secret.txt)',
   ].join('\n');
   const html = renderToStaticMarkup(createElement(StableMarkdown, { text: markdown }));
+  assert.match(html, /data-markdown-table-scroll="true"/);
   assert.match(html, /<table/);
   assert.match(html, /<th[^>]*>Tool<\/th>/);
   assert.match(html, /<code[^>]*>shell\.exec<\/code>/);
   assert.match(html, /<strong[^>]*>Denied<\/strong>/);
   assert.match(html, /<del[^>]*>obsolete<\/del>/);
+  assert.match(html, /data-code-block-copy/);
+  assert.match(html, /aria-label="Copy code"/);
+  assert.match(html, /href="https:\/\/example\.com\/waggle"/);
+  assert.match(html, /target="_blank"/);
+  assert.match(html, /rel="noreferrer noopener"/);
+  assert.doesNotMatch(html, /href="file:/);
+  assert.match(html, /Unsupported external link/);
+};
+
+const verifyDuplicateToolEventsPreserveRichOutputSmoke = () => {
+  const toolCallId = 'call_shell_rich_output';
+  const events = [
+    {
+      kind: 'run_event', id: 'tool_rich', runId: 'run_shell_rich', sessionId: 'session_shell_rich', sequence: 10, type: 'tool.call.completed', timestamp: '2026-07-13T00:00:00.000Z', visibility: 'product',
+      payload: { toolCallId, toolName: 'shell.exec', publicView: { toolCallId, toolName: 'shell.exec', displayName: 'Run command', title: 'Run command · printf WAGGLE_SHELL_OK', summary: '$ printf WAGGLE_SHELL_OK', target: 'printf WAGGLE_SHELL_OK', status: 'succeeded', effect: 'execute', riskLevel: 'medium', outputPreview: { kind: 'terminal', stdoutPreview: 'WAGGLE_SHELL_OK', stderrPreview: '', exitCode: 0, truncated: false } } },
+    },
+    {
+      kind: 'run_event', id: 'tool_poor', runId: 'run_shell_rich', sessionId: 'session_shell_rich', sequence: 11, type: 'tool.call.completed', timestamp: '2026-07-13T00:00:00.001Z', visibility: 'product',
+      payload: { toolCallId, toolName: 'shell.exec', publicView: { toolCallId, toolName: 'shell.exec', displayName: 'Run command', title: 'Run command', summary: 'Run command', status: 'succeeded', effect: 'execute', riskLevel: 'medium', actions: [{ type: 'copy_command' }] } },
+    },
+  ] as unknown as RunViewState['events'];
+  const segment = buildTimelineSegments(events, [], false, false).find((item) => item.type === 'tool_call');
+  assert.equal(segment?.type, 'tool_call');
+  if (segment?.type !== 'tool_call') return;
+  assert.match(segment.title, /printf WAGGLE_SHELL_OK/);
+  assert.match(segment.outputPreview?.content ?? '', /exit 0/);
+  assert.match(segment.outputPreview?.content ?? '', /stdout:\nWAGGLE_SHELL_OK/);
+};
+
+const verifyRepeatedToolLifecycleSnapshotsStayIdempotentSmoke = () => {
+  const toolCallId = 'call_shell_snapshot';
+  const inputPreview = { kind: 'terminal', label: 'Command', content: 'echo SNAPSHOT_ONCE', truncated: false };
+  const publicView = (status: 'running' | 'succeeded') => ({
+    toolCallId,
+    toolName: 'shell.exec',
+    displayName: 'Run command',
+    title: 'Run command',
+    summary: 'Run command',
+    status,
+    effect: 'execute',
+    riskLevel: 'medium',
+    inputPreview,
+    ...(status === 'succeeded' ? { outputPreview: { kind: 'terminal', label: 'Exit 0', stdoutPreview: 'SNAPSHOT_ONCE\n', stderrPreview: '', exitCode: 0, truncated: false } } : {}),
+  });
+  const events = [
+    {
+      kind: 'run_event', id: 'tool_snapshot_started', runId: 'run_shell_snapshot', sessionId: 'session_shell_snapshot', sequence: 1, type: 'tool.call.started', timestamp: '2026-07-13T00:00:00.000Z', visibility: 'product',
+      correlation: { toolCallId }, payload: { toolCallId, publicView: publicView('running') },
+    },
+    {
+      kind: 'run_event', id: 'tool_snapshot_completed', runId: 'run_shell_snapshot', sessionId: 'session_shell_snapshot', sequence: 2, type: 'tool.call.completed', timestamp: '2026-07-13T00:00:00.001Z', visibility: 'product',
+      correlation: { toolCallId }, payload: { toolCallId, publicView: publicView('succeeded') },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const tool = buildTimelineSegments(events, [], false, false).find((segment) => segment.type === 'tool_call');
+  assert.equal(tool?.type, 'tool_call');
+  if (tool?.type !== 'tool_call') return;
+  assert.equal(tool.target, 'echo SNAPSHOT_ONCE');
+  assert.equal(tool.inputPreview?.content, 'echo SNAPSHOT_ONCE');
+  assert.equal(tool.outputPreview?.content?.match(/SNAPSHOT_ONCE/g)?.length, 1);
+};
+
+const verifyComposerFileReferencesSmoke = () => {
+  const text = 'Review @src/auth.ts and @"docs/My Guide.md" with @src\\auth.ts';
+  assert.deepEqual(extractComposerFileReferences(text), ['src/auth.ts', 'docs/My Guide.md']);
+  assert.equal(formatComposerFileReference('src/auth.ts'), '@src/auth.ts');
+  assert.equal(formatComposerFileReference('docs/My Guide.md'), '@"docs/My Guide.md"');
+
+  const value = 'Review @auth before editing.';
+  const cursor = 'Review @auth'.length;
+  const mention = composerMentionQuery(value, cursor);
+  assert.deepEqual(mention, { start: 7, end: cursor, query: 'auth' });
+  assert.deepEqual(
+    insertComposerFileReference(value, mention!, 'src/middleware/auth.ts'),
+    {
+      value: 'Review @src/middleware/auth.ts before editing.',
+      cursor: 'Review @src/middleware/auth.ts'.length,
+    },
+  );
+  assert.equal(composerMentionQuery('mail@example.com', 'mail@example.com'.length), null);
 };
 
 const verifyMessageDeltaStreamingSmoke = () => {
@@ -78,6 +173,77 @@ const verifyMessageDeltaStreamingSmoke = () => {
   assert.equal(thinkingSegment?.streaming, false);
   assert.equal(answerSegment?.text, 'Hello, world');
   assert.doesNotMatch(answerSegment?.text ?? '', /private reasoning/);
+};
+
+const verifySlimSparsePublicTimelineSmoke = () => {
+  const messageId = 'message_slim_sparse';
+  const thinkingPartId = 'part_slim_thinking';
+  const answerPartId = 'part_slim_answer';
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_slim_thinking_1',
+      runId: 'run_slim_sparse',
+      sequence: 2,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.001Z',
+      payload: { messageId, messagePartId: thinkingPartId, kind: 'thinking', delta: 'Inspecting', renderHint: 'plain_streaming' },
+      raw: { visibility: 'product', correlation: { messageId, messagePartId: thinkingPartId } },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_slim_thinking_2',
+      runId: 'run_slim_sparse',
+      sequence: 5,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.002Z',
+      payload: { messageId, messagePartId: thinkingPartId, kind: 'thinking', delta: ' files', renderHint: 'plain_streaming' },
+      raw: { visibility: 'product', correlation: { messageId, messagePartId: thinkingPartId } },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_slim_answer_1',
+      runId: 'run_slim_sparse',
+      sequence: 9,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.003Z',
+      payload: { messageId, messagePartId: answerPartId, kind: 'text', delta: 'Done', renderHint: 'plain_streaming' },
+      raw: { visibility: 'product', correlation: { messageId, messagePartId: answerPartId } },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_slim_answer_2',
+      runId: 'run_slim_sparse',
+      sequence: 12,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.004Z',
+      payload: { messageId, messagePartId: answerPartId, kind: 'text', delta: '.', renderHint: 'plain_streaming' },
+      raw: { visibility: 'product', correlation: { messageId, messagePartId: answerPartId } },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_slim_answer_completed',
+      runId: 'run_slim_sparse',
+      sequence: 15,
+      type: 'message.completed',
+      timestamp: '2026-01-01T00:00:00.005Z',
+      payload: { messageId, messagePartId: answerPartId, kind: 'text', finalText: 'Done.', status: 'completed', renderHint: 'markdown' },
+      raw: { visibility: 'product', correlation: { messageId, messagePartId: answerPartId } },
+    },
+  ] as unknown as RunViewState['events'];
+
+  assert.equal(hasAssistantMessageEvents(events, 'run_slim_sparse'), true);
+  const timeline = buildTimelineSegments(events, [], false, false);
+  const assistantSegments = timeline.filter((segment) => segment.type === 'assistant_text');
+  const thinking = assistantSegments.find((segment) => segment.streamKind === 'thinking');
+  const answer = assistantSegments.find((segment) => segment.streamKind === 'answer');
+  assert.equal(thinking?.text, 'Inspecting files');
+  assert.equal(thinking?.streaming, false);
+  assert.equal(thinking?.renderMode, 'plain_streaming');
+  assert.equal(answer?.text, 'Done.');
+  assert.equal(answer?.streaming, false);
+  assert.equal(answer?.renderMode, 'markdown_stable');
+  assert.doesNotMatch(JSON.stringify(events), /assistantMessageEvent|"message"|"partial"|"arguments"|patchText/);
 };
 
 const verifyThinkingStartDoesNotPreloadFullReasoningSmoke = () => {
@@ -258,20 +424,30 @@ const verifyTimelineInterleavingSmoke = () => {
     },
     {
       kind: 'run_event',
-      id: 'event_text_delta_2',
+      id: 'event_workspace_operation_recorded',
       runId: 'run_timeline_smoke',
       sequence: 5,
-      type: 'message.delta',
+      type: 'workspace.operation.recorded',
       timestamp: '2026-01-01T00:00:00.004Z',
+      correlation: { toolCallId: 'call_read', workspaceOperationId: 'operation_read' },
+      payload: { toolCallId: 'call_read', operation: 'read', path: 'src/middleware/auth.ts', status: 'recorded' },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_text_delta_2',
+      runId: 'run_timeline_smoke',
+      sequence: 6,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.005Z',
       payload: { assistantMessageEvent: { type: 'text_delta', delta: 'I found the import.' } },
     },
     {
       kind: 'run_event',
       id: 'event_message_completed',
       runId: 'run_timeline_smoke',
-      sequence: 6,
+      sequence: 7,
       type: 'message.completed',
-      timestamp: '2026-01-01T00:00:00.005Z',
+      timestamp: '2026-01-01T00:00:00.006Z',
       payload: { message: { role: 'assistant', content: 'I found the import. Done.' } },
     },
   ] as unknown as RunViewState['events'];
@@ -287,7 +463,7 @@ const verifyTimelineInterleavingSmoke = () => {
 };
 
 const verifyLargeDeltaTimelineSmoke = () => {
-  const events = Array.from({ length: 1000 }, (_, index) => ({
+  const events = Array.from({ length: 5000 }, (_, index) => ({
     kind: 'run_event',
     id: `event_large_delta_${index + 1}`,
     runId: 'run_large_delta_smoke',
@@ -297,11 +473,52 @@ const verifyLargeDeltaTimelineSmoke = () => {
     payload: { assistantMessageEvent: { type: 'text_delta', delta: index % 2 === 0 ? '中' : 'a' } },
   })) as unknown as RunViewState['events'];
 
+  const startedAt = performance.now();
   const timeline = buildTimelineSegments(events, [], false, true);
+  const elapsedMs = performance.now() - startedAt;
   const assistantSegments = timeline.filter((segment) => segment.type === 'assistant_text');
   assert.equal(assistantSegments.length, 1);
-  assert.equal(assistantSegments[0]?.text.length, 1000);
+  assert.equal(assistantSegments[0]?.text.length, 5000);
   assert.doesNotMatch(assistantSegments[0]?.text ?? '', /undefined/);
+  assert.ok(elapsedMs < 3000, `5000-delta timeline exceeded the 3000ms smoke budget: ${elapsedMs.toFixed(1)}ms`);
+};
+
+const verifyLargeLiveEventBufferSmoke = () => {
+  const events = Array.from({ length: 5000 }, (_, index): ClientRunEvent => ({
+    kind: 'run_event',
+    id: `event_buffer_${index + 1}`,
+    runId: 'run_buffer_smoke',
+    sequence: index + 1,
+    type: 'message.delta',
+    timestamp: '2026-01-01T00:00:00.000Z',
+    payload: { delta: index % 2 === 0 ? '中' : 'a' },
+    raw: {},
+  }));
+  const startedAt = performance.now();
+  const buffer = new LiveRunEventBuffer();
+  for (const event of events.slice().reverse()) {
+    buffer.append(event);
+    buffer.append(event);
+  }
+  const firstBufferedEvent = events[0];
+  assert.equal(firstBufferedEvent?.kind, 'run_event');
+  if (firstBufferedEvent?.kind !== 'run_event') return;
+  assert.equal(buffer.append({ ...firstBufferedEvent, sequence: 6000 }), false);
+  assert.equal(buffer.append({ ...firstBufferedEvent, id: 'event_same_sequence_distinct_fact' }), true);
+  const snapshot = buffer.snapshot();
+  assert.equal(buffer.size, 5001);
+  assert.equal(snapshot.length, 5001);
+  assert.equal(snapshot[0]?.kind === 'run_event' ? snapshot[0].sequence : undefined, 1);
+  const lastEvent = snapshot.at(-1);
+  assert.equal(lastEvent?.kind === 'run_event' ? lastEvent.sequence : undefined, 5000);
+  assert.equal(buffer.snapshot(), snapshot);
+
+  let state: RunViewState = { runId: 'run_buffer_smoke', status: 'unknown', lastSequence: 0, events: [], pendingConfirmations: [], completed: false, failed: false };
+  for (const event of events) state = reduceRunViewStateWithoutHistory(state, event);
+  assert.equal(state.lastSequence, 5000);
+  assert.equal(state.events.length, 0);
+  const elapsedMs = performance.now() - startedAt;
+  assert.ok(elapsedMs < 1500, `5000-event buffering/reduction exceeded the 1500ms smoke budget: ${elapsedMs.toFixed(1)}ms`);
 };
 
 const verifyOutOfOrderDuplicateTimelineSmoke = () => {
@@ -388,6 +605,50 @@ const verifyApprovalDiffArtifactTimelineSmoke = () => {
   assert.ok(approval?.actions.includes('approve_once'));
   const diff = timeline.find((segment) => segment.type === 'diff_summary');
   assert.equal(diff?.changedFiles[0], 'src/app.ts +3 -1');
+};
+
+const verifyResolvedApprovalBecomesTerminalSmoke = () => {
+  const events = [
+    {
+      kind: 'run_event',
+      id: 'event_confirmation_required_terminal',
+      runId: 'run_confirmation_terminal',
+      sequence: 1,
+      type: 'confirmation.required',
+      timestamp: '2026-01-01T00:00:00.001Z',
+      visibility: 'product',
+      correlation: { confirmationId: 'conf_terminal', toolCallId: 'call_terminal' },
+      payload: {
+        confirmationId: 'conf_terminal',
+        toolCallId: 'call_terminal',
+        toolName: 'shell.exec',
+        title: 'Approve shell command?',
+        reason: 'shell_policy_default_ask',
+        target: 'echo test',
+      },
+    },
+    {
+      kind: 'run_event',
+      id: 'event_confirmation_resolved_terminal',
+      runId: 'run_confirmation_terminal',
+      sequence: 2,
+      type: 'confirmation.resolved',
+      timestamp: '2026-01-01T00:00:00.002Z',
+      visibility: 'product',
+      correlation: { confirmationId: 'conf_terminal', toolCallId: 'call_terminal' },
+      payload: {
+        confirmationId: 'conf_terminal',
+        toolCallId: 'call_terminal',
+        decision: 'rejected',
+        confirmedBy: 'desktop:user',
+      },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const approval = buildTimelineSegments(events, [], false, false).find((segment) => segment.type === 'approval');
+  assert.equal(approval?.status, 'denied');
+  assert.equal(approval?.decision, 'denied');
+  assert.equal(approval?.sequenceEnd, 2);
 };
 
 const verifyEmbeddedToolCallMessagePartSmoke = () => {
@@ -477,6 +738,88 @@ const verifyToolResultMessageUpdatesEmbeddedToolSmoke = () => {
   assert.equal(tool?.status, 'denied');
   assert.match(tool?.summary ?? '', /shell_policy_default_deny/);
   assert.match(tool?.outputPreview?.content ?? '', /Denied: shell_policy_default_deny/);
+};
+
+const verifyTimelineVisibilityBoundarySmoke = () => {
+  const events = [
+    {
+      id: 'event_product_thinking',
+      runId: 'run_visibility',
+      sessionId: 'session_visibility',
+      sequence: 1,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      visibility: 'product',
+      payload: { assistantMessageEvent: { type: 'thinking_delta', delta: 'Public thinking remains visible.' } },
+    },
+    {
+      id: 'event_developer_message',
+      runId: 'run_visibility',
+      sessionId: 'session_visibility',
+      sequence: 2,
+      type: 'message.part.delta',
+      timestamp: '2026-01-01T00:00:00.001Z',
+      visibility: 'developer',
+      payload: { delta: 'developer-only timeline payload' },
+    },
+    {
+      id: 'event_internal_message',
+      runId: 'run_visibility',
+      sessionId: 'session_visibility',
+      sequence: 3,
+      type: 'message.part.delta',
+      timestamp: '2026-01-01T00:00:00.002Z',
+      visibility: 'internal',
+      payload: { delta: 'internal timeline payload' },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const normalText = buildTimelineSegments(events, [], false, true)
+    .filter((segment) => segment.type === 'assistant_text')
+    .map((segment) => segment.text)
+    .join(' ');
+  assert.match(normalText, /Public thinking remains visible/);
+  assert.doesNotMatch(normalText, /developer-only|internal timeline/);
+
+  const developerText = buildTimelineSegments(events, [], true, true)
+    .filter((segment) => segment.type === 'assistant_text')
+    .map((segment) => segment.text)
+    .join(' ');
+  assert.match(developerText, /Public thinking remains visible/);
+  assert.doesNotMatch(developerText, /developer-only|internal timeline/);
+};
+
+const verifyPublicDeniedToolReachesTerminalStateSmoke = () => {
+  const publicView = (status: 'running' | 'denied', summary: string) => ({
+    toolCallId: 'call_public_denied',
+    toolName: 'shell.exec',
+    displayName: 'Shell',
+    title: 'Run command',
+    summary,
+    target: 'python3 example.py',
+    status,
+    effect: 'execute',
+    riskLevel: 'medium',
+    inputPreview: { kind: 'terminal', content: 'python3 example.py' },
+    ...(status === 'denied' ? { outputPreview: { kind: 'terminal', content: 'Denied: shell_policy_default_deny' } } : {}),
+  });
+  const events = [
+    {
+      id: 'event_public_tool_started', runId: 'run_public_tool', sessionId: 'session_public_tool', sequence: 1,
+      type: 'tool.call.started', timestamp: '2026-01-01T00:00:00.000Z', visibility: 'product',
+      correlation: { toolCallId: 'call_public_denied' }, payload: { toolCallId: 'call_public_denied', publicView: publicView('running', 'Running command') },
+    },
+    {
+      id: 'event_public_tool_denied', runId: 'run_public_tool', sessionId: 'session_public_tool', sequence: 2,
+      type: 'tool.call.denied', timestamp: '2026-01-01T00:00:00.001Z', visibility: 'product',
+      correlation: { toolCallId: 'call_public_denied' }, payload: { toolCallId: 'call_public_denied', publicView: publicView('denied', 'Denied: shell_policy_default_deny') },
+    },
+  ] as unknown as RunViewState['events'];
+
+  const tool = buildTimelineSegments(events, [], false, false).find((segment) => segment.type === 'tool_call');
+  assert.equal(tool?.status, 'denied');
+  assert.match(tool?.summary ?? '', /shell_policy_default_deny/);
+  assert.match(tool?.outputPreview?.content ?? '', /shell_policy_default_deny/);
 };
 
 const verifyHistoricalMessagesDoNotHideNewRunSmoke = () => {
@@ -764,18 +1107,62 @@ const verifyUserMessageCompletedIsNotAssistantSmoke = () => {
   assert.equal(messages.filter((message) => message.role === 'assistant' && message.content.includes('401 token expired')).length, 1);
 };
 
+const verifyDurableAssistantFallbackSmoke = () => {
+  const lifecycleOnly = [{
+    kind: 'run_event',
+    id: 'event_run_created_only',
+    runId: 'run_durable_fallback',
+    sequence: 1,
+    type: 'run.created',
+    timestamp: '2026-01-01T00:00:00.000Z',
+    payload: {},
+  }] as unknown as RunViewState['events'];
+  assert.equal(hasAssistantMessageEvents(lifecycleOnly, 'run_durable_fallback'), false);
+
+  const userOnly = [{
+    kind: 'run_event',
+    id: 'event_user_message_only',
+    runId: 'run_durable_fallback',
+    sequence: 2,
+    type: 'message.completed',
+    timestamp: '2026-01-01T00:00:00.001Z',
+    payload: { role: 'user', message: { role: 'user', content: 'Task' } },
+  }] as unknown as RunViewState['events'];
+  assert.equal(hasAssistantMessageEvents(userOnly, 'run_durable_fallback'), false);
+
+  const assistantDelta = [{
+    kind: 'run_event',
+    id: 'event_assistant_delta',
+    runId: 'run_durable_fallback',
+    sequence: 3,
+    type: 'message.delta',
+    timestamp: '2026-01-01T00:00:00.002Z',
+    payload: { role: 'assistant', assistantMessageEvent: { type: 'text_delta', delta: 'Live' } },
+  }] as unknown as RunViewState['events'];
+  assert.equal(hasAssistantMessageEvents(assistantDelta, 'run_durable_fallback'), true);
+  assert.equal(hasAssistantMessageEvents(assistantDelta, 'another_run'), false);
+};
+
 export const verifyRunComposerSmoke = async () => {
   verifyMarkdownGfmRenderingSmoke();
+  verifyComposerFileReferencesSmoke();
+  verifyDuplicateToolEventsPreserveRichOutputSmoke();
+  verifyRepeatedToolLifecycleSnapshotsStayIdempotentSmoke();
   verifyMessageDeltaStreamingSmoke();
+  verifySlimSparsePublicTimelineSmoke();
   verifyThinkingStartDoesNotPreloadFullReasoningSmoke();
   verifyLegacyPartialDeltaStreamingSmoke();
   verifyToolFailureSmoke();
   verifyTimelineInterleavingSmoke();
   verifyLargeDeltaTimelineSmoke();
+  verifyLargeLiveEventBufferSmoke();
   verifyOutOfOrderDuplicateTimelineSmoke();
   verifyApprovalDiffArtifactTimelineSmoke();
+  verifyResolvedApprovalBecomesTerminalSmoke();
   verifyEmbeddedToolCallMessagePartSmoke();
   verifyToolResultMessageUpdatesEmbeddedToolSmoke();
+  verifyTimelineVisibilityBoundarySmoke();
+  verifyPublicDeniedToolReachesTerminalStateSmoke();
   verifyHistoricalMessagesDoNotHideNewRunSmoke();
   verifyFinalSessionMessageKeepsThinkingWithoutPendingSmoke();
   verifyCompletedMessageDoesNotMixThinkingIntoAnswerSmoke();
@@ -786,12 +1173,16 @@ export const verifyRunComposerSmoke = async () => {
   verifyZeroTextMessageLifecycleEventsDoNotRenderBubblesSmoke();
   verifyStreamBufferSmoke();
   verifyUserMessageCompletedIsNotAssistantSmoke();
+  verifyDurableAssistantFallbackSmoke();
 
   const runConsole = await readProjectFile('src/features/runs/pages/RunConsolePage.tsx');
   const runViewModel = await readProjectFile('src/features/runs/run-view-model.ts');
   const composerRunRequest = await readProjectFile('src/features/runs/composer-run-request.ts');
+  const workbenchComposerInput = await readProjectFile('src/features/runs/components/WorkbenchComposerInput.tsx');
+  const composerFileReferences = await readProjectFile('src/features/runs/composer-file-references.ts');
   const chatStream = await readProjectFile('src/features/runs/components/ChatStream.tsx');
   const timelineSegments = await readProjectFile('src/features/runs/timeline-segments.ts');
+  const liveRunEventBuffer = await readProjectFile('src/features/runs/live-run-event-buffer.ts');
   const runtimeConnection = await readProjectFile('src/shared/waggle/runtime-connection.ts');
   const runtimeStore = await readProjectFile('src/shared/waggle/runtime-store.ts');
   assert.match(runConsole, /pendingConfirmations/);
@@ -799,6 +1190,11 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /reduceRunViewState/);
   assert.match(runConsole, /decidePendingAction/);
   assert.match(runConsole, /deriveRunLoopSummary/);
+  assert.match(runConsole, /aria-label="Jump to latest"/);
+  assert.match(runConsole, /data-conversation-scroll/);
+  assert.match(runConsole, /setShowJumpToLatest\(!shouldStick\)/);
+  assert.match(runConsole, /replace: true,[\s\S]*optimisticUserMessage: task,[\s\S]*runId: nextRunId\.runId/);
+  assert.match(runConsole, /activeSessionIdRef\.current !== targetSessionId/);
   assert.match(runViewModel, /deriveRunLoopSummary/);
   assert.match(runViewModel, /reduceRunLoopStripEvent/);
   assert.match(runViewModel, /createRunLoopStripState/);
@@ -819,6 +1215,14 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(chatStream, /toolFailureDetail/);
   assert.match(chatStream, /ConversationTimeline/);
   assert.match(chatStream, /ToolCallSegmentView/);
+  assert.match(chatStream, /useState\(false\)/);
+  assert.match(chatStream, /aria-expanded=\{expanded\}/);
+  assert.match(chatStream, /data-tool-call-id=\{segment\.toolCallId\}/);
+  assert.match(chatStream, /segment\.status === 'needs_approval' \? 'needs approval'/);
+  assert.match(chatStream, /!expanded && issue/);
+  assert.match(chatStream, /segment\.title\.split\(\/\\s\+·\\s\+\/\)/);
+  assert.match(chatStream, /\{displayTitle\}/);
+  assert.doesNotMatch(chatStream, /setExpanded\(true\)/);
   assert.doesNotMatch(chatStream, /streamKind === 'thinking' && !developerMode/);
   assert.match(chatStream, /requestAnimationFrame/);
   assert.match(chatStream, /const scheduleFlush/);
@@ -834,6 +1238,8 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(timelineSegments, /buildTimelineSegments/);
   assert.match(timelineSegments, /isNonAssistantMessageEvent/);
   assert.match(timelineSegments, /OrderedRunEventQueue/);
+  assert.match(timelineSegments, /allowSparseSequences: true/);
+  assert.match(timelineSegments, /segment\.contentKind === 'thinking'/);
   assert.match(timelineSegments, /reduceTimelineEvent/);
   assert.match(timelineSegments, /buildToolSegmentView/);
   assert.match(timelineSegments, /embeddedToolCallPayloadsFromEvent/);
@@ -849,23 +1255,48 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /runLoopSummary\.label/);
   assert.match(runConsole, /Connect Control Plane/);
   assert.match(runConsole, /ComposerSelectors/);
+  assert.match(runConsole, /WorkbenchComposerInput/);
   assert.match(runConsole, /handleComposerAction/);
+  assert.match(runConsole, /flex h-8 w-8 items-center justify-center/);
   assert.match(runConsole, /runIsActive/);
+  assert.match(runConsole, /sessionReportsActiveRun/);
+  assert.match(runConsole, /activeSession\?\.status === 'running'/);
+  assert.match(runConsole, /activeSession\?\.status === 'waiting_approval'/);
+  assert.match(runConsole, /creatingRun \|\| runIsActive/);
+  assert.match(runConsole, /submitBlocked=\{runIsActive\}/);
+  assert.match(runConsole, /Current task is running\. Keep your next message as a draft\./);
+  assert.match(workbenchComposerInput, /if \(submitBlocked\) return/);
   assert.match(runConsole, /liveTimelineEvents/);
   assert.match(runConsole, /appendLiveTimelineEvent/);
   assert.match(runConsole, /displayEvents/);
   assert.match(runConsole, /events=\{displayEvents\}/);
   assert.match(runConsole, /optimisticMessages/);
   assert.match(runConsole, /stableSessionMessages/);
-  assert.match(runConsole, /liveRunHasEvents/);
-  assert.match(runConsole, /liveRunHasEvents && \(!message\.runId \|\| message\.runId === runId\)/);
-  assert.match(runConsole, /!hasTerminalRunEvent && message\.runId === runId/);
+  assert.match(runConsole, /liveRunHasAssistantEvents/);
+  assert.match(runConsole, /hasAssistantMessageEvents\(displayEvents, runId\)/);
+  assert.match(runConsole, /liveRunHasAssistantEvents && message\.runId === runId/);
+  assert.doesNotMatch(runConsole, /!hasTerminalRunEvent && message\.runId === runId/);
   assert.match(runConsole, /optimisticUserMessage/);
   assert.doesNotMatch(runConsole, /void loadSessionMessages\(\);\n\s*\/\/ No URL change needed/);
   assert.doesNotMatch(runConsole, /role: 'assistant', content: '', runId: nextRunId\.runId, pending: true/);
   assert.match(runConsole, /scheduleLiveRunStateFlush/);
+  assert.match(runConsole, /liveRunEventBufferRef/);
+  assert.match(runConsole, /client\.sdk\.runs\.toolCall\(targetRunId, toolCallId\)/);
+  assert.match(runConsole, /liveToolCallPublicViewsRef/);
+  assert.doesNotMatch(runConsole, /setLiveToolCalls\(rawToolCalls/);
+  assert.match(runConsole, /eventSnapshot/);
+  assert.doesNotMatch(runConsole, /setLiveTimelineEvents\(\(current\)/);
+  assert.match(liveRunEventBuffer, /eventsById/);
+  assert.match(liveRunEventBuffer, /reduceRunViewStateWithoutHistory/);
   assert.match(runConsole, /requestAnimationFrame/);
-  assert.match(runConsole, /streamRun\(runId, \{ afterSequence: 0/);
+  assert.match(runConsole, /liveRunStateFallbackTimerRef/);
+  assert.match(runConsole, /window\.setTimeout\(flush, 80\)/);
+  assert.match(runConsole, /window\.cancelAnimationFrame\(liveRunStateFrameRef\.current\)/);
+  assert.match(runConsole, /window\.clearTimeout\(liveRunStateFallbackTimerRef\.current\)/);
+  assert.match(runConsole, /streamRunWithStatus\(runId/);
+  assert.match(runConsole, /event\.defaultPrevented/);
+  assert.match(runConsole, /schedulePendingActionsRefresh/);
+  assert.match(runConsole, /lastPendingActionsSequenceRef/);
   assert.match(runConsole, /hasTerminalRunEvent/);
   assert.match(runtimeConnection, /events:stream/);
   assert.match(runtimeConnection, /events\/stream/);
@@ -875,16 +1306,24 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runtimeConnection, /text\/event-stream/);
   assert.doesNotMatch(runtimeConnection, /streamRunRobust/);
   assert.match(runConsole, /firstNonEmpty\(localRunId, routeRunId/);
-  assert.match(runConsole, /pollMissingEvents/);
+  assert.doesNotMatch(runConsole, /pollMissingEvents/);
   assert.match(runConsole, /recoverLatestRun/);
-  assert.match(runConsole, /client\.sdk\.runs\.events\(runId, \{ afterSequence: state\.lastSequence/);
+  assert.doesNotMatch(runConsole, /client\.sdk\.runs\.events\(runId, \{ afterSequence: state\.lastSequence/);
   assert.match(runtimeStore, /void get\(\)\.refreshProjectSessions\(projectId\)\.then/);
   assert.doesNotMatch(runtimeStore, /runtimeClient\.sdk\.runs\.execute\(createdRunId\)[\s\S]{0,300}await get\(\)\.refreshProjectSessions\(projectId\);/);
   assert.doesNotMatch(runConsole, /watchRun/);
   assert.match(runConsole, /canApproveConfirmation/);
-  assert.match(runConsole, /relatedChange\?\.diff/);
+  assert.match(runConsole, /evaluateConfirmationReview/);
+  assert.match(runConsole, /confirmationDecisionsInFlight/);
+  assert.match(chatStream, /Approving…/);
+  assert.match(chatStream, /Denying…/);
+  assert.match(chatStream, /aria-busy=\{submitting\}/);
+  assert.match(chatStream, /Submitting decision to the Control Plane/);
   assert.match(runConsole, /streaming=\{runIsActive \|\| creatingRun\}/);
   assert.match(runConsole, /setActiveInspectorTab\('changes'\)/);
+  assert.match(runConsole, /selectedProjectId !== projectId/);
+  assert.match(runConsole, /type: 'run', projectId, sessionId, runId: routeRunId/);
+  assert.match(runConsole, /type: 'session', projectId, sessionId/);
   assert.doesNotMatch(runConsole, /setActiveSidebarTab/);
   assert.match(runConsole, /Choose or connect a model/);
   assert.match(runConsole, /createComposerRunOptions/);
@@ -898,11 +1337,16 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(composerRunRequest, /credentialSource/);
   assert.match(composerRunRequest, /credentialRef/);
   assert.doesNotMatch(runConsole, /Connect to a live Waggle Control Plane before sending/);
-  assert.match(runConsole, /sendFollowUpOnEnter/);
+  assert.doesNotMatch(runConsole, /sendFollowUpOnEnter/);
   assert.match(runConsole, /disabled=\{creatingRun\}/);
   assert.match(runConsole, /routeSessionUnavailable/);
   assert.match(runConsole, /This session is archived or unavailable/);
-  assert.match(runConsole, /disabled=\{routeSessionUnavailable \|\| \(!runIsActive && !canSubmitFollowUp\)\}/);
+  assert.match(runConsole, /disabled=\{cancellingRun \|\| routeSessionUnavailable \|\| \(!runIsActive && !canSubmitFollowUp\)\}/);
+  assert.match(runConsole, /cancelRequestInFlightRef\.current/);
+  assert.match(runConsole, /Could not stop the current task\./);
+  assert.match(runConsole, /The task may still be running\./);
+  assert.match(runConsole, /Retry Stop or open Diagnostics/);
+  assert.match(runConsole, /aria-busy=\{cancellingRun \|\| undefined\}/);
   assert.match(runConsole, /Stop current response/);
   assert.doesNotMatch(runConsole, /<StopCircle size=\{14\} \/>\s*Stop/);
   assert.doesNotMatch(runConsole, /disabled=\{server\.mode === 'fixture' \|\| creatingRun/);
@@ -918,8 +1362,11 @@ export const verifyRunComposerSmoke = async () => {
   assert.doesNotMatch(runConsole, /<span className="font-medium text-wg-text-primary">Refactor task<\/span>/);
 
   const emptyWorkbench = await readProjectFile('src/features/workbench/pages/EmptyWorkbenchPage.tsx');
-  assert.match(emptyWorkbench, /Waggle Agent Workbench/);
+  assert.match(emptyWorkbench, /New Session/);
+  assert.match(emptyWorkbench, /What would you like Waggle to work on/);
   assert.match(emptyWorkbench, /ComposerSelectors/);
+  assert.match(emptyWorkbench, /WorkbenchComposerInput/);
+  assert.match(emptyWorkbench, /flex h-8 w-8 items-center justify-center/);
   assert.match(emptyWorkbench, /createComposerRunOptions/);
   assert.match(emptyWorkbench, /describeComposerSendError\(nextError, 'new-task'\)/);
   assert.match(emptyWorkbench, /RunErrorNoticePanel/);
@@ -930,11 +1377,31 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(emptyWorkbench, /Connect Control Plane/);
   assert.match(emptyWorkbench, /Draft a task\. Connect to send it/);
   assert.doesNotMatch(emptyWorkbench, /Connect to a live Waggle Control Plane before sending/);
-  assert.match(emptyWorkbench, /sendOnEnter/);
+  assert.doesNotMatch(emptyWorkbench, /sendOnEnter/);
   assert.match(emptyWorkbench, /disabled=\{creatingRun\}/);
   assert.match(emptyWorkbench, /disabled=\{!canSubmit\}/);
   assert.doesNotMatch(emptyWorkbench, /disabled=\{server\.mode === 'fixture' \|\| creatingRun/);
   assert.doesNotMatch(emptyWorkbench, /disabled=\{server\.mode === 'fixture'[\s\S]*modelNeedsConnection\}/);
+
+  assert.match(workbenchComposerInput, /name: 'new'/);
+  assert.match(workbenchComposerInput, /name: 'sessions'/);
+  assert.match(workbenchComposerInput, /name: 'files'/);
+  assert.match(workbenchComposerInput, /name: 'changes'/);
+  assert.match(workbenchComposerInput, /name: 'doctor'/);
+  assert.match(workbenchComposerInput, /name: 'settings'/);
+  assert.match(workbenchComposerInput, /role="listbox"/);
+  assert.match(workbenchComposerInput, /aria-autocomplete="list"/);
+  assert.match(workbenchComposerInput, /event\.key === 'ArrowDown'/);
+  assert.match(workbenchComposerInput, /event\.key === 'Tab'/);
+  assert.match(workbenchComposerInput, /event\.nativeEvent\.isComposing/);
+  assert.match(workbenchComposerInput, /bottom-\[calc\(100%\+8px\)\]/);
+  assert.match(workbenchComposerInput, /Governed Project view/);
+  assert.match(workbenchComposerInput, /projectFiles\.projectId === projectId/);
+  assert.match(workbenchComposerInput, /insertComposerFileReference/);
+  assert.match(workbenchComposerInput, /requestAnimationFrame/);
+  assert.match(composerFileReferences, /extractComposerFileReferences/);
+  assert.match(runtimeStore, /fileReferences/);
+  assert.match(runtimeStore, /waggle_desktop_project_files/);
 
   const runErrorViewModel = await readProjectFile('src/features/runs/run-error-view-model.ts');
   assert.match(runErrorViewModel, /Message was not sent/);
@@ -954,6 +1421,7 @@ export const verifyRunComposerSmoke = async () => {
   assert.equal(liveServerError.userImpact, 'Live task updates are unavailable.');
 
   const runErrorNoticePanel = await readProjectFile('src/features/runs/components/RunErrorNoticePanel.tsx');
+  assert.match(runErrorNoticePanel, /role="alert"/);
   assert.match(runErrorNoticePanel, /normalized\.rawError/);
   assert.match(runErrorNoticePanel, /Impact:/);
   assert.doesNotMatch(runErrorNoticePanel, /<details/);
