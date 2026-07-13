@@ -224,23 +224,43 @@ const sessionTitle = (session: PublicProjectSessionView) => {
 
 export const mapSession = (
   session: PublicProjectSessionView,
-  runId?: string,
   fallbackProjectId?: string,
-  latestRunStatus?: RuntimeSession['status'],
-  latestRunUpdatedAt?: string,
+  fallbackRunId?: string,
 ): RuntimeSession => ({
   id: session.sessionId || session.id,
   projectId: session.projectId ?? fallbackProjectId ?? 'project',
   title: sessionTitle(session),
-  status: latestRunStatus ?? normalizeSessionStatus(session.status),
+  status: session.latestRunSummary
+    ? normalizeSessionStatus(session.latestRunSummary.status)
+    : normalizeSessionStatus(session.status),
   agentPackageId: session.packageRef.id,
   actorRef: session.actorUserId,
-  pendingActions: 0,
+  pendingActions: session.latestRunSummary?.pendingConfirmationCount ?? 0,
   lastMessagePreview: jsonString(session.metadata?.lastMessagePreview) || undefined,
-  updatedAt: latestRunUpdatedAt ?? session.updatedAt,
-  runId,
+  updatedAt: session.latestRunSummary?.updatedAt ?? session.updatedAt,
+  runId: session.latestRunSummary ? session.latestRunSummary.runId : fallbackRunId,
   origin: 'sdk',
 });
+
+export const mergeSessionRunState = (
+  session: RuntimeSession,
+  update: { runId?: string; status: RuntimeSession['status']; pendingActions?: number; updatedAt?: string },
+): RuntimeSession => {
+  const currentTime = Date.parse(session.updatedAt);
+  const updateTime = update.updatedAt === undefined ? Number.NaN : Date.parse(update.updatedAt);
+  const updateIsOlder = Number.isFinite(currentTime) && (!Number.isFinite(updateTime) || updateTime < currentTime);
+  const sameRun = update.runId === undefined || session.runId === undefined || update.runId === session.runId;
+  const terminal = session.status === 'done' || session.status === 'failed' || session.status === 'cancelled';
+  const updateTerminal = update.status === 'done' || update.status === 'failed' || update.status === 'cancelled';
+
+  if ((sameRun && terminal && !updateTerminal && updateIsOlder) || (!sameRun && updateIsOlder)) return session;
+  return {
+    ...session,
+    ...update,
+    pendingActions: update.pendingActions ?? session.pendingActions,
+    updatedAt: update.updatedAt ?? session.updatedAt,
+  };
+};
 
 const commonRootFileExtensions = new Set([
   'bash', 'c', 'cc', 'cjs', 'cpp', 'cs', 'css', 'csv', 'env', 'fish', 'go', 'gql', 'gradle', 'graphql',

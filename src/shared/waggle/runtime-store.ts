@@ -41,9 +41,6 @@ import {
   collectPathCandidates,
   createDesktopSessionId,
   createFileTree,
-  extractLatestRunId,
-  extractLatestRunStatus,
-  extractLatestRunUpdatedAt,
   extractPackageList,
   isRunnableAgentPackage,
   isOpenProjectSession,
@@ -53,6 +50,7 @@ import {
   mapProject,
   mapRunDiffFile,
   mapSession,
+  mergeSessionRunState,
   resolveAgentPackageIdForSession,
   titleFromFirstUserMessage,
   toRunModelReasoningEffort,
@@ -225,12 +223,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     }));
   },
   updateSessionRunState: (sessionId, update) => set((state) => ({
-    sessions: state.sessions.map((session) => session.id === sessionId ? {
-      ...session,
-      ...update,
-      pendingActions: update.pendingActions ?? session.pendingActions,
-      updatedAt: update.updatedAt ?? session.updatedAt,
-    } : session),
+    sessions: state.sessions.map((session) => session.id === sessionId ? mergeSessionRunState(session, update) : session),
   })),
 
   initialize: async () => {
@@ -555,17 +548,11 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       const response = await get().client.sdk.projects.listSessions(projectId);
       const openSessions = response.sessions.filter(isOpenProjectSession);
       const currentRunIds = new Map(get().sessions.map((session) => [session.id, session.runId]));
-      const sessions = await Promise.all(openSessions.map(async (session) => {
-        const runs = await get().client.sdk.sessions.runs(session.sessionId).catch(() => undefined);
-        const sessionId = session.sessionId || session.id;
-        return mapSession(
-          session,
-          extractLatestRunId(runs) ?? currentRunIds.get(sessionId),
-          projectId,
-          extractLatestRunStatus(runs),
-          extractLatestRunUpdatedAt(runs),
-        );
-      }));
+      const sessions = openSessions.map((session) => mapSession(
+        session,
+        projectId,
+        currentRunIds.get(session.sessionId || session.id),
+      ));
       if (requestVersion !== projectSessionsRequestVersion) return;
       set((state) => {
         const latestRunIds = new Map(

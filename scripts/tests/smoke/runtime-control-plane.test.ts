@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { demoProviderAvailability, demoRunModelSurface, demoRunProviderSurface } from '../../../src/shared/fixtures/demo-workspace.ts';
 import { evaluateConfirmationReview } from '../../../src/features/runs/confirmation-review.ts';
-import { collectDiffReferences, collectPathCandidates, extractLatestRunStatus, extractLatestRunUpdatedAt, extractPackageList, mapConfirmation, mapConfirmationToChange, mapProject, mapRunDiffFile, mapSession, resolveAgentPackageIdForSession, titleFromFirstUserMessage } from '../../../src/shared/waggle/runtime-projections.ts';
+import { collectDiffReferences, collectPathCandidates, extractLatestRunStatus, extractLatestRunUpdatedAt, extractPackageList, mapConfirmation, mapConfirmationToChange, mapProject, mapRunDiffFile, mapSession, mergeSessionRunState, resolveAgentPackageIdForSession, titleFromFirstUserMessage } from '../../../src/shared/waggle/runtime-projections.ts';
 import { readProjectFile } from '../helpers/project.ts';
 
 export const verifyRuntimeControlPlaneSmoke = async () => {
@@ -42,6 +42,7 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.match(runtimeArchitectureSource, /policy:\s*{/);
   assert.doesNotMatch(runtimeStore, /sdk\.runs\.create\(/);
   assert.match(runtimeArchitectureSource, /refreshProjectSessions/);
+  assert.doesNotMatch(runtimeStore, /sdk\.sessions\.runs/);
   assert.match(runtimeArchitectureSource, /projectsStatus/);
   assert.match(runtimeArchitectureSource, /projectsStatus: 'loading'/);
   assert.match(runtimeStore, /runtimeInitializationInFlight/);
@@ -141,10 +142,10 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.match(runtimeArchitectureSource, /actorRef/);
   assert.match(runtimeArchitectureSource, /This governed workspace has no visible files/);
   assert.match(runtimeStore, /extractComposerFileReferences\(taskInput\)/);
-  assert.match(runtimeStore, /extractLatestRunStatus\(runs\)/);
-  assert.match(runtimeStore, /extractLatestRunUpdatedAt\(runs\)/);
+  assert.match(runtimeArchitectureSource, /session\.latestRunSummary/);
+  assert.doesNotMatch(runtimeStore, /extractLatestRunStatus\(runs\)/);
   assert.match(runtimeStore, /updateSessionRunState/);
-  assert.match(runtimeStore, /updatedAt: update\.updatedAt \?\? session\.updatedAt/);
+  assert.match(runtimeStore, /mergeSessionRunState\(session, update\)/);
   assert.doesNotMatch(runtimeStore, /updateSessionRunState:[\s\S]*?updatedAt: new Date\(\)\.toISOString\(\)[\s\S]*?initialize:/);
   assert.match(runtimeStore, /knownFilePaths\.has\(path\)/);
   assert.match(runtimeStore, /contextPatch/);
@@ -247,7 +248,8 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
     status: 'active',
     createdAt: '2026-07-13T00:00:00.000Z',
     updatedAt: '2026-07-13T00:00:00.000Z',
-  }, 'run_2', undefined, 'done', historicalRunUpdatedAt).status, 'done');
+    latestRunSummary: { runId: 'run_2', status: 'succeeded', updatedAt: historicalRunUpdatedAt, pendingConfirmationCount: 0 },
+  }).status, 'done');
   assert.equal(mapSession({
     id: 'session_run_activity',
     sessionId: 'session_run_activity',
@@ -258,7 +260,33 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
     status: 'active',
     createdAt: '2026-07-13T00:00:00.000Z',
     updatedAt: '2026-07-13T02:00:00.000Z',
-  }, 'run_latest', undefined, 'done', historicalRunUpdatedAt).updatedAt, historicalRunUpdatedAt);
+    latestRunSummary: { runId: 'run_latest', status: 'succeeded', updatedAt: historicalRunUpdatedAt, pendingConfirmationCount: 0 },
+  }).updatedAt, historicalRunUpdatedAt);
+  assert.deepEqual(mapSession({
+    id: 'session_waiting',
+    sessionId: 'session_waiting',
+    projectId: 'project_title_smoke',
+    environmentId: 'environment_title_smoke',
+    actorUserId: 'desktop:user',
+    packageRef: { id: 'sample.assistant', version: '1.0.0' },
+    status: 'active',
+    createdAt: '2026-07-13T00:00:00.000Z',
+    updatedAt: '2026-07-13T00:00:00.000Z',
+    latestRunSummary: { runId: 'run_waiting', status: 'waiting_for_approval', updatedAt: '2026-07-13T03:00:00.000Z', pendingConfirmationCount: 2 },
+  }), {
+    id: 'session_waiting', projectId: 'project_title_smoke', title: 'Untitled Session', status: 'waiting_approval',
+    agentPackageId: 'sample.assistant', actorRef: 'desktop:user', pendingActions: 2, lastMessagePreview: undefined,
+    updatedAt: '2026-07-13T03:00:00.000Z', runId: 'run_waiting', origin: 'sdk',
+  });
+  const canonicalTerminalSession = mapSession({
+    id: 'session_terminal', sessionId: 'session_terminal', projectId: 'project_title_smoke', environmentId: 'environment_title_smoke',
+    actorUserId: 'desktop:user', packageRef: { id: 'sample.assistant', version: '1.0.0' }, status: 'active',
+    createdAt: '2026-07-13T00:00:00.000Z', updatedAt: '2026-07-13T00:00:00.000Z',
+    latestRunSummary: { runId: 'run_terminal', status: 'succeeded', updatedAt: '2026-07-13T04:00:00.000Z', pendingConfirmationCount: 0 },
+  });
+  assert.deepEqual(mergeSessionRunState(canonicalTerminalSession, {
+    runId: 'run_terminal', status: 'running', pendingActions: 1, updatedAt: '2026-07-13T03:59:00.000Z',
+  }), canonicalTerminalSession);
   assert.equal(
     titleFromFirstUserMessage('Use the shell.exec tool exactly once with command: echo WAGGLE_MARKER. After the result, report stdout.'),
     'shell.exec tool exactly once with...',
