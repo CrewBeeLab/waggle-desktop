@@ -93,6 +93,8 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(liveUiSendScript, /CDP \$\{method\} timed out after \$\{timeoutMs\}ms/);
   assert.match(liveUiSendScript, /socket\.readyState !== WebSocket\.OPEN/);
   assert.match(liveUiSendScript, /Timed out connecting CDP websocket/);
+  assert.match(liveUiSendScript, /clickText\('New Workspace'\)/);
+  assert.doesNotMatch(liveUiSendScript, /clickText\('New Managed Workspace'\)/);
   assert.doesNotMatch(liveUiSendScript, /toolCallsResponse/);
   assert.doesNotMatch(liveUiSendScript, /toolCall\?\.output\?\.stdout/);
   assert.match(uiTestingSkill, /keep each project's requirements, selectors, and expected outcomes in a versioned JSON case file/i);

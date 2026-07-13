@@ -427,7 +427,7 @@ async function main() {
 
     await call(`await h.waitAppReady(); if (h.textOf().includes('Connecting')) await h.waitNotConnecting(); if (!document.querySelector('button[title="Connection & Runtime"], button[title="Connection & Runtime diagnostics"]')) { await h.setFirstTextInput(${JSON.stringify(baseUrl)}); await h.clickText('Save & Connect'); } await h.waitSelector('button[title="Connection & Runtime"], button[title="Connection & Runtime diagnostics"]', 30000); ${
       createManagedProject
-        ? "window.location.hash = '#/start'; await h.waitText('Recent Projects', 30000); await h.clickText('New Managed Workspace');"
+        ? "window.location.hash = '#/start'; await h.waitText('Recent Projects', 30000); await h.clickText('New Workspace');"
         : resolvedProjectId ? `window.location.hash = ${JSON.stringify(`#/workbench/${resolvedProjectId}`)};` : 'await h.openProjectIfNeeded();'
     } await h.waitWorkbenchReady(30000); return true;`);
     if (requestedEventPreference === 'polling') {
