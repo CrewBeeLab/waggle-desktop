@@ -189,6 +189,10 @@ Use it to decide what must be tested before claiming frontend readiness.
 | Developer Mode toggle and persistence | Implemented | `ui-store`, `TopCommandBar`, `SettingsPage` |
 | Model selector | Implemented | `ModelSelectorPopover` |
 | Model provider settings dialog | Implemented | `ConnectModelProviderDialog` |
+| Server Model Catalog load and discovery rows | Implemented | `WaggleRuntimeProvider`, `refreshModelProvidersFromControlPlane`; Catalog rows are disabled until connected |
+| Server Model Connection load and selection | Implemented | `refreshModelProvidersFromControlPlane`, `createComposerRunOptions`; active Connections send `connectionId` |
+| Catalog/Connection loading, stale, retry, and reconnect state | Partial | Current initialization preserves older/default/device flows on failure but exposes no user-facing retry/stale state and does not reload on reconnect |
+| Server Connection create/edit/enable/disable UI | Planned | SDK `client.models.*` is delivered; follow `docs/model-catalog-connection-integration.md` |
 | Env ref credential mode | Implemented | `saveModelProvider`, `{env:...}` |
 | Local API key credential mode | Implemented | Waggle auth fallback, `{waggle_auth:...}` |
 | Run-scoped inline model credential with `persist=false` | Implemented | `runtime-store.createWorkbenchRun` |
@@ -301,7 +305,7 @@ npm run test:frontend:matrix
 | FE-RUN-09 | Local API key model credential | Harness | Config stores `{waggle_auth:provider}`; auth fallback stores raw key; run request uses `inline_api_key`, `persist=false`. |
 | FE-RUN-10 | Composer slash command | Smoke + harness | Typing `/` opens contextual commands above the Composer; arrows select, Enter/Tab executes locally, Escape closes, and no command text is sent to the Agent. |
 | FE-RUN-11 | Governed `@` file reference | Smoke + harness | Typing `@` searches only the active Project file view; keyboard selection inserts a relative path; known references are sent structurally without file content or host paths. |
-| FE-RUN-12 | Composer selector operation | Smoke + harness | Agent and Reasoning listboxes expose active/selected state, open above Composer, support arrows/Home/End/Enter/Esc, and restore focus; searchable Model picker focuses search, supports result navigation, gives a recoverable empty state, closes on Esc/outside pointer, and does not leave a hidden picker behind Provider/Settings dialogs. |
+| FE-RUN-12 | Composer selector operation | Smoke + harness | Agent and Reasoning listboxes expose active/selected state, open above Composer, support arrows/Home/End/Enter/Esc, and restore focus; searchable Model picker focuses search, supports result navigation, gives a recoverable empty state, closes on Esc/outside pointer, and does not leave a hidden picker behind Provider/Settings dialogs. Catalog rows remain disabled, active server Connections remain distinct even for one provider, and selecting a server Connection maps to `connectionId` plus model without inline provider fields. |
 | FE-RUN-13 | Single active Run and draft-safe Enter | Smoke + harness | A Session reports `running`/approval immediately after Run creation, before the first SSE event; Enter during an active Run preserves the draft and creates no concurrent Run or implicit cancellation, while the explicit Stop button and unhandled Esc remain the only cancellation controls. |
 
 ### 3.4 Streaming, chat, and errors
@@ -366,7 +370,7 @@ npm run test:frontend:matrix
 | --- | --- | --- | --- |
 | FE-SET-01 | Settings Control Plane profile | Manual/Electron | URL/token save path works; token message describes safe storage. |
 | FE-SET-02 | Diagnostics drawer refresh and safe copy | Harness/live | Bootstrap/compatibility/doctor values refresh and capability checks update. Copy diagnostics emits a versioned bounded JSON snapshot with connection, selection, transport, capabilities, compatibility, and doctor data while recursively redacting secret keys, Bearer values, URL credentials, sensitive query parameters, and URL fragments. |
-| FE-SET-03 | Model selector search and disabled states | Harness + manual | Harness covers search, empty recovery, arrow navigation, and focus restoration; missing-key/invalid/disabled providers remain non-selectable. |
+| FE-SET-03 | Model selector search and disabled states | Harness + manual | Harness covers search, empty recovery, arrow navigation, and focus restoration; missing-key/invalid/disabled providers remain non-selectable. Live/manual coverage verifies Control Plane default, device providers, server Connections, and Catalog discovery rows merge without collapsing duplicate-provider Connections. |
 | FE-SET-04 | Save env-ref provider | Electron Harness | Settings rejects malformed variable names, exposes the selected credential mode, stores `{env:KEY}`, updates the selected model, removes an obsolete local fallback key for the same provider, and reports success without implying a key was stored. |
 | FE-SET-05 | Save local-key provider | Harness/manual + visual | Waggle config stores `{waggle_auth:id}`; auth fallback stores raw key; UI clears input. Ordinary provider settings explain the user-visible security outcome without exposing `modelRequest`, `inline_api_key`, renderer, or OpenCode implementation terminology. |
 | FE-SET-06 | Model settings popover | Harness | Reasoning controls, provider settings, modal focus, Escape dismissal, and trigger focus restoration work without cancelling an active Run. |

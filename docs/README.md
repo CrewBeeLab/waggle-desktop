@@ -10,6 +10,7 @@ This directory is the routing table for build, integration, testing, packaging, 
 | Decide which checks prove a code change | [`agent-harness-testing.md`](./agent-harness-testing.md) | Static smoke, Electron harness, live Control Plane acceptance. |
 | Design and execute UI interaction acceptance | [`agent-harness-testing.md`](./agent-harness-testing.md#31-reusable-ui-interaction-skill) | Reusable Agent Skill, CDP runner, project-owned declarative cases, screenshots, and reports. |
 | Map frontend features to required tests | [`frontend-feature-test-matrix.md`](./frontend-feature-test-matrix.md) | Current frontend feature projection, MVP alignment, test-case matrix, and known gaps. |
+| Implement Model Catalog/Connection frontend integration | [`model-catalog-connection-integration.md`](./model-catalog-connection-integration.md) | Delivered baseline, store/selector/request mapping, server management tasks, errors, security, and tests. |
 | Validate CI, package, release, and artifact behavior | [`cicd.md`](./cicd.md) | GitHub workflows, package scripts, development artifacts, release installers. |
 | Reason about Windows installers and local install scripts | [`build-install-implementation.md`](./build-install-implementation.md) | Build/install/start flows, channel differences, Smart App Control constraints. |
 | Run product-level acceptance scenarios | [`test-cases.md`](./test-cases.md) | Session-first, chat, governance approval, model/tool failure handling. |
