@@ -7,7 +7,6 @@ Waggle Desktop is the reference desktop client and Direct Mode workbench for Wag
 - Full engineering documentation map: [`docs/README.md`](./docs/README.md)
 - Build/install details: [`docs/build-install-implementation.md`](./docs/build-install-implementation.md)
 - Test and integration acceptance: [`docs/agent-harness-testing.md`](./docs/agent-harness-testing.md)
-- Model Catalog/Connection frontend integration: [`docs/model-catalog-connection-integration.md`](./docs/model-catalog-connection-integration.md)
 - CI/CD and release artifacts: [`docs/cicd.md`](./docs/cicd.md)
 
 ## Fast local development start
@@ -49,5 +48,4 @@ node scripts/tests/live-ui-send.mjs
 - Default Control Plane URL: `http://127.0.0.1:8787`.
 - Waggle model config: `~/.config/waggle/config.json`.
 - Local auth fallback: `~/.local/share/waggle/auth.json`.
-- Server Catalog/Connections: loaded through `@crewbeelab/waggle-sdk` `client.models.*`; Catalog rows are discovery-only and active Connections are executable.
 - Config stores only `{env:...}` or `{waggle_auth:...}` references; raw API keys must not be committed or written to ordinary metadata.
