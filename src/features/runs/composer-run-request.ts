@@ -29,6 +29,9 @@ export const createComposerRunOptions = (input: {
     ...(usesControlPlaneDefault ? {} : {
       model: {
         ...input.selectedModel,
+        providerId: input.currentProvider?.providerId ?? input.selectedModel.providerId,
+        connectionId: input.currentProvider?.connectionId,
+        providerKind: input.currentProvider?.runtimeKind,
         baseURL: input.currentProvider?.baseURL,
         credentialEnvKey: input.currentProvider?.credentialEnvKey,
         credentialSource: input.currentProvider?.credentialSource,

@@ -1,5 +1,6 @@
 export type ModelProviderKind = 'control-plane' | 'openai' | 'anthropic' | 'google' | 'openrouter' | 'github-copilot' | 'ollama' | 'openai-compatible';
 export type ModelProviderStatus = 'connected' | 'missing_key' | 'invalid_key' | 'local' | 'disabled' | 'error';
+export type ModelRuntimeKind = 'openai-responses' | 'openai-chat-completions' | 'anthropic-messages' | 'google-generative-ai' | 'google-vertex' | 'bedrock-converse' | 'openai-compatible' | 'ollama' | 'custom';
 
 export interface ModelViewModel {
   providerId: string;
@@ -13,8 +14,13 @@ export interface ModelViewModel {
 
 export interface ModelProviderViewModel {
   id: string;
+  providerId?: string;
+  connectionId?: string;
   name: string;
   kind: ModelProviderKind;
+  runtimeKind?: ModelRuntimeKind;
+  source?: 'control-plane-default' | 'server-catalog' | 'server-connection' | 'device';
+  catalogVersion?: string;
   status: ModelProviderStatus;
   baseURL?: string;
   credentialEnvKey?: string;
@@ -44,9 +50,11 @@ export const modelProviderKindLabels: Record<ModelProviderKind, string> = {
 export const defaultModelProviders: ModelProviderViewModel[] = [
   {
     id: 'control-plane-default',
+    providerId: 'control-plane-default',
     name: 'Control Plane',
     kind: 'control-plane',
     status: 'connected',
+    source: 'control-plane-default',
     models: [
       { providerId: 'control-plane-default', modelId: 'server-default', displayName: 'Server default', supportsReasoning: true, supportsTools: true },
     ],

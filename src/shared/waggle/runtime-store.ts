@@ -863,10 +863,12 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       throw new Error(`Local Waggle auth key is missing for provider ${waggleAuthProviderId}. Re-save the model provider in Desktop settings.`);
     }
     const modelRequest: RunModelRequest | undefined = options?.model ? {
-      providerId: options.model.providerId,
+      ...(options.model.connectionId ? { connectionId: options.model.connectionId } : {}),
+      ...(options.model.connectionId ? {} : { providerId: options.model.providerId }),
+      ...(options.model.connectionId || !options.model.providerKind ? {} : { providerKind: options.model.providerKind }),
       modelId: options.model.modelId,
-      ...(options.model.baseURL ? { baseUrl: options.model.baseURL } : {}),
-      ...(modelCredential ? { credential: modelCredential } : {}),
+      ...(options.model.connectionId || !options.model.baseURL ? {} : { baseUrl: options.model.baseURL }),
+      ...(options.model.connectionId || !modelCredential ? {} : { credential: modelCredential }),
       settings: {
         ...(toRunModelReasoningEffort(options.reasoningEffort) ? { reasoningEffort: toRunModelReasoningEffort(options.reasoningEffort) } : {}),
       },

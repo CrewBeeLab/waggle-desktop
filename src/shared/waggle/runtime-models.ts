@@ -147,6 +147,8 @@ export interface CreateWorkbenchRunOptions {
   task?: string;
   model?: {
     providerId: string;
+    connectionId?: string;
+    providerKind?: 'openai-responses' | 'openai-chat-completions' | 'anthropic-messages' | 'google-generative-ai' | 'google-vertex' | 'bedrock-converse' | 'openai-compatible' | 'ollama' | 'custom';
     modelId: string;
     baseURL?: string;
     credentialEnvKey?: string;

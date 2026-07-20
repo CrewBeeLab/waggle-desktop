@@ -13,6 +13,7 @@ import {
 } from '../../../src/features/runs/composer-file-references.ts';
 import { AssistantTextStreamBuffer, buildTimelineSegments } from '../../../src/features/runs/timeline-segments.ts';
 import { describeComposerSendError, describeLiveRunError } from '../../../src/features/runs/run-error-view-model.ts';
+import { createComposerRunOptions } from '../../../src/features/runs/composer-run-request.ts';
 import { deriveRunLoopSummary, hasAssistantMessageEvents, taskStatusLabel } from '../../../src/features/runs/run-view-model.ts';
 import { readProjectFile } from '../helpers/project.ts';
 
@@ -119,6 +120,28 @@ const verifyComposerFileReferencesSmoke = () => {
     },
   );
   assert.equal(composerMentionQuery('mail@example.com', 'mail@example.com'.length), null);
+};
+
+const verifyServerModelConnectionSelectionSmoke = () => {
+  const options = createComposerRunOptions({
+    selectedAgent: { agentId: 'default' },
+    selectedModel: { providerId: 'connection:mconn_team', modelId: 'glm-5.1', source: 'session' },
+    currentProvider: {
+      id: 'connection:mconn_team',
+      providerId: 'zai',
+      connectionId: 'mconn_team',
+      name: 'Team Z.ai',
+      kind: 'openai-compatible',
+      runtimeKind: 'openai-chat-completions',
+      status: 'connected',
+      models: [{ providerId: 'zai', modelId: 'glm-5.1', displayName: 'GLM 5.1' }],
+    },
+    reasoningEffort: 'medium',
+    task: 'Use the server connection',
+  });
+  assert.equal(options.model?.providerId, 'zai');
+  assert.equal(options.model?.connectionId, 'mconn_team');
+  assert.equal(options.model?.providerKind, 'openai-chat-completions');
 };
 
 const verifyMessageDeltaStreamingSmoke = () => {
@@ -1233,6 +1256,7 @@ const verifyDurableAssistantFallbackSmoke = () => {
 export const verifyRunComposerSmoke = async () => {
   verifyMarkdownGfmRenderingSmoke();
   verifyComposerFileReferencesSmoke();
+  verifyServerModelConnectionSelectionSmoke();
   verifyDuplicateToolEventsPreserveRichOutputSmoke();
   verifyRepeatedToolLifecycleSnapshotsStayIdempotentSmoke();
   verifyMessageDeltaStreamingSmoke();
