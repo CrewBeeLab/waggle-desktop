@@ -76,6 +76,7 @@ export class BackgroundRunWatchRegistry {
   constructor(private readonly options: {
     stream: BackgroundRunStream;
     lastSequence: (runId: string) => number;
+    onCursor: (runId: string, sequence: number) => void;
     onTransport: (runId: string, status?: RuntimeRunEventTransportStatus) => void;
     onSessionUpdate: (sessionId: string, update: BackgroundRunSessionUpdate) => void;
     onWatchError?: (runId: string, error: unknown) => void;
@@ -128,6 +129,7 @@ export class BackgroundRunWatchRegistry {
       })) {
         if (watcher.controller.signal.aborted) break;
         state = reduceWithoutHistory(state, event);
+        this.options.onCursor(runId, state.lastSequence);
         this.options.onSessionUpdate(sessionId, sessionUpdateFromRunState(state, event));
         if (state.completed || state.failed) break;
       }

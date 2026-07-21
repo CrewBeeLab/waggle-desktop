@@ -22,6 +22,7 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
   const serverStatus = useWaggleRuntimeStore((state) => state.server.status);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
   const setRunTransport = useWaggleRuntimeStore((state) => state.setRunTransport);
+  const setRunEventCursor = useWaggleRuntimeStore((state) => state.setRunEventCursor);
   const updateSessionRunState = useWaggleRuntimeStore((state) => state.updateSessionRunState);
   const selectedSessionId = useUIStore((state) => state.selectedSessionId);
   const selectedRunId = useUIStore((state) => state.selectedRunId);
@@ -60,7 +61,8 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
       if (disposed) return;
       const registry = new BackgroundRunWatchRegistry({
         stream: (runId, options) => client.streamRunWithStatus(runId, options),
-        lastSequence: (runId) => useWaggleRuntimeStore.getState().runTransports[runId]?.lastSequence ?? 0,
+        lastSequence: (runId) => useWaggleRuntimeStore.getState().runEventCursors[runId] ?? 0,
+        onCursor: setRunEventCursor,
         onTransport: (runId, status) => {
           // A route transition can briefly leave the same Run in both the background
           // registry and RunConsole. Once it is selected, RunConsole owns its transport
@@ -77,7 +79,7 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
       backgroundRunWatchRegistryRef.current?.stopAll();
       backgroundRunWatchRegistryRef.current = undefined;
     };
-  }, [client, serverMode, serverStatus, setRunTransport, updateSessionRunState]);
+  }, [client, serverMode, serverStatus, setRunEventCursor, setRunTransport, updateSessionRunState]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

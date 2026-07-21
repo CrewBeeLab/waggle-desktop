@@ -99,6 +99,7 @@ export function RunConsolePage() {
   const runTransports = useWaggleRuntimeStore((state) => state.runTransports);
   const eventPreference = useWaggleRuntimeStore((state) => state.eventPreference);
   const setRunTransport = useWaggleRuntimeStore((state) => state.setRunTransport);
+  const setRunEventCursor = useWaggleRuntimeStore((state) => state.setRunEventCursor);
   const updateSessionRunState = useWaggleRuntimeStore((state) => state.updateSessionRunState);
   const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
   const [liveRunState, setLiveRunState] = useState<RunViewState | null>(null);
@@ -500,6 +501,7 @@ export function RunConsolePage() {
           appendLiveTimelineEvent(event);
           const previousPendingConfirmationCount = state.pendingConfirmations.length;
           state = reduceRunViewStateWithoutHistory(state, event);
+          setRunEventCursor(runId, state.lastSequence);
           scheduleLiveRunStateFlush(state);
           setLiveRunError(null);
 
@@ -561,7 +563,7 @@ export function RunConsolePage() {
         pendingActionsTimerRef.current = null;
       }
     };
-  }, [client, isOffline, projectId, refreshPendingActions, refreshProjectChanges, runId, sessionId, setRunTransport]);
+  }, [client, isOffline, projectId, refreshPendingActions, refreshProjectChanges, runId, sessionId, setRunEventCursor, setRunTransport]);
 
   useEffect(() => {
     if (!runId || isOffline) return;

@@ -43,6 +43,7 @@ export const verifyRunWatchRegistry = async () => {
       yield event(runId, 2, runId === 'run-a' ? 'run.cancelled' : 'run.succeeded');
     },
     lastSequence: () => 0,
+    onCursor: () => undefined,
     onTransport: (runId, status) => {
       if (status) transports.set(runId, status);
       else transports.delete(runId);
@@ -68,4 +69,45 @@ export const verifyRunWatchRegistry = async () => {
   await waitFor(() => registry.watchedRunIds().length === 0);
   assert.equal(transports.size, 0);
   registry.stopAll();
+
+  const churnCycles = 50;
+  const cursorByRun = new Map<string, number>();
+  const requestedCursors: number[] = [];
+  let activeStreams = 0;
+  let peakActiveStreams = 0;
+  let abortedStreams = 0;
+  const churnRegistry = new BackgroundRunWatchRegistry({
+    stream: async function* (runId, options) {
+      activeStreams += 1;
+      peakActiveStreams = Math.max(peakActiveStreams, activeStreams);
+      requestedCursors.push(options.afterSequence ?? 0);
+      const nextSequence = (options.afterSequence ?? 0) + 1;
+      try {
+        yield event(runId, nextSequence, 'run.progress');
+        await new Promise<void>((resolve) => options.signal.addEventListener('abort', () => {
+          abortedStreams += 1;
+          resolve();
+        }, { once: true }));
+      } finally {
+        activeStreams -= 1;
+      }
+    },
+    lastSequence: (runId) => cursorByRun.get(runId) ?? 0,
+    onCursor: (runId, sequence) => cursorByRun.set(runId, Math.max(cursorByRun.get(runId) ?? 0, sequence)),
+    onTransport: () => undefined,
+    onSessionUpdate: () => undefined,
+  });
+
+  for (let cycle = 0; cycle < churnCycles; cycle += 1) {
+    churnRegistry.reconcile([{ runId: 'run-churn', sessionId: 'session-churn' }]);
+    await waitFor(() => cursorByRun.get('run-churn') === cycle + 1);
+    churnRegistry.reconcile([]);
+    await waitFor(() => activeStreams === 0);
+  }
+
+  assert.equal(peakActiveStreams, 1, 'reconcile churn must never fan out duplicate streams for one Run');
+  assert.equal(abortedStreams, churnCycles, 'every removed watcher must abort and release its stream');
+  assert.equal(cursorByRun.get('run-churn'), churnCycles, 'the resume cursor must advance monotonically across watcher replacement');
+  assert.deepEqual(requestedCursors, Array.from({ length: churnCycles }, (_, index) => index), 'each replacement must resume from the last observed sequence');
+  assert.equal(churnRegistry.watchedRunIds().length, 0);
 };

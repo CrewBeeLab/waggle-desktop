@@ -193,8 +193,10 @@ export interface WaggleRuntimeState {
   pendingActions: RuntimePendingAction[];
   confirmationDecisionsInFlight: Record<string, 'approve' | 'deny'>;
   runTransports: Record<string, RuntimeRunEventTransportStatus>;
+  runEventCursors: Record<string, number>;
   eventPreference: RuntimeEventPreference;
   setRunTransport: (runId: string, status?: RuntimeRunEventTransportStatus) => void;
+  setRunEventCursor: (runId: string, sequence: number) => void;
   setEventPreference: (preference: RuntimeEventPreference) => void;
   updateSessionRunState: (sessionId: string, update: { runId?: string; status: RuntimeSession['status']; pendingActions?: number; updatedAt?: string }) => void;
   initialize: () => Promise<void>;

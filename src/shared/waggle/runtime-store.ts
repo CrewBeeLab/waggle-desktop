@@ -214,18 +214,31 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   pendingActions: forceFixtureMode ? fixturePendingActions() : [],
   confirmationDecisionsInFlight: {},
   runTransports: {},
+  runEventCursors: {},
   eventPreference: initialEventPreference,
   setRunTransport: (runId, status) => set((state) => {
     const runTransports = { ...state.runTransports };
     if (status) runTransports[runId] = status;
     else delete runTransports[runId];
-    return { runTransports };
+    const nextCursor = status?.lastSequence ?? 0;
+    return {
+      runTransports,
+      ...(nextCursor > (state.runEventCursors[runId] ?? 0)
+        ? { runEventCursors: { ...state.runEventCursors, [runId]: nextCursor } }
+        : {}),
+    };
   }),
+  setRunEventCursor: (runId, sequence) => set((state) => (
+    Number.isSafeInteger(sequence) && sequence > (state.runEventCursors[runId] ?? 0)
+      ? { runEventCursors: { ...state.runEventCursors, [runId]: sequence } }
+      : state
+  )),
   setEventPreference: (eventPreference) => {
     persistEventPreference(eventPreference);
     set((state) => ({
       eventPreference,
       runTransports: {},
+      runEventCursors: {},
       client: createRuntimeClient(state.server.url, activeAuthToken, eventPreference),
     }));
   },
@@ -359,6 +372,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       agentPackages: fixtureAgentPackages(),
       pendingActions: [],
       confirmationDecisionsInFlight: {},
+      runEventCursors: {},
       server: resetRuntimeConnectionState(normalizedUrl),
     });
 
