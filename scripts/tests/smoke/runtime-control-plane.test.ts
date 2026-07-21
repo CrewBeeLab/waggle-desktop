@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import type { ModelCatalog, ModelConnection } from '@crewbeelab/waggle-sdk/contracts';
 import { demoProviderAvailability, demoRunModelSurface, demoRunProviderSurface } from '../../../src/shared/fixtures/demo-workspace.ts';
 import { evaluateConfirmationReview } from '../../../src/features/runs/confirmation-review.ts';
+import { createComposerRunOptions, createRunModelRequest, resolveComposerModel } from '../../../src/features/runs/composer-run-request.ts';
+import { mergeModelProviderSources, type ModelProviderViewModel } from '../../../src/features/models/model-provider-catalog.ts';
 import { collectDiffReferences, collectPathCandidates, extractLatestRunStatus, extractLatestRunUpdatedAt, extractPackageList, mapConfirmation, mapConfirmationToChange, mapProject, mapRunDiffFile, mapSession, mergeSessionRunState, resolveAgentPackageIdForSession, titleFromFirstUserMessage } from '../../../src/shared/waggle/runtime-projections.ts';
 import { readProjectFile } from '../helpers/project.ts';
 
@@ -15,6 +18,72 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.equal(demoRunModelSurface.credentialSource, 'none');
   assert.ok(demoRunModelSurface.explain.some((item) => item.message.includes('no raw model credential')));
 
+  const modelCatalog = {
+    version: 'sha256:catalog-smoke',
+    generatedAt: '2026-07-21T00:00:00.000Z',
+    source: { id: 'pi-model-registry', version: '1.0.0' },
+    providers: [{
+      id: 'acme',
+      displayName: 'Acme catalog',
+      kind: 'openai-responses',
+      credentialEnvKeys: ['ACME_API_KEY'],
+      models: { 'acme-code': { name: 'Acme Code', supportsReasoning: true, supportsToolCalling: true } },
+    }],
+  } satisfies ModelCatalog;
+  const modelConnections = [
+    {
+      id: 'acme-team', displayName: 'Acme Team', providerId: 'acme', providerKind: 'openai-responses',
+      scope: { type: 'system' }, models: { 'acme-code': { name: 'Acme Code' } }, defaultModelId: 'acme-code',
+      credential: { type: 'env_ref', envKey: 'ACME_TEAM_KEY' }, status: 'active', source: 'catalog',
+      catalogVersion: modelCatalog.version, createdAt: '2026-07-21T00:00:00.000Z', updatedAt: '2026-07-21T00:00:00.000Z',
+    },
+    {
+      id: 'acme-gateway', displayName: 'Acme Gateway', providerId: 'acme', providerKind: 'openai-chat-completions',
+      scope: { type: 'system' }, baseURL: 'https://gateway.example.test/v1', models: { 'acme-code': { name: 'Acme Code Gateway' } },
+      credential: { type: 'secret_ref', secretRef: 'secret/acme' }, status: 'disabled', source: 'custom',
+      createdAt: '2026-07-21T00:00:00.000Z', updatedAt: '2026-07-21T00:00:00.000Z',
+    },
+  ] satisfies ModelConnection[];
+  const deviceProvider: ModelProviderViewModel = {
+    id: 'device-acme', providerId: 'acme', name: 'Acme on this device', kind: 'openai', runtimeKind: 'openai-responses',
+    source: 'device', status: 'connected', credentialSource: 'env', credentialEnvKey: 'ACME_DEVICE_KEY',
+    models: [{ providerId: 'acme', modelId: 'acme-code', displayName: 'Acme Code' }],
+  };
+  const mergedModels = mergeModelProviderSources([deviceProvider], modelCatalog, modelConnections);
+  assert.deepEqual(mergedModels.map((provider) => provider.id), [
+    'control-plane-default', 'device-acme', 'connection:acme-team', 'connection:acme-gateway', 'catalog:acme',
+  ]);
+  assert.equal(mergedModels.filter((provider) => provider.providerId === 'acme').length, 4, 'same-provider device, connections, and catalog rows must remain distinct');
+  assert.equal(mergedModels.find((provider) => provider.id === 'catalog:acme')?.models[0]?.disabled, true);
+  assert.equal(mergedModels.find((provider) => provider.id === 'connection:acme-gateway')?.status, 'disabled');
+  assert.equal(resolveComposerModel(mergedModels, { providerId: 'catalog:acme', modelId: 'acme-code', source: 'global' }).modelNeedsConnection, true);
+  assert.equal(resolveComposerModel(mergedModels, { providerId: 'connection:missing', modelId: 'acme-code', source: 'global' }).modelNeedsConnection, true);
+
+  const defaultRunOptions = createComposerRunOptions({
+    selectedAgent: {}, selectedModel: { providerId: 'control-plane-default', modelId: 'server-default', source: 'global' },
+    currentProvider: mergedModels[0], reasoningEffort: 'auto', task: 'Use the server default',
+  });
+  assert.equal(defaultRunOptions.model, undefined, 'Control Plane default must omit modelRequest');
+  const connectionProvider = mergedModels.find((provider) => provider.id === 'connection:acme-team');
+  const connectionRunOptions = createComposerRunOptions({
+    selectedAgent: {}, selectedModel: { providerId: 'connection:acme-team', modelId: 'acme-code', source: 'session' },
+    currentProvider: connectionProvider, reasoningEffort: 'high', task: 'Use the governed connection',
+  });
+  const connectionRequest = createRunModelRequest({ model: connectionRunOptions.model, reasoningEffort: connectionRunOptions.reasoningEffort });
+  assert.deepEqual(connectionRequest, { connectionId: 'acme-team', modelId: 'acme-code', settings: { reasoningEffort: 'high' } });
+  assert.equal(connectionRequest?.providerId, undefined, 'Connection authority must not mix provider fields');
+  assert.equal(connectionRequest?.credential, undefined, 'Connection authority must not mix device credentials');
+  const deviceRequest = createRunModelRequest({
+    model: createComposerRunOptions({
+      selectedAgent: {}, selectedModel: { providerId: 'device-acme', modelId: 'acme-code', source: 'global' },
+      currentProvider: deviceProvider, reasoningEffort: 'low', task: 'Use a device env ref',
+    }).model,
+    reasoningEffort: 'low',
+    credential: { type: 'env_ref', envKey: 'ACME_DEVICE_KEY' },
+  });
+  assert.equal(deviceRequest?.providerKind, 'openai-responses');
+  assert.deepEqual(deviceRequest?.credential, { type: 'env_ref', envKey: 'ACME_DEVICE_KEY' });
+
   const runtimeStore = await readProjectFile('src/shared/waggle/runtime-store.ts');
   const desktopApi = await readProjectFile('src/electron/shared/desktop-api.ts');
   const mainProcess = await readProjectFile('src/electron/main/index.ts');
@@ -24,7 +93,8 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   const runtimeFixtures = await readProjectFile('src/shared/waggle/runtime-fixtures.ts');
   const runtimeModels = await readProjectFile('src/shared/waggle/runtime-models.ts');
   const runtimeProjections = await readProjectFile('src/shared/waggle/runtime-projections.ts');
-  const runtimeArchitectureSource = [runtimeStore, runtimeConnection, runtimeFixtures, runtimeModels, runtimeProjections].join('\n');
+  const composerRunRequest = await readProjectFile('src/features/runs/composer-run-request.ts');
+  const runtimeArchitectureSource = [runtimeStore, runtimeConnection, runtimeFixtures, runtimeModels, runtimeProjections, composerRunRequest].join('\n');
   const demoWorkspace = await readProjectFile('src/shared/fixtures/demo-workspace.ts');
 
   assert.match(runtimeArchitectureSource, /templateId:\s*'desktop-default'/);
@@ -92,7 +162,7 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.match(runtimeStore, /type:\s*'env_ref'/);
   assert.match(runtimeStore, /type:\s*'inline_api_key'/);
   assert.match(runtimeStore, /persist:\s*false/);
-  assert.match(runtimeStore, /waggle_desktop_config/);
+  assert.match(runtimeArchitectureSource, /waggle_desktop_config/);
   assert.match(runtimeStore, /waggleConfig\.getAuthKey/);
   assert.match(desktopApi, /waggleConfig/);
   assert.match(preload, /waggleConfig:saveModelProvider/);

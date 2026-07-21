@@ -1,6 +1,13 @@
 import { create } from 'zustand';
-import type { ModelCatalog, ModelConnectionsResponse, ModelProviderKind as RuntimeModelProviderKind } from '@crewbeelab/waggle-sdk/contracts';
-import { defaultModelProviders, type ComposerModelSelection, type ModelProviderKind, type ModelProviderViewModel, type ModelRuntimeKind } from '@/features/models/model-provider-catalog';
+import type { ModelCatalog, ModelConnection, ModelConnectionsResponse } from '@crewbeelab/waggle-sdk/contracts';
+import {
+  defaultModelProviders,
+  mergeModelProviderSources,
+  runtimeKindFromDeviceKind,
+  type ComposerModelSelection,
+  type ModelDiscoveryStatus,
+  type ModelProviderViewModel,
+} from '@/features/models/model-provider-catalog';
 
 export type InspectorTab =
   | 'details'
@@ -51,6 +58,11 @@ export interface LastWorkbenchSelection {
   runId?: string;
 }
 
+export interface ModelDiscoveryClient {
+  catalog: () => Promise<ModelCatalog>;
+  connections: () => Promise<ModelConnectionsResponse>;
+}
+
 export type SelectedObject =
   | { type: 'none' }
   | { type: 'project'; projectId: string }
@@ -80,6 +92,11 @@ interface UIState {
   selectedObject: SelectedObject;
   selectedToolDetail?: ToolInspectorSnapshot;
   modelProviders: ModelProviderViewModel[];
+  deviceModelProviders: ModelProviderViewModel[];
+  serverModelCatalog?: ModelCatalog;
+  serverModelConnections: ModelConnection[];
+  modelDiscoveryStatus: ModelDiscoveryStatus;
+  modelDiscoveryMessage?: string;
   selectedAgent: ComposerAgentSelection;
   selectedModel: ComposerModelSelection;
   reasoningEffort: ReasoningEffort;
@@ -106,7 +123,8 @@ interface UIState {
   setReasoningEffort: (effort: ReasoningEffort) => void;
   upsertModelProvider: (provider: ModelProviderViewModel) => void;
   refreshModelProvidersFromWaggleConfig: () => Promise<void>;
-  refreshModelProvidersFromControlPlane: (catalog: ModelCatalog, connections: ModelConnectionsResponse) => void;
+  refreshModelProvidersFromControlPlane: (client: ModelDiscoveryClient) => Promise<void>;
+  markServerModelProvidersStale: (message?: string) => void;
 }
 
 const developerModeStorageKey = 'waggle.desktop.developerMode';
@@ -217,25 +235,6 @@ const providerKindFromConfig = (kind: string): ModelProviderViewModel['kind'] =>
   return 'openai-compatible';
 };
 
-const runtimeKindFromConfig = (kind: string): ModelRuntimeKind => {
-  if (kind === 'openai') return 'openai-responses';
-  if (kind === 'anthropic') return 'anthropic-messages';
-  if (kind === 'google') return 'google-generative-ai';
-  if (kind === 'ollama') return 'ollama';
-  if (kind === 'openai-responses' || kind === 'openai-chat-completions' || kind === 'anthropic-messages' || kind === 'google-generative-ai' || kind === 'google-vertex' || kind === 'bedrock-converse' || kind === 'openai-compatible' || kind === 'custom') return kind;
-  return 'openai-compatible';
-};
-
-const displayKindForProvider = (providerId: string, runtimeKind: RuntimeModelProviderKind): ModelProviderKind => {
-  if (providerId === 'openai') return 'openai';
-  if (providerId === 'anthropic') return 'anthropic';
-  if (providerId === 'google' || providerId === 'google-vertex') return 'google';
-  if (providerId === 'openrouter') return 'openrouter';
-  if (providerId === 'github-copilot') return 'github-copilot';
-  if (runtimeKind === 'ollama') return 'ollama';
-  return 'openai-compatible';
-};
-
 const persistModelProviders = (_providers: ModelProviderViewModel[]) => {
   try {
     globalThis.localStorage?.removeItem(modelProvidersStorageKey);
@@ -245,10 +244,25 @@ const persistModelProviders = (_providers: ModelProviderViewModel[]) => {
 };
 
 const storedModelPreference = readModelPreference();
-const initialSelectedModel = storedModelPreference.selectedModel?.providerId === 'control-plane-default'
-  ? storedModelPreference.selectedModel
-  : { providerId: 'control-plane-default', modelId: 'server-default', source: 'global' as const };
+const initialSelectedModel = storedModelPreference.selectedModel
+  ?? { providerId: 'control-plane-default', modelId: 'server-default', source: 'global' as const };
 const initialReasoningEffort = storedModelPreference.reasoningEffort ?? 'auto';
+
+const errorStatus = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error
+  ? (error as { status?: unknown }).status
+  : undefined;
+
+const modelDiscoveryErrorMessage = (error: unknown) => error instanceof Error
+  ? error.message
+  : 'Unable to load models and connections from the Control Plane.';
+
+const markServerRowsStale = (providers: ModelProviderViewModel[]) => providers.map((provider) => (
+  provider.source === 'server-catalog' || provider.source === 'server-connection'
+    ? { ...provider, stale: true }
+    : provider
+));
+
+let modelDiscoveryRequestVersion = 0;
 
 export const useUIStore = create<UIState>((set) => ({
   sidebarCollapsed: readSidebarCollapsedPreference(),
@@ -268,6 +282,11 @@ export const useUIStore = create<UIState>((set) => ({
   selectedObject: { type: 'none' },
   selectedToolDetail: undefined,
   modelProviders: readModelProviders(),
+  deviceModelProviders: [],
+  serverModelCatalog: undefined,
+  serverModelConnections: [],
+  modelDiscoveryStatus: 'idle',
+  modelDiscoveryMessage: undefined,
   selectedAgent: {},
   selectedModel: initialSelectedModel,
   reasoningEffort: initialReasoningEffort,
@@ -350,11 +369,12 @@ export const useUIStore = create<UIState>((set) => ({
     return { reasoningEffort };
   }),
   upsertModelProvider: (provider) => set((state) => {
-    const modelProviders = state.modelProviders.some((item) => item.id === provider.id)
-      ? state.modelProviders.map((item) => (item.id === provider.id ? provider : item))
-      : [...state.modelProviders, provider];
+    const deviceModelProviders = state.deviceModelProviders.some((item) => item.id === provider.id)
+      ? state.deviceModelProviders.map((item) => (item.id === provider.id ? provider : item))
+      : [...state.deviceModelProviders, provider];
+    const modelProviders = mergeModelProviderSources(deviceModelProviders, state.serverModelCatalog, state.serverModelConnections);
     persistModelProviders(modelProviders);
-    return { modelProviders };
+    return { deviceModelProviders, modelProviders };
   }),
   refreshModelProvidersFromWaggleConfig: async () => {
     if (!window.waggleDesktop) return;
@@ -364,7 +384,7 @@ export const useUIStore = create<UIState>((set) => ({
       providerId: provider.id,
       name: provider.name,
       kind: providerKindFromConfig(provider.kind),
-      runtimeKind: runtimeKindFromConfig(provider.kind),
+      runtimeKind: runtimeKindFromDeviceKind(provider.kind),
       source: 'device' as const,
       status: providerStatusFromCredential(provider.credentialSource, provider.keyFingerprint),
       baseURL: provider.baseURL,
@@ -383,59 +403,70 @@ export const useUIStore = create<UIState>((set) => ({
 
     const configuredModel = waggleConfig.model?.includes('/') ? waggleConfig.model : undefined;
     const [providerId, modelId] = configuredModel?.split('/') ?? [];
-    set((state) => ({
-      modelProviders: [...defaultModelProviders, ...configuredProviders, ...state.modelProviders.filter((provider) => provider.source === 'server-catalog' || provider.source === 'server-connection')],
-      ...(providerId && modelId && configuredProviders.some((provider) => provider.id === providerId && provider.models.some((model) => model.modelId === modelId))
-        ? { selectedModel: { providerId, modelId, source: 'global' as const } }
-        : { selectedModel: state.selectedModel }),
-    }));
+    set((state) => {
+      const configuredSelectionExists = Boolean(providerId && modelId && configuredProviders.some((provider) => (
+        provider.id === providerId && provider.models.some((model) => model.modelId === modelId)
+      )));
+      const selectedDeviceModelStillExists = configuredProviders.some((provider) => (
+        provider.id === state.selectedModel.providerId && provider.models.some((model) => model.modelId === state.selectedModel.modelId)
+      ));
+      const selectedServerRow = state.selectedModel.providerId.startsWith('connection:') || state.selectedModel.providerId.startsWith('catalog:');
+      const shouldAdoptConfiguredSelection = configuredSelectionExists
+        && !selectedServerRow
+        && (state.selectedModel.providerId === 'control-plane-default' || !selectedDeviceModelStillExists);
+      return {
+        deviceModelProviders: configuredProviders,
+        modelProviders: mergeModelProviderSources(configuredProviders, state.serverModelCatalog, state.serverModelConnections),
+        selectedModel: shouldAdoptConfiguredSelection
+          ? { providerId: providerId!, modelId: modelId!, source: 'global' as const }
+          : state.selectedModel,
+      };
+    });
   },
-  refreshModelProvidersFromControlPlane: (catalog, connections) => set((state) => {
-    const localProviders = state.modelProviders.filter((provider) => provider.source === 'device');
-    const connectedProviderIds = new Set(connections.modelConnections.filter((connection) => connection.status === 'active').map((connection) => connection.providerId));
-    const catalogProviders: ModelProviderViewModel[] = catalog.providers.map((provider) => ({
-      id: `catalog:${provider.id}`,
-      providerId: provider.id,
-      name: provider.displayName,
-      kind: displayKindForProvider(provider.id, provider.kind),
-      runtimeKind: provider.kind,
-      source: 'server-catalog',
-      catalogVersion: catalog.version,
-      status: connectedProviderIds.has(provider.id) ? 'disabled' : 'missing_key',
-      baseURL: provider.defaultBaseURL,
-      credentialSource: 'control-plane',
-      models: Object.entries(provider.models).map(([modelId, model]) => ({
-        providerId: provider.id,
-        modelId,
-        displayName: model.name ?? modelId,
-        supportsReasoning: model.supportsReasoning,
-        supportsTools: model.supportsToolCalling,
-        disabled: true,
-        disabledReason: connectedProviderIds.has(provider.id) ? 'Use a configured connection for this provider.' : 'Connect this provider before using the model.',
-      })),
-    }));
-    const serverConnections: ModelProviderViewModel[] = connections.modelConnections.map((connection) => ({
-      id: `connection:${connection.id}`,
-      providerId: connection.providerId,
-      connectionId: connection.id,
-      name: connection.displayName,
-      kind: displayKindForProvider(connection.providerId, connection.providerKind),
-      runtimeKind: connection.providerKind,
-      source: 'server-connection',
-      catalogVersion: connection.catalogVersion,
-      status: connection.status === 'active' ? (connection.credential.type === 'none' ? 'local' : 'connected') : 'disabled',
-      baseURL: connection.baseURL,
-      credentialSource: 'control-plane',
-      models: Object.entries(connection.models).map(([modelId, model]) => ({
-        providerId: connection.providerId,
-        modelId,
-        displayName: model.name ?? modelId,
-        supportsReasoning: model.supportsReasoning,
-        supportsTools: model.supportsToolCalling,
-        disabled: connection.status !== 'active',
-        disabledReason: connection.status === 'active' ? undefined : 'This connection is disabled.',
-      })),
-    }));
-    return { modelProviders: [...defaultModelProviders, ...localProviders, ...serverConnections, ...catalogProviders] };
-  }),
+  refreshModelProvidersFromControlPlane: async (client) => {
+    const requestVersion = ++modelDiscoveryRequestVersion;
+    set({ modelDiscoveryStatus: 'loading', modelDiscoveryMessage: undefined });
+    try {
+      const [catalog, connections] = await Promise.all([
+        client.catalog(),
+        client.connections(),
+      ]);
+      if (requestVersion !== modelDiscoveryRequestVersion) return;
+      set((state) => ({
+        serverModelCatalog: catalog,
+        serverModelConnections: [...connections.modelConnections],
+        modelProviders: mergeModelProviderSources(state.deviceModelProviders, catalog, connections.modelConnections),
+        modelDiscoveryStatus: 'ready',
+        modelDiscoveryMessage: undefined,
+      }));
+    } catch (error) {
+      if (requestVersion !== modelDiscoveryRequestVersion) return;
+      if (errorStatus(error) === 404) {
+        set((state) => ({
+          serverModelCatalog: undefined,
+          serverModelConnections: [],
+          modelProviders: mergeModelProviderSources(state.deviceModelProviders),
+          modelDiscoveryStatus: 'unsupported',
+          modelDiscoveryMessage: undefined,
+        }));
+        return;
+      }
+      set((state) => ({
+        modelProviders: markServerRowsStale(state.modelProviders),
+        modelDiscoveryStatus: state.serverModelCatalog || state.serverModelConnections.length > 0 ? 'stale' : 'error',
+        modelDiscoveryMessage: modelDiscoveryErrorMessage(error),
+      }));
+    }
+  },
+  markServerModelProvidersStale: (message) => {
+    modelDiscoveryRequestVersion += 1;
+    set((state) => {
+      if (!state.serverModelCatalog && state.serverModelConnections.length === 0) return {};
+      return {
+        modelProviders: markServerRowsStale(state.modelProviders),
+        modelDiscoveryStatus: 'stale',
+        modelDiscoveryMessage: message ?? 'Reconnect to refresh server models and connections.',
+      };
+    });
+  },
 }));

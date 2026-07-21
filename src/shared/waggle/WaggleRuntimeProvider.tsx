@@ -4,29 +4,30 @@ import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
   const initialize = useWaggleRuntimeStore((state) => state.initialize);
+  const client = useWaggleRuntimeStore((state) => state.client);
+  const serverMode = useWaggleRuntimeStore((state) => state.server.mode);
+  const serverStatus = useWaggleRuntimeStore((state) => state.server.status);
   const refreshModelProvidersFromWaggleConfig = useUIStore((state) => state.refreshModelProvidersFromWaggleConfig);
   const refreshModelProvidersFromControlPlane = useUIStore((state) => state.refreshModelProvidersFromControlPlane);
+  const markServerModelProvidersStale = useUIStore((state) => state.markServerModelProvidersStale);
   const initializationStartedRef = useRef(false);
 
   useEffect(() => {
     if (initializationStartedRef.current) return;
     initializationStartedRef.current = true;
-    void (async () => {
-      await initialize();
-      await refreshModelProvidersFromWaggleConfig();
-      const runtime = useWaggleRuntimeStore.getState();
-      if (runtime.server.mode !== 'live' || runtime.server.status !== 'connected') return;
-      try {
-        const [catalog, connections] = await Promise.all([
-          runtime.client.sdk.models.catalog(),
-          runtime.client.sdk.models.connections(),
-        ]);
-        refreshModelProvidersFromControlPlane(catalog, connections);
-      } catch (error) {
-        console.debug('Unable to load Control Plane model catalog.', error);
-      }
-    })();
-  }, [initialize, refreshModelProvidersFromControlPlane, refreshModelProvidersFromWaggleConfig]);
+    void initialize();
+    void refreshModelProvidersFromWaggleConfig();
+  }, [initialize, refreshModelProvidersFromWaggleConfig]);
+
+  useEffect(() => {
+    if (serverMode === 'live' && serverStatus === 'connected') {
+      void refreshModelProvidersFromControlPlane(client.sdk.models);
+      return;
+    }
+    if (serverMode === 'offline' || serverStatus === 'disconnected') {
+      markServerModelProvidersStale();
+    }
+  }, [client, markServerModelProvidersStale, refreshModelProvidersFromControlPlane, serverMode, serverStatus]);
 
   return children;
 }

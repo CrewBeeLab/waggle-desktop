@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Code2, Cpu, KeyRound, Plus, Server, ShieldCheck, TriangleAlert, Wrench } from 'lucide-react';
+import { CheckCircle2, Code2, Cpu, KeyRound, Plus, RefreshCw, Server, ShieldCheck, TriangleAlert, Wrench } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
 import { ModelSelectorPopover, useSelectedModelLabel } from '@/features/models/components/ModelProviderControls';
+import {
+  formatModelConnectionError,
+  ServerModelConnectionDialog,
+  type ServerModelConnectionDialogTarget,
+} from '@/features/models/components/ServerModelConnectionDialog';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 interface DesktopDiagnosticsView {
@@ -19,17 +24,25 @@ export function SettingsPage() {
   const developerMode = useUIStore((state) => state.developerMode);
   const toggleDeveloperMode = useUIStore((state) => state.toggleDeveloperMode);
   const modelProviders = useUIStore((state) => state.modelProviders);
+  const serverModelConnections = useUIStore((state) => state.serverModelConnections);
   const setConnectProviderOpen = useUIStore((state) => state.setConnectProviderOpen);
+  const modelDiscoveryStatus = useUIStore((state) => state.modelDiscoveryStatus);
+  const modelDiscoveryMessage = useUIStore((state) => state.modelDiscoveryMessage);
+  const refreshModelProvidersFromControlPlane = useUIStore((state) => state.refreshModelProvidersFromControlPlane);
   const modelLabel = useSelectedModelLabel();
   const server = useWaggleRuntimeStore((state) => state.server);
   const eventPreference = useWaggleRuntimeStore((state) => state.eventPreference);
   const setEventPreference = useWaggleRuntimeStore((state) => state.setEventPreference);
   const setControlPlaneUrl = useWaggleRuntimeStore((state) => state.setControlPlaneUrl);
+  const runtimeClient = useWaggleRuntimeStore((state) => state.client);
   const [serverUrlDraft, setServerUrlDraft] = useState(server.url);
   const [tokenDraft, setTokenDraft] = useState('');
   const [diagnostics, setDiagnostics] = useState<DesktopDiagnosticsView | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [serverConnectionTarget, setServerConnectionTarget] = useState<ServerModelConnectionDialogTarget | null>(null);
+  const [serverConnectionMutationId, setServerConnectionMutationId] = useState<string | null>(null);
+  const [serverConnectionMessage, setServerConnectionMessage] = useState<string | null>(null);
 
   useEffect(() => {
     setServerUrlDraft(server.url);
@@ -75,6 +88,22 @@ export function SettingsPage() {
       setMessage(error instanceof Error ? error.message : 'Unable to save connection profile.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const setServerConnectionStatus = async (connectionId: string, status: 'active' | 'disabled') => {
+    setServerConnectionMutationId(connectionId);
+    setServerConnectionMessage(null);
+    try {
+      await runtimeClient.sdk.models.setConnectionStatus(connectionId, status);
+      await refreshModelProvidersFromControlPlane(runtimeClient.sdk.models);
+    } catch (error) {
+      setServerConnectionMessage(formatModelConnectionError(error));
+      if ((error as { code?: string }).code === 'model_connection_not_found') {
+        await refreshModelProvidersFromControlPlane(runtimeClient.sdk.models);
+      }
+    } finally {
+      setServerConnectionMutationId(null);
     }
   };
 
@@ -156,14 +185,50 @@ export function SettingsPage() {
             </div>
             <div className="flex items-center gap-2">
               <ModelSelectorPopover />
+              {modelDiscoveryStatus !== 'unsupported' && server.mode === 'live' && server.status === 'connected' && (
+                <button type="button" aria-label="Add server connection" onClick={() => setServerConnectionTarget({ mode: 'create' })} className="flex items-center gap-1.5 rounded border border-wg-border-default px-3 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
+                  <Plus size={13} /> Add server connection
+                </button>
+              )}
               <button type="button" onClick={() => setConnectProviderOpen(true)} className="flex items-center gap-1.5 rounded border border-wg-border-default px-3 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
-                <Plus size={13} /> Add provider
+                <Plus size={13} /> Add device provider
               </button>
             </div>
           </div>
+          {modelDiscoveryStatus !== 'unsupported' && modelDiscoveryStatus !== 'idle' && (
+            <div data-model-discovery-status={modelDiscoveryStatus} className="mb-3 flex min-h-9 items-center justify-between gap-3 rounded-md border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-secondary">
+              <span className="flex min-w-0 items-center gap-2">
+                {modelDiscoveryStatus === 'loading' && <RefreshCw size={13} className="shrink-0 animate-spin" />}
+                <span className="truncate" title={modelDiscoveryMessage}>
+                  {modelDiscoveryStatus === 'loading'
+                    ? 'Loading models and connections from this server…'
+                    : modelDiscoveryStatus === 'ready'
+                      ? 'Server models and connections are up to date.'
+                      : modelDiscoveryStatus === 'stale'
+                        ? 'Server model information may be out of date.'
+                        : 'Server models could not be loaded.'}
+                </span>
+              </span>
+              {(modelDiscoveryStatus === 'stale' || modelDiscoveryStatus === 'error') && (
+                <button
+                  type="button"
+                  disabled={server.mode !== 'live' || server.status !== 'connected'}
+                  onClick={() => void refreshModelProvidersFromControlPlane(runtimeClient.sdk.models)}
+                  className="shrink-0 rounded border border-wg-border-default px-2.5 py-1 text-xs text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+          {serverConnectionMessage && <div role="alert" className="mb-3 rounded border border-wg-danger/35 bg-wg-bg-surface px-3 py-2 text-xs text-wg-danger">{serverConnectionMessage}</div>}
           <div className="divide-y divide-wg-border-subtle border-y border-wg-border-subtle">
-            {modelProviders.map((provider) => (
-              <div key={provider.id} className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+            {modelProviders.map((provider) => {
+              const serverConnection = provider.connectionId
+                ? serverModelConnections.find((connection) => connection.id === provider.connectionId)
+                : undefined;
+              return (
+              <div key={provider.id} data-model-provider-source={provider.source} className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="truncate text-sm font-medium text-wg-text-primary">{provider.name}</span>
@@ -171,17 +236,41 @@ export function SettingsPage() {
                   </div>
                   <div className="mt-1 truncate text-xs text-wg-text-muted">{provider.models.map((model) => model.displayName).join(', ') || 'No models available'}</div>
                 </div>
-                <span className="text-xs text-wg-text-muted">
-                  {provider.status === 'local'
+                <div className="flex items-center justify-end gap-2 text-xs text-wg-text-muted">
+                  <span>
+                  {provider.source === 'control-plane-default'
+                    ? 'Control Plane default'
+                    : provider.source === 'server-connection'
+                      ? provider.stale ? 'Server connection · stale' : 'Server connection'
+                      : provider.source === 'server-catalog'
+                        ? 'Discovery only'
+                        : provider.status === 'local'
                     ? 'No key required'
                     : provider.credentialSource === 'env'
                       ? 'Environment variable'
                       : provider.credentialSource === 'waggle_auth'
                         ? 'Stored on this device'
                         : 'Not configured'}
-                </span>
+                  </span>
+                  {provider.source === 'server-catalog' && (
+                    <button type="button" onClick={() => setServerConnectionTarget({ mode: 'create', providerId: provider.providerId })} className="rounded border border-wg-border-default px-2 py-1 text-wg-honey hover:bg-wg-bg-surface">Connect</button>
+                  )}
+                  {serverConnection && (
+                    <>
+                      <button type="button" onClick={() => setServerConnectionTarget({ mode: 'edit', connection: serverConnection })} className="rounded border border-wg-border-default px-2 py-1 text-wg-text-secondary hover:bg-wg-bg-surface">Edit</button>
+                      <button
+                        type="button"
+                        disabled={serverConnectionMutationId === serverConnection.id}
+                        onClick={() => void setServerConnectionStatus(serverConnection.id, serverConnection.status === 'active' ? 'disabled' : 'active')}
+                        className="rounded border border-wg-border-default px-2 py-1 text-wg-text-secondary hover:bg-wg-bg-surface disabled:opacity-50"
+                      >
+                        {serverConnectionMutationId === serverConnection.id ? 'Saving…' : serverConnection.status === 'active' ? 'Disable' : 'Enable'}
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
-            ))}
+            );})}
           </div>
         </section>
 
@@ -235,6 +324,7 @@ export function SettingsPage() {
           </div>
         </section>
       </div>
+      <ServerModelConnectionDialog target={serverConnectionTarget} onClose={() => setServerConnectionTarget(null)} />
     </div>
   );
 }

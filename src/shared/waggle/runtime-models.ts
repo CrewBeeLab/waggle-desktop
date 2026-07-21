@@ -4,6 +4,7 @@ import type {
   ClientCompatibilityResponse,
   CreateSessionRunRequest,
   JsonObject,
+  ModelProviderKind,
 } from '@crewbeelab/waggle-sdk/contracts';
 import type { RuntimeProjectLocation } from '@/shared/waggle/project-location';
 
@@ -146,9 +147,9 @@ export interface CreateWorkbenchRunOptions {
   sessionId?: string;
   task?: string;
   model?: {
-    providerId: string;
+    providerId?: string;
     connectionId?: string;
-    providerKind?: 'openai-responses' | 'openai-chat-completions' | 'anthropic-messages' | 'google-generative-ai' | 'google-vertex' | 'bedrock-converse' | 'openai-compatible' | 'ollama' | 'custom';
+    providerKind?: ModelProviderKind;
     modelId: string;
     baseURL?: string;
     credentialEnvKey?: string;

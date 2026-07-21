@@ -188,6 +188,10 @@ Use it to decide what must be tested before claiming frontend readiness.
 | Secure token status | Implemented | `SettingsPage`, Electron diagnostics |
 | Developer Mode toggle and persistence | Implemented | `ui-store`, `TopCommandBar`, `SettingsPage` |
 | Model selector | Implemented | `ModelSelectorPopover` |
+| Server Model Catalog and Connection merge | Implemented | `WaggleRuntimeProvider`, `ui-store`, `model-provider-catalog`; live Control Plane loads Catalog/Connections in parallel after connection, preserves duplicate-provider Connection rows, and marks Catalog rows discovery-only |
+| Model discovery compatibility/recovery | Implemented | Model APIs returning `404` preserve Control Plane Default and Device Providers; loading/error/stale states keep selector geometry stable and expose Retry without deleting device configuration |
+| Server Connection run authority | Implemented | `createRunModelRequest`; Connection selection emits only `connectionId`, `modelId`, and `settings`, while device requests retain explicit adapter and ephemeral/env credential mapping |
+| Server Connection management | Implemented | `ServerModelConnectionDialog`, `SettingsPage`; compatible live servers expose Catalog/custom create, same-ID edit, active/disabled status changes, system/project scope, and env/secret/credentialless references without any raw-key field |
 | Model provider settings dialog | Implemented | `ConnectModelProviderDialog` |
 | Env ref credential mode | Implemented | `saveModelProvider`, `{env:...}` |
 | Local API key credential mode | Implemented | Waggle auth fallback, `{waggle_auth:...}` |
@@ -245,7 +249,7 @@ npm run test:frontend:matrix
 | Approvals and pending actions | FE-APP-01..FE-APP-07 | `npm run test:frontend:user-flows`; live/manual for real shell and file-change approval | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/run-composer.test.ts`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts` |
 | Files, changes, diff review | FE-FILE-01..FE-FILE-05; FE-CHG-01..FE-CHG-04 | `npm run test:frontend:user-flows`; manual/live for real file content/diff | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/workbench-shell.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts` |
 | Inspector, Developer Mode, evidence | FE-DEV-01..FE-DEV-07 | `npm run test:frontend:user-flows`; `npm test` guard | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts`; `scripts/tests/smoke/workbench-shell.test.ts` |
-| Diagnostics, settings, model config, reference | FE-SET-01..FE-SET-09 | `npm run test:frontend:user-flows`; `npm run test:desktop:settings`; manual Electron for provider save variants | `scripts/desktop-harness-smoke.mjs`; `tests/ui/waggle-desktop.cases.json`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts` |
+| Diagnostics, settings, model config, reference | FE-SET-01..FE-SET-10 | `npm run test:frontend:user-flows`; `npm run test:desktop:settings`; manual Electron for provider save variants | `scripts/desktop-harness-smoke.mjs`; `tests/ui/waggle-desktop.cases.json`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts` |
 | Renderer/Electron/security boundaries | FE-SEC-01..FE-SEC-08 | `npm run test:frontend:user-flows`; `npm test` guard | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/renderer-boundaries.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts` |
 | Visual, accessibility, performance obligations | FE-VIS-01..FE-VIS-07; FE-A11Y-01..FE-A11Y-07; FE-PERF-01..FE-PERF-04 | `npm run test:frontend:matrix`; `npm run test:bundle`; manual/load QA | `scripts/tests/smoke/frontend-feature-matrix.test.ts`; `scripts/tests/bundle-budget.mjs`; this document |
 
@@ -373,6 +377,7 @@ npm run test:frontend:matrix
 | FE-SET-07 | Product integration reference | Harness | Ordinary Settings contains no provider/boundary implementation terms; Developer Mode reveals compact business-confirmation guidance without implying Desktop owns product confirmation. |
 | FE-SET-08 | Sidecar boundary | Harness | Ordinary Settings exposes no unfinished Sidecar card or lifecycle controls; Developer Mode truthfully reports the local sidecar as unavailable. |
 | FE-SET-09 | Bounded Settings navigation | Live CDP interaction + visual | At the minimum supported viewport, connection, live updates, models, Developer Mode, and troubleshooting remain in one scrollable surface; the generic `scroll` action reaches recovery controls without horizontal overflow. Execute `npm run test:desktop:settings` and inspect both screenshots. |
+| FE-SET-10 | Discover and manage server models without treating Catalog as access | Mapper/request smoke + Electron Harness + live CDP network/visual | A live connection issues one Catalog and one Connection request in parallel, keeps Device rows independent, preserves multiple same-provider Connections, and renders Catalog-only models disabled with an explicit connection path. The reference-only server form exposes no raw-key field; Harness creates, same-ID edits, disables, and refreshes a Connection. Server Connection Run mapping contains no provider/base URL/credential fields. A `404` preserves the default/device path; transient failure preserves stale rows and offers Retry. |
 
 ### 3.9 Renderer, Electron, and security boundaries
 

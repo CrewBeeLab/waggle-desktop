@@ -7,6 +7,7 @@ import type {
 } from '@crewbeelab/waggle-sdk/contracts';
 import { create } from 'zustand';
 import { extractComposerFileReferences } from '@/features/runs/composer-file-references';
+import { createRunModelRequest } from '@/features/runs/composer-run-request';
 import {
   createRuntimeClient,
   defaultAuthToken,
@@ -53,7 +54,6 @@ import {
   mergeSessionRunState,
   resolveAgentPackageIdForSession,
   titleFromFirstUserMessage,
-  toRunModelReasoningEffort,
 } from '@/shared/waggle/runtime-projections';
 
 export type {
@@ -862,18 +862,11 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     if (options?.model?.credentialSource === 'waggle_auth' && !inlineModelSecret) {
       throw new Error(`Local Waggle auth key is missing for provider ${waggleAuthProviderId}. Re-save the model provider in Desktop settings.`);
     }
-    const modelRequest: RunModelRequest | undefined = options?.model ? {
-      ...(options.model.connectionId ? { connectionId: options.model.connectionId } : {}),
-      ...(options.model.connectionId ? {} : { providerId: options.model.providerId }),
-      ...(options.model.connectionId || !options.model.providerKind ? {} : { providerKind: options.model.providerKind }),
-      modelId: options.model.modelId,
-      ...(options.model.connectionId || !options.model.baseURL ? {} : { baseUrl: options.model.baseURL }),
-      ...(options.model.connectionId || !modelCredential ? {} : { credential: modelCredential }),
-      settings: {
-        ...(toRunModelReasoningEffort(options.reasoningEffort) ? { reasoningEffort: toRunModelReasoningEffort(options.reasoningEffort) } : {}),
-      },
-      reason: options.model.credentialSource === 'waggle_auth' ? 'waggle_desktop_config' : `Waggle Desktop Direct Mode model selection (${options.model.source ?? 'session'} preference). Raw model credentials stay outside renderer state and ordinary metadata.`,
-    } : undefined;
+    const modelRequest = createRunModelRequest({
+      model: options?.model,
+      reasoningEffort: options?.reasoningEffort,
+      credential: modelCredential,
+    });
     const modelReasoningLabel = options?.reasoningEffort ?? 'auto';
     const explicitSessionId = options?.sessionId && options.sessionId !== 'sdk' ? options.sessionId : undefined;
     let sessionId = explicitSessionId;
@@ -922,7 +915,8 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
           ...(options?.agentId ? { selectedAgentId: options.agentId } : {}),
           ...(options?.agentPackageId ? { selectedAgentPackageId: options.agentPackageId } : {}),
           ...(modelRequest ? {
-            modelProviderId: modelRequest.providerId,
+            ...(modelRequest.connectionId ? { modelConnectionId: modelRequest.connectionId } : {}),
+            ...(modelRequest.providerId ? { modelProviderId: modelRequest.providerId } : {}),
             modelId: modelRequest.modelId,
             reasoningEffort: modelReasoningLabel,
           } : {}),

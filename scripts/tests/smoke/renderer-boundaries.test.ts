@@ -40,6 +40,8 @@ export const verifyRendererBoundarySmoke = async () => {
   assert.match(baseStyles, /:focus-visible/);
   assert.match(baseStyles, /outline: 2px solid var\(--color-wg-honey-soft\) !important/);
   const mainProcess = await readProjectFile('src/electron/main/index.ts');
+  assert.match(mainProcess, /app\.disableHardwareAcceleration\(\)/);
+  assert.ok(mainProcess.indexOf('app.disableHardwareAcceleration()') < mainProcess.indexOf('app.whenReady()'));
   assert.match(mainProcess, /setWindowOpenHandler[\s\S]*normalizeAllowedExternalUrl/);
   assert.match(mainProcess, /will-navigate[\s\S]*normalizeAllowedExternalUrl/);
   assert.match(mainProcess, /shell:openExternal[\s\S]*external_url_not_allowed/);

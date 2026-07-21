@@ -46,7 +46,7 @@ export function EmptyWorkbenchPage() {
   const routeRunId = new URLSearchParams(location.search).get('runId') ?? undefined;
   const draftMode = new URLSearchParams(location.search).get('draft') === '1';
   const sessionId = draftMode ? undefined : routeSessionId ?? (selectedObject.type === 'session' && selectedObject.projectId === projectId ? selectedObject.sessionId : undefined);
-  const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel);
+  const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel, projectId);
   const isOffline = server.mode !== 'live' || server.status !== 'connected';
   const canSubmit = (isOffline || Boolean(text.trim())) && !creatingRun;
 

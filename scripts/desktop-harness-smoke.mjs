@@ -62,6 +62,22 @@ const state = {
   failedSessionRunRequests: 0,
   failBootstrapRequests: false,
   bootstrapFailureRequests: 0,
+  modelCatalogRequests: 0,
+  modelConnectionRequests: 0,
+  modelConnectionMutations: [],
+  modelConnections: [
+    {
+      id: 'harness-team', displayName: 'Harness Team', providerId: 'harness-provider', providerKind: 'openai-responses',
+      scope: { type: 'system' }, models: { 'harness-model': { name: 'Harness team model' } }, defaultModelId: 'harness-model',
+      credential: { type: 'env_ref', envKey: 'HARNESS_TEAM_KEY' }, status: 'active', source: 'catalog',
+      catalogVersion: 'sha256:harness-model-catalog', createdAt: now(), updatedAt: now(),
+    },
+    {
+      id: 'harness-gateway', displayName: 'Harness Gateway', providerId: 'harness-provider', providerKind: 'openai-chat-completions',
+      scope: { type: 'system' }, baseURL: 'https://gateway.example.test/v1', models: { 'harness-model': { name: 'Harness gateway model' } },
+      credential: { type: 'secret_ref', secretRef: 'harness/gateway' }, status: 'active', source: 'custom', createdAt: now(), updatedAt: now(),
+    },
+  ],
   requestLog: [],
 };
 
@@ -444,6 +460,51 @@ function createMockControlPlane() {
       }
       if (request.method === 'GET' && pathname === '/waggle/v1/doctor') {
         return json(response, 200, { template: 'desktop-default', filesystem: 'process_local', placement: 'desktop_local', capabilityBinding: true, runProviderSurface: true, businessEffectProposal: true, authToken: 'HARNESS_DIAGNOSTIC_SECRET', nested: { authorization: 'Bearer HARNESS_BEARER_SECRET' } });
+      }
+      if (request.method === 'GET' && pathname === '/waggle/v1/model-catalog') {
+        state.modelCatalogRequests += 1;
+        return json(response, 200, {
+          version: 'sha256:harness-model-catalog',
+          generatedAt: now(),
+          source: { id: 'harness-pi-registry', version: '1.0.0' },
+          providers: [{
+            id: 'harness-provider',
+            displayName: 'Harness catalog provider',
+            kind: 'openai-responses',
+            credentialEnvKeys: ['HARNESS_PROVIDER_API_KEY'],
+            models: { 'harness-model': { name: 'Harness catalog model', supportsReasoning: true, supportsToolCalling: true } },
+          }],
+        });
+      }
+      if (request.method === 'GET' && pathname === '/waggle/v1/model-connections') {
+        state.modelConnectionRequests += 1;
+        return json(response, 200, { modelConnections: state.modelConnections });
+      }
+      if (request.method === 'POST' && pathname === '/waggle/v1/model-connections') {
+        const body = await readJson(request);
+        const existingIndex = body.id ? state.modelConnections.findIndex((connection) => connection.id === body.id) : -1;
+        const existing = existingIndex >= 0 ? state.modelConnections[existingIndex] : undefined;
+        const connection = {
+          ...body,
+          id: body.id ?? `harness-created-${state.modelConnectionMutations.length + 1}`,
+          status: existing?.status ?? 'active',
+          createdAt: existing?.createdAt ?? now(),
+          updatedAt: now(),
+        };
+        if (existingIndex >= 0) state.modelConnections[existingIndex] = connection;
+        else state.modelConnections.push(connection);
+        state.modelConnectionMutations.push({ method: 'POST', body });
+        return json(response, 200, connection);
+      }
+      const modelConnectionStatusMatch = pathname.match(/^\/waggle\/v1\/model-connections\/([^/]+)$/);
+      if (request.method === 'PATCH' && modelConnectionStatusMatch) {
+        const body = await readJson(request);
+        const connection = state.modelConnections.find((item) => item.id === modelConnectionStatusMatch[1]);
+        if (!connection) return json(response, 404, { error: 'model_connection_not_found' });
+        connection.status = body.status;
+        connection.updatedAt = now();
+        state.modelConnectionMutations.push({ method: 'PATCH', connectionId: connection.id, body });
+        return json(response, 200, connection);
       }
       if (request.method === 'GET' && pathname === '/waggle/v1/projects') return json(response, 200, { projects: state.projects });
       if (request.method === 'POST' && pathname === '/waggle/v1/projects') return json(response, 200, { project: state.projects[0] });
@@ -1157,6 +1218,40 @@ async function driveHarness(cdp, configHome, dataHome) {
       const settings = document.querySelector('[data-settings-page]');
       if (!settings) throw new Error('Settings page root is unavailable');
       const ordinaryText = settings.textContent ?? '';
+      for (const expectedModelSurface of ['Harness Team', 'Harness Gateway', 'Harness catalog provider', 'Discovery only']) {
+        if (!ordinaryText.includes(expectedModelSurface)) throw new Error('Settings did not merge server model surface: ' + expectedModelSurface + ' -- ' + ordinaryText);
+      }
+      if (settings.querySelector('[data-model-discovery-status]')?.getAttribute('data-model-discovery-status') !== 'ready') throw new Error('Server model discovery did not reach ready state');
+      const addServerConnection = settings.querySelector('button[aria-label="Add server connection"]');
+      if (!addServerConnection) throw new Error('Server Connection management was unavailable for a compatible live Control Plane');
+      addServerConnection.click();
+      await h.waitText('Add server connection', 12000);
+      let serverConnectionDialog = document.querySelector('[role="dialog"][aria-labelledby="server-model-connection-title"]');
+      if (!serverConnectionDialog || serverConnectionDialog.querySelector('input[type="password"]')) throw new Error('Server Connection form is missing or accepts a raw key');
+      await h.setInput('input[aria-label="Server connection name"]', 'Harness Created');
+      let saveServerConnection = Array.from(serverConnectionDialog.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Save connection');
+      if (!saveServerConnection) throw new Error('Server Connection save action is unavailable');
+      saveServerConnection.click();
+      await h.waitText('Harness Created', 12000);
+      let createdRow = Array.from(settings.querySelectorAll('[data-model-provider-source="server-connection"]')).find((row) => row.textContent?.includes('Harness Created'));
+      if (!createdRow) throw new Error('Created server Connection did not refresh into Settings');
+      const editCreated = Array.from(createdRow.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Edit');
+      if (!editCreated) throw new Error('Server Connection edit action is unavailable');
+      editCreated.click();
+      await h.waitText('Edit server connection', 12000);
+      await h.setInput('input[aria-label="Server connection name"]', 'Harness Edited');
+      serverConnectionDialog = document.querySelector('[role="dialog"][aria-labelledby="server-model-connection-title"]');
+      saveServerConnection = Array.from(serverConnectionDialog?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Save connection');
+      if (!saveServerConnection) throw new Error('Edited server Connection cannot be saved');
+      saveServerConnection.click();
+      await h.waitText('Harness Edited', 12000);
+      createdRow = Array.from(settings.querySelectorAll('[data-model-provider-source="server-connection"]')).find((row) => row.textContent?.includes('Harness Edited'));
+      const disableCreated = Array.from(createdRow?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Disable');
+      if (!disableCreated) throw new Error('Server Connection disable action is unavailable');
+      disableCreated.click();
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      createdRow = Array.from(settings.querySelectorAll('[data-model-provider-source="server-connection"]')).find((row) => row.textContent?.includes('Harness Edited'));
+      if (!createdRow?.textContent?.includes('disabled')) throw new Error('Disabled server Connection did not refresh its status');
       for (const internalTerm of ['SDK over HTTP/SSE', 'P1 / not implemented', 'ProviderAvailability', 'RunPermissionBoundary', 'process_local']) {
         if (ordinaryText.includes(internalTerm)) throw new Error('Ordinary Settings leaked an implementation term: ' + internalTerm);
       }
@@ -1186,7 +1281,7 @@ async function driveHarness(cdp, configHome, dataHome) {
   await runUserFlowStep(['FE-SET-04', 'FE-SEC-03', 'FE-A11Y-01'], 'Switch a provider from a local key to an environment reference', async () => {
     await call(`
       const settings = document.querySelector('[data-settings-page]');
-      const trigger = Array.from(settings?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Add provider');
+      const trigger = Array.from(settings?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Add device provider');
       if (!trigger) throw new Error('Add provider action is unavailable');
       trigger.focus();
       trigger.click();
@@ -1231,10 +1326,10 @@ async function driveHarness(cdp, configHome, dataHome) {
       const close = dialog?.querySelector('button[aria-label="Close model provider dialog"]');
       close?.click();
       await new Promise((resolve) => setTimeout(resolve, 140));
-      const trigger = Array.from(document.querySelectorAll('[data-settings-page] button')).find((button) => button.textContent?.trim() === 'Add provider');
+      const trigger = Array.from(document.querySelectorAll('[data-settings-page] button')).find((button) => button.textContent?.trim() === 'Add device provider');
       if (dialog?.isConnected || document.activeElement !== trigger) throw new Error('Provider dialog did not close and restore Add provider focus');
       const settingsText = document.querySelector('[data-settings-page]')?.textContent ?? '';
-      if (!settingsText.includes('Environment variable') || !settingsText.includes('Selected for new runs: Z.ai · GLM 5.1')) throw new Error('Settings did not reflect the saved Env-ref provider: ' + settingsText);
+      if (!settingsText.includes('Environment variable') || !settingsText.includes('Selected for new runs: Z.ai / GLM 5.1')) throw new Error('Settings did not reflect the saved Env-ref provider: ' + settingsText);
       return true;
     `);
   });
@@ -1487,7 +1582,7 @@ async function main() {
     if (runRequest?.contextPatch?.fileReferences?.[0]?.path !== changedPath || runRequest.contextPatch.fileReferences[0].source !== 'waggle_desktop_project_files') {
       throw new Error(`Expected structured governed contextPatch file reference. request=${JSON.stringify(runRequest).slice(0, 1200)}`);
     }
-    if (modelRequest?.providerId !== 'zai' || modelRequest?.modelId !== 'glm-5.1') {
+    if (modelRequest?.providerId !== 'zai' || modelRequest?.providerKind !== 'openai-compatible' || modelRequest?.modelId !== 'glm-5.1') {
       throw new Error(`Expected configured zai/glm-5.1 modelRequest. request=${JSON.stringify(state.sessionRunRequests[0]).slice(0, 1000)}`);
     }
     if (modelRequest?.credential?.type !== 'inline_api_key' || modelRequest.credential.persist !== false || modelRequest.credential.apiKey !== 'harness-zai-secret') {
@@ -1499,6 +1594,20 @@ async function main() {
     }
     if (!configText.includes('{waggle_auth:zai}')) {
       throw new Error('Waggle config did not keep waggle_auth credential reference.');
+    }
+    if (state.modelCatalogRequests < 1 || state.modelConnectionRequests < 1) {
+      throw new Error(`Expected Desktop to load model Catalog and Connections after live connection. catalog=${state.modelCatalogRequests} connections=${state.modelConnectionRequests}`);
+    }
+    const connectionCreates = state.modelConnectionMutations.filter((mutation) => mutation.method === 'POST');
+    const connectionStatusChanges = state.modelConnectionMutations.filter((mutation) => mutation.method === 'PATCH');
+    if (connectionCreates.length !== 2 || connectionStatusChanges.length !== 1) {
+      throw new Error(`Expected create/edit/disable server Connection mutations. mutations=${JSON.stringify(state.modelConnectionMutations)}`);
+    }
+    if (connectionCreates.some((mutation) => JSON.stringify(mutation.body).includes('apiKey')) || connectionCreates[0]?.body?.credential?.type !== 'env_ref') {
+      throw new Error(`Server Connection mutation leaked or did not use a credential reference. mutations=${JSON.stringify(state.modelConnectionMutations)}`);
+    }
+    if (!connectionCreates[1]?.body?.id || connectionStatusChanges[0]?.body?.status !== 'disabled') {
+      throw new Error(`Server Connection edit/status authority was incorrect. mutations=${JSON.stringify(state.modelConnectionMutations)}`);
     }
     if (/Electron Security Warning \(Insecure Content-Security-Policy\)|violates the following Content Security Policy directive/i.test(electronDiagnostics)) {
       throw new Error(`Electron renderer reported an insecure or violated Content Security Policy: ${electronDiagnostics.slice(-2000)}`);

@@ -6,6 +6,10 @@ import { WaggleModelConfigStore } from './waggle-model-config-store';
 import type { ServerProfile } from '../shared/desktop-api';
 import { normalizeAllowedExternalUrl } from '../../shared/security/external-url';
 
+// The workbench does not need GPU acceleration, and software rendering avoids
+// native Chromium startup failures on Windows display-driver configurations.
+app.disableHardwareAcceleration();
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const profileStore = new ServerProfileStore();
 const waggleModelConfigStore = new WaggleModelConfigStore();

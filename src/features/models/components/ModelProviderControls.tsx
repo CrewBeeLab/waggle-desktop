@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Plus, SlidersHorizontal } from 'lucide-react';
+import { Check, ChevronDown, Plus, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
-import { formatSelectedModelLabel, modelProviderKindLabels, type ModelProviderKind } from '@/features/models/model-provider-catalog';
+import { formatSelectedModelLabel, isModelProviderInProjectScope, modelProviderKindLabels, type ModelProviderKind } from '@/features/models/model-provider-catalog';
 import { cn } from '@/shared/lib/cn';
 import { useModalFocus } from '@/shared/hooks/use-modal-focus';
+import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 export function useSelectedModelLabel() {
   const modelProviders = useUIStore((state) => state.modelProviders);
@@ -20,8 +21,15 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
   const setSelectedModel = useUIStore((state) => state.setSelectedModel);
   const setConnectProviderOpen = useUIStore((state) => state.setConnectProviderOpen);
   const setModelSettingsOpen = useUIStore((state) => state.setModelSettingsOpen);
+  const selectedProjectId = useUIStore((state) => state.selectedProjectId);
+  const modelDiscoveryStatus = useUIStore((state) => state.modelDiscoveryStatus);
+  const modelDiscoveryMessage = useUIStore((state) => state.modelDiscoveryMessage);
+  const refreshModelProvidersFromControlPlane = useUIStore((state) => state.refreshModelProvidersFromControlPlane);
+  const runtimeClient = useWaggleRuntimeStore((state) => state.client);
+  const server = useWaggleRuntimeStore((state) => state.server);
   const label = useSelectedModelLabel();
   const [open, setOpen] = useState(false);
+  const [openAbove, setOpenAbove] = useState(compact);
   const [query, setQuery] = useState('');
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -53,6 +61,18 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
 
   useLayoutEffect(() => {
     if (!open) return undefined;
+    if (!compact && !openAbove) {
+      const triggerBounds = triggerRef.current?.getBoundingClientRect();
+      const popoverBounds = popoverRef.current?.getBoundingClientRect();
+      if (
+        triggerBounds
+        && popoverBounds
+        && popoverBounds.bottom > window.innerHeight - 8
+        && triggerBounds.top - popoverBounds.height >= 8
+      ) {
+        setOpenAbove(true);
+      }
+    }
     searchRef.current?.focus({ preventScroll: true });
     const focusFrame = requestAnimationFrame(() => {
       if (!popoverRef.current?.contains(document.activeElement)) {
@@ -60,7 +80,7 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
       }
     });
     return () => cancelAnimationFrame(focusFrame);
-  }, [open]);
+  }, [compact, open, openAbove]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -102,10 +122,17 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
       <button
         ref={triggerRef}
         type="button"
-        onClick={() => open ? closePopover(false) : setOpen(true)}
+        onClick={() => {
+          if (open) closePopover(false);
+          else {
+            setOpenAbove(compact);
+            setOpen(true);
+          }
+        }}
         onKeyDown={(event) => {
           if (!open && (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ')) {
             event.preventDefault();
+            setOpenAbove(compact);
             setOpen(true);
           } else if (open && event.key === 'Escape') {
             event.preventDefault();
@@ -129,7 +156,7 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
       {open && (
         <div ref={popoverRef} role="dialog" aria-label="Choose model" onKeyDown={onPopoverKeyDown} className={cn(
           'absolute right-0 z-50 w-[360px] rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-3 shadow-2xl shadow-black/30',
-          compact ? 'bottom-full mb-2' : 'top-full mt-2',
+          openAbove ? 'bottom-full mb-2' : 'top-full mt-2',
         )}>
           <div className="mb-3 flex items-center gap-2">
             <input
@@ -148,6 +175,25 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
             </button>
           </div>
 
+          {modelDiscoveryStatus === 'loading' && (
+            <div role="status" aria-live="polite" className="mb-2 flex min-h-8 items-center gap-2 rounded-md border border-wg-border-subtle bg-wg-bg-surface px-2.5 text-[11px] text-wg-text-muted">
+              <RefreshCw size={12} className="animate-spin" /> Loading server models…
+            </div>
+          )}
+          {(modelDiscoveryStatus === 'stale' || modelDiscoveryStatus === 'error') && (
+            <div className="mb-2 flex min-h-8 items-center justify-between gap-2 rounded-md border border-wg-honey/30 bg-wg-honey/5 px-2.5 py-1.5 text-[11px] text-wg-text-secondary">
+              <span className="min-w-0 truncate" title={modelDiscoveryMessage}>{modelDiscoveryStatus === 'stale' ? 'Server models may be out of date.' : 'Server models are unavailable.'}</span>
+              <button
+                type="button"
+                disabled={server.mode !== 'live' || server.status !== 'connected'}
+                onClick={() => void refreshModelProvidersFromControlPlane(runtimeClient.sdk.models)}
+                className="shrink-0 rounded border border-wg-border-default px-2 py-1 text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
           <div className="max-h-[360px] overflow-y-auto pr-1">
             {filteredModelCount === 0 && (
               <div className="rounded-md border border-wg-border-subtle bg-wg-bg-surface px-3 py-4 text-center">
@@ -165,22 +211,23 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
               </div>
             )}
             {filteredProviders.map((provider) => (
-              <section key={provider.id} className="mb-3 last:mb-0">
+              <section key={provider.id} data-model-provider-source={provider.source} className="mb-3 last:mb-0">
                 <div className="mb-1 flex items-center justify-between px-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">
                   <span>{provider.name}</span>
-                  <span className={provider.status === 'connected' || provider.status === 'local' ? 'text-wg-success' : 'text-wg-honey'}>{provider.status.replace('_', ' ')}</span>
+                  <span className={provider.status === 'connected' || provider.status === 'local' ? 'text-wg-success' : 'text-wg-honey'}>{provider.stale ? 'stale' : provider.source === 'server-catalog' ? 'discovery only' : provider.status.replace('_', ' ')}</span>
                 </div>
                 <div className="space-y-1">
                   {provider.models.map((model) => {
                     const selected = selectedModel.providerId === provider.id && selectedModel.modelId === model.modelId;
-                    const disabled = model.disabled || provider.status === 'missing_key' || provider.status === 'invalid_key' || provider.status === 'disabled';
+                    const outsideProjectScope = !isModelProviderInProjectScope(provider, selectedProjectId);
+                    const disabled = model.disabled || outsideProjectScope || provider.status === 'missing_key' || provider.status === 'invalid_key' || provider.status === 'disabled';
                     return (
                       <button
                         key={`${provider.id}:${model.modelId}`}
                         type="button"
                         data-model-option
                         disabled={disabled}
-                        title={disabled ? model.disabledReason ?? 'Connect provider before using this model.' : `Use ${model.displayName}`}
+                        title={disabled ? outsideProjectScope ? 'This connection belongs to another project.' : model.disabledReason ?? 'Connect provider before using this model.' : `Use ${model.displayName}`}
                         onClick={() => {
                           setSelectedModel({ providerId: provider.id, modelId: model.modelId, source: 'session' });
                           closePopover(true);
@@ -196,6 +243,15 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
                     );
                   })}
                 </div>
+                {provider.source === 'server-catalog' && (
+                  <button
+                    type="button"
+                    onClick={() => { closePopover(false); setConnectProviderOpen(true); }}
+                    className="mt-1 w-full rounded-md border border-dashed border-wg-border-default px-2 py-1.5 text-left text-[11px] text-wg-honey transition-colors hover:bg-wg-bg-surface"
+                  >
+                    Connect on this device
+                  </button>
+                )}
               </section>
             ))}
           </div>
