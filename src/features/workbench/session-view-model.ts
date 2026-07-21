@@ -1,6 +1,7 @@
 import type { RuntimeSession } from '@/shared/waggle/runtime-store';
 
 export type SessionTimeGroup = 'today' | 'yesterday' | 'previous_7_days' | 'older';
+export type SessionAttentionKind = 'approval' | 'completed' | 'failed' | 'stopped' | 'timed_out';
 
 export const sessionTimeGroup = (updatedAt: string, now = Date.now()): SessionTimeGroup => {
   const updated = new Date(updatedAt);
@@ -54,3 +55,24 @@ export const sessionStatusDotClass = (session: Pick<RuntimeSession, 'status' | '
   if (session.status === 'running') return 'bg-wg-success animate-pulse';
   return 'bg-wg-text-faint';
 };
+
+export const sessionNeedsAttention = (
+  session: Pick<RuntimeSession, 'status' | 'pendingActions'>,
+  attentionKind?: SessionAttentionKind,
+) => session.pendingActions > 0 || session.status === 'waiting_approval' || Boolean(attentionKind);
+
+export const sessionAttentionLabel = (
+  session: Pick<RuntimeSession, 'status' | 'pendingActions'>,
+  attentionKind?: SessionAttentionKind,
+) => {
+  if (session.pendingActions > 0 || session.status === 'waiting_approval' || attentionKind === 'approval') return 'Review';
+  return attentionKind ? 'New result' : undefined;
+};
+
+export const sessionAttentionDetail = (attentionKind?: SessionAttentionKind) => ({
+  approval: 'Action required',
+  completed: 'New completed result',
+  failed: 'New failed result',
+  stopped: 'New stopped result',
+  timed_out: 'New timed out result',
+} as const)[attentionKind ?? 'approval'];

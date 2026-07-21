@@ -3,7 +3,7 @@ import { Activity, ChevronDown, ChevronRight, Code2, Hexagon, PanelLeftClose, Pa
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
 import { CommandPalette } from '@/app/layout/CommandPalette';
-import { sessionStatusDotClass, sessionStatusLabel } from '@/features/workbench/session-view-model';
+import { sessionAttentionDetail, sessionAttentionLabel, sessionNeedsAttention, sessionStatusDotClass, sessionStatusLabel, type SessionAttentionKind } from '@/features/workbench/session-view-model';
 import { focusWithPaintFallback } from '@/shared/lib/focus';
 import { compareSessionsByRecentActivity } from '@/shared/waggle/runtime-projections';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
@@ -14,6 +14,8 @@ export function TopCommandBar() {
   const selectedProjectId = useUIStore((state) => state.selectedProjectId);
   const selectedSessionId = useUIStore((state) => state.selectedSessionId);
   const selectedRunId = useUIStore((state) => state.selectedRunId);
+  const taskAttentionItems = useUIStore((state) => state.taskAttentionItems);
+  const markSessionAttentionRead = useUIStore((state) => state.markSessionAttentionRead);
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const setConnectControlPlaneOpen = useUIStore((state) => state.setConnectControlPlaneOpen);
@@ -41,7 +43,15 @@ export function TopCommandBar() {
         ? sessions.find((session) => session.runId === selectedRunId)
         : sessions[0];
   const sessionLabel = isSessionDraft ? 'New Session' : activeSession?.title ?? 'No session';
-  const sortedSessions = sessions.slice().sort(compareSessionsByRecentActivity);
+  const sessionAttentionKinds = new Map<string, SessionAttentionKind>();
+  for (const item of taskAttentionItems) {
+    if (item.projectId === selectedProjectId && !sessionAttentionKinds.has(item.sessionId)) sessionAttentionKinds.set(item.sessionId, item.kind);
+  }
+  const sortedSessions = sessions.slice().sort((left, right) => {
+    const leftAttention = sessionNeedsAttention(left, sessionAttentionKinds.get(left.id));
+    const rightAttention = sessionNeedsAttention(right, sessionAttentionKinds.get(right.id));
+    return Number(rightAttention) - Number(leftAttention) || compareSessionsByRecentActivity(left, right);
+  });
   const isWorkbench = location.pathname.startsWith('/workbench/');
   const showTopConnectionStatus = !isWorkbench || server.status !== 'connected';
 
@@ -97,6 +107,7 @@ export function TopCommandBar() {
   const openSession = (sessionId: string) => {
     if (!selectedProjectId) return;
     setSessionMenuOpen(false);
+    markSessionAttentionRead(sessionId);
     navigate(`/workbench/${selectedProjectId}/session/${sessionId}`);
   };
 
@@ -160,15 +171,20 @@ export function TopCommandBar() {
                   </button>
                   <div className="max-h-72 overflow-y-auto">
                     {sessions.length === 0 && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-2 text-xs text-wg-text-muted">No sessions yet. Start a task from the composer.</div>}
-                    {sortedSessions.map((session) => (
-                      <button key={session.id} type="button" role="menuitem" onClick={() => openSession(session.id)} aria-current={activeSession?.id === session.id ? 'page' : undefined} className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors hover:bg-wg-bg-surface focus-visible:bg-wg-bg-surface focus-visible:outline-none">
+                    {sortedSessions.map((session) => {
+                      const attentionKind = sessionAttentionKinds.get(session.id);
+                      const attentionLabel = sessionAttentionLabel(session, attentionKind);
+                      return (
+                      <button key={session.id} type="button" role="menuitem" onClick={() => openSession(session.id)} aria-label={attentionLabel ? `${session.title}, ${sessionAttentionDetail(attentionKind)}, ${sessionStatusLabel(session)}` : undefined} aria-current={activeSession?.id === session.id ? 'page' : undefined} data-session-attention-kind={attentionKind ?? (attentionLabel ? 'approval' : undefined)} className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors hover:bg-wg-bg-surface focus-visible:bg-wg-bg-surface focus-visible:outline-none">
                         <span className={cnSessionDot(sessionStatusDotClass(session))} />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-wg-text-primary">{session.title}</span>
                           <span className="mt-0.5 block truncate text-[10px] text-wg-text-muted">{sessionStatusLabel(session)} · {session.lastMessagePreview || 'recent activity'}</span>
                         </span>
+                        {attentionLabel && <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${attentionKind === 'failed' || attentionKind === 'timed_out' ? 'border-wg-danger/40 bg-wg-danger/10 text-wg-danger' : 'border-wg-honey/40 bg-wg-honey/10 text-wg-honey'}`}>{attentionLabel}</span>}
                       </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

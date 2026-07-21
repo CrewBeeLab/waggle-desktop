@@ -1428,9 +1428,12 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     const steadyResources = await runWatchResourceSample(cdp, electronPid);
     await writeRunWatchPerformanceReport({ baseline: baselineResources, concurrent: concurrentResources, steady: steadyResources });
     await call(`
-      const background = document.querySelector('button[data-session-id="${backgroundSessionId}"]');
       const deadline = Date.now() + 12000;
-      while (Date.now() < deadline && background?.dataset.sessionStatusLabel !== 'Done') await new Promise((resolve) => setTimeout(resolve, 80));
+      let background = document.querySelector('button[data-session-id="${backgroundSessionId}"]');
+      while (Date.now() < deadline && background?.dataset.sessionStatusLabel !== 'Done') {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        background = document.querySelector('button[data-session-id="${backgroundSessionId}"]');
+      }
       if (background?.dataset.sessionStatusLabel !== 'Done') throw new Error('Background Session did not converge from its own Run stream: ' + JSON.stringify(background?.dataset));
       const notificationDeadline = Date.now() + 3000;
       const notificationId = '${backgroundRunId}:completed';
@@ -1650,8 +1653,19 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       throw new Error(`Session draft switching caused confirmation refresh fanout. requests=${state.sessionDraftConfirmationListRequests}`);
     }
   });
-  await runUserFlowStep(['FE-ATTN-01', 'FE-A11Y-01'], 'Recover and open background task outcomes from one attention queue', async () => {
+  await runUserFlowStep(['FE-SES-21', 'FE-ATTN-01', 'FE-A11Y-01'], 'Prioritize and recover background outcomes from the Session attention surface', async () => {
     const confirmationRequestsBefore = state.confirmationListRequests;
+    await call(`
+      const attentionGroup = document.querySelector('[data-session-group="attention"]');
+      const backgroundSession = attentionGroup?.querySelector('button[data-session-id="${backgroundSessionId}"]');
+      const foregroundSession = attentionGroup?.querySelector('button[data-session-id="${state.currentSessionId}"]');
+      const badge = backgroundSession?.querySelector('[data-session-attention-label]');
+      if (!attentionGroup || !backgroundSession || !foregroundSession || backgroundSession.dataset.sessionAttentionKind !== 'completed' || badge?.textContent?.trim() !== 'New result') throw new Error('Session list did not prioritize actionable and unread work: ' + attentionGroup?.textContent);
+      if (backgroundSession.getAttribute('aria-label') !== 'Background harness task, New completed result, Done') throw new Error('Unread Session result did not expose a concise accessible label: ' + backgroundSession.getAttribute('aria-label'));
+      if (attentionGroup.textContent.includes('${backgroundSessionId}') || attentionGroup.textContent.includes('${backgroundRunId}') || attentionGroup.textContent.includes('${runId}')) throw new Error('Session attention surface leaked task identifiers: ' + attentionGroup.textContent);
+      return true;
+    `);
+    await captureHarnessArtifact(cdp, 'fe-ses-21-session-attention', '[data-session-group="attention"]');
     await call(`
       const trigger = document.querySelector('button[title="Open task activity"]');
       if (!trigger || Number(trigger.dataset.taskAttentionCount) < 2) throw new Error('Task activity did not combine the foreground approval and background outcome: ' + JSON.stringify({ found: Boolean(trigger), count: trigger?.dataset.taskAttentionCount }));
@@ -1678,17 +1692,22 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       await h.waitText('Control Plane connected', 12000);
       const trigger = document.querySelector('button[title="Open task activity"]');
       if (!trigger || Number(trigger.dataset.taskAttentionCount) < 1) throw new Error('Task activity did not recover after reload: ' + trigger?.dataset.taskAttentionCount);
-      trigger.click();
-      await h.waitText('Task activity', 5000);
-      const dialog = document.querySelector('[role="dialog"][aria-labelledby="drawer-task-activity"]');
-      const outcome = dialog?.querySelector('[data-task-attention-kind="completed"]');
-      if (!outcome?.textContent?.includes('Background harness task')) throw new Error('Unread background outcome did not survive reload: ' + dialog?.textContent);
-      const openTask = Array.from(outcome?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Open task');
-      if (!openTask) throw new Error('Background outcome did not expose Open task');
-      openTask.click();
+      await h.waitSelector('button[data-session-id="${backgroundSessionId}"][data-session-attention-kind="completed"]', 12000);
+      const attentionGroup = document.querySelector('[data-session-group="attention"]');
+      const backgroundSession = attentionGroup?.querySelector('button[data-session-id="${backgroundSessionId}"][data-session-attention-kind="completed"]');
+      if (!backgroundSession?.textContent?.includes('New result')) throw new Error('Unread Session outcome did not survive reload: ' + attentionGroup?.textContent);
+      backgroundSession.click();
       const deadline = Date.now() + 5000;
-      while (Date.now() < deadline && (!location.hash.includes('${backgroundSessionId}') || document.querySelector('[role="dialog"][aria-labelledby="drawer-task-activity"]'))) await new Promise((resolve) => setTimeout(resolve, 50));
-      if (!location.hash.includes('${backgroundSessionId}') || document.querySelector('[role="dialog"][aria-labelledby="drawer-task-activity"]')) throw new Error('Open task did not navigate and close the queue: ' + location.href);
+      while (Date.now() < deadline && !location.hash.includes('${backgroundSessionId}')) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!location.hash.includes('${backgroundSessionId}')) throw new Error('Session attention row did not open the background task: ' + location.href);
+      const readDeadline = Date.now() + 3000;
+      let readIds = [];
+      while (Date.now() < readDeadline) {
+        readIds = JSON.parse(localStorage.getItem('waggle.desktop.taskAttentionRead') ?? '[]');
+        if (readIds.includes('${backgroundRunId}:completed')) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!readIds.includes('${backgroundRunId}:completed')) throw new Error('Opening the Session outcome did not persist its read marker: ' + JSON.stringify(readIds));
       history.back();
       const returnDeadline = Date.now() + 5000;
       while (Date.now() < returnDeadline && (!location.hash.includes('${state.currentSessionId}') || !location.hash.includes('runId=${runId}'))) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -1892,7 +1911,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     const afterSnapshot = await call(`return { href: location.href, selection: localStorage.getItem('waggle.desktop.lastWorkbenchSelection'), text: h.textOf().slice(0, 500) };`);
     console.log(`[harness:reload] ${JSON.stringify({ beforeSnapshot, afterSnapshot })}`);
     if (!afterSnapshot.href.includes('/session/')) throw new Error(`Session route redirected during reload: ${JSON.stringify({ beforeSnapshot, afterSnapshot, recentRequests: state.requestLog.slice(-40) })}`);
-    await call(`await h.waitSelector('button[title="Connection & Runtime"], button[title="Connection & Runtime diagnostics"]', 20000); await h.waitText('I will inspect the project and use the governed workspace tools', 20000); return true;`);
+    await call(`await h.waitSelector('button[title="Connection & Runtime"], button[title="Connection & Runtime diagnostics"]', 20000); await h.waitText('I will inspect the project and use the governed workspace tools', 20000); const reopened = document.querySelector('button[data-session-id="${backgroundSessionId}"][data-session-attention-kind="completed"]'); if (reopened) throw new Error('A read background outcome became unread again after renderer reload: ' + reopened.textContent); return true;`);
     const afterReload = await call(assertSessionSelection);
     if (beforeReload !== afterReload) throw new Error(`Session label changed across reload: before=${beforeReload} after=${afterReload}`);
   });

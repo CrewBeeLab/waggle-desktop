@@ -1,9 +1,10 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { ArrowLeft, RefreshCcw } from 'lucide-react';
 import { Link, Outlet, useParams } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
-import { ProjectFilesPane } from '@/features/workbench/components/ProjectFilesPane';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
+
+const ProjectFilesPane = lazy(() => import('@/features/workbench/components/ProjectFilesPane').then((module) => ({ default: module.ProjectFilesPane })));
 
 function WorkbenchRecovery({ title, detail, retryLabel, onRetry }: { title: string; detail: string; retryLabel: string; onRetry: () => void }) {
   return (
@@ -27,6 +28,7 @@ function WorkbenchRecovery({ title, detail, retryLabel, onRetry }: { title: stri
 export function WorkbenchPage() {
   const { projectId } = useParams();
   const setProjectId = useUIStore((state) => state.setProjectId);
+  const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
   const server = useWaggleRuntimeStore((state) => state.server);
   const projectsStatus = useWaggleRuntimeStore((state) => state.projectsStatus);
   const projects = useWaggleRuntimeStore((state) => state.projects);
@@ -56,7 +58,9 @@ export function WorkbenchPage() {
 
   return (
     <div className="flex h-full w-full">
-      <ProjectFilesPane />
+      <Suspense fallback={sidebarCollapsed ? null : <div role="status" aria-label="Loading Workbench navigation" className="w-[348px] flex-shrink-0 border-r border-wg-border-subtle bg-wg-bg-app" />}>
+        <ProjectFilesPane />
+      </Suspense>
       <div className="flex min-w-0 flex-1 flex-col bg-wg-bg-app">
         <Outlet />
       </div>

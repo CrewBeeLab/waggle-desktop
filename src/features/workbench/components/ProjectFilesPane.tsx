@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Activity, Archive, Braces, ChevronDown, ChevronRight, Code2, Download, Ellipsis, FileText, Files, GitPullRequest, MessageSquare, Pencil, Plus, RefreshCcw, Search, Settings, ShieldQuestion, Wrench, X } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useUIStore, type SidebarTab } from '@/app/state/ui-store';
-import { sessionStatusDotClass, sessionStatusLabel, sessionTimeGroup, sessionTimeGroupLabel, type SessionTimeGroup } from '@/features/workbench/session-view-model';
+import { sessionAttentionDetail, sessionAttentionLabel, sessionNeedsAttention, sessionStatusDotClass, sessionStatusLabel, sessionTimeGroup, sessionTimeGroupLabel, type SessionAttentionKind, type SessionTimeGroup } from '@/features/workbench/session-view-model';
 import { cn } from '@/shared/lib/cn';
 import { focusWithPaintFallback } from '@/shared/lib/focus';
 import { compareSessionsByRecentActivity } from '@/shared/waggle/runtime-projections';
@@ -84,6 +84,8 @@ export function ProjectFilesPane() {
   const selectedSessionId = useUIStore((state) => state.selectedSessionId);
   const selectedRunId = useUIStore((state) => state.selectedRunId);
   const selectedObject = useUIStore((state) => state.selectedObject);
+  const taskAttentionItems = useUIStore((state) => state.taskAttentionItems);
+  const markSessionAttentionRead = useUIStore((state) => state.markSessionAttentionRead);
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
   const setActiveInspectorTab = useUIStore((state) => state.setActiveInspectorTab);
   const setInspectorCollapsed = useUIStore((state) => state.setInspectorCollapsed);
@@ -161,17 +163,24 @@ export function ProjectFilesPane() {
     .filter((session) => !normalizedQuery || session.title.toLowerCase().includes(normalizedQuery) || session.lastMessagePreview?.toLowerCase().includes(normalizedQuery))
     .slice()
     .sort(compareSessionsByRecentActivity), [normalizedQuery, sessions]);
+  const sessionAttentionKinds = useMemo(() => {
+    const kinds = new Map<string, SessionAttentionKind>();
+    for (const item of taskAttentionItems) {
+      if (item.projectId === projectId && !kinds.has(item.sessionId)) kinds.set(item.sessionId, item.kind);
+    }
+    return kinds;
+  }, [projectId, taskAttentionItems]);
   const sessionGroups = useMemo(() => {
-    const groups = new Map<SessionTimeGroup, RuntimeSession[]>();
+    const groups = new Map<'attention' | SessionTimeGroup, RuntimeSession[]>();
     for (const session of visibleSessions) {
-      const group = sessionTimeGroup(session.updatedAt);
+      const group = sessionNeedsAttention(session, sessionAttentionKinds.get(session.id)) ? 'attention' : sessionTimeGroup(session.updatedAt);
       const groupedSessions = groups.get(group);
       if (groupedSessions) groupedSessions.push(session);
       else groups.set(group, [session]);
     }
-    return (['today', 'yesterday', 'previous_7_days', 'older'] as const)
+    return (['attention', 'today', 'yesterday', 'previous_7_days', 'older'] as const)
       .flatMap((group) => groups.has(group) ? [{ group, sessions: groups.get(group)! }] : []);
-  }, [visibleSessions]);
+  }, [sessionAttentionKinds, visibleSessions]);
   const visibleFiles = projectFiles.nodes.filter((file) => {
     if (normalizedQuery) return file.path.toLowerCase().includes(normalizedQuery) || file.label.toLowerCase().includes(normalizedQuery);
     const parts = file.path.split('/');
@@ -222,6 +231,7 @@ export function ProjectFilesPane() {
   const openSession = (session: RuntimeSession) => {
     if (!projectId) return;
     setSessionActionsMenu(undefined);
+    markSessionAttentionRead(session.id);
     navigate(`/workbench/${projectId}/session/${session.id}`);
   };
 
@@ -418,18 +428,23 @@ export function ProjectFilesPane() {
             ) : (
               <div className="p-2">
                 {sessionGroups.map(({ group, sessions: groupedSessions }) => (
-                  <section key={group} aria-labelledby={`session-group-${group}`} className="pb-2 last:pb-0">
+                  <section key={group} aria-labelledby={`session-group-${group}`} data-session-group={group} className="pb-2 last:pb-0">
                     <div id={`session-group-${group}`} className="sticky top-0 z-10 flex items-center justify-between bg-wg-bg-app/95 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-wg-text-faint backdrop-blur-sm">
-                      <span>{sessionTimeGroupLabel(group)}</span>
+                      <span>{group === 'attention' ? 'Needs attention' : sessionTimeGroupLabel(group)}</span>
                       <span className="font-mono font-normal tracking-normal">{groupedSessions.length}</span>
                     </div>
                     <div className="space-y-0.5">
-                      {groupedSessions.map((session) => (
+                      {groupedSessions.map((session) => {
+                        const attentionKind = sessionAttentionKinds.get(session.id);
+                        const attentionLabel = sessionAttentionLabel(session, attentionKind);
+                        const attentionDetail = sessionAttentionDetail(attentionKind);
+                        return (
                         <div key={session.id} className={cn('group flex w-full items-start justify-between gap-1 rounded-md px-2 py-1 transition-colors hover:bg-wg-bg-surface focus-within:bg-wg-bg-surface', selectedSessionId === session.id && 'bg-wg-bg-surface')} style={{ contentVisibility: 'auto', containIntrinsicSize: '52px' }}>
-                          <button type="button" aria-current={selectedSessionId === session.id ? 'page' : undefined} data-session-id={session.id} data-session-status-label={sessionStatusLabel(session)} onClick={() => openSession(session)} className="min-w-0 flex-1 rounded px-1 py-1 text-left" title={session.title}>
+                          <button type="button" aria-label={attentionLabel ? `${session.title}, ${attentionDetail}, ${sessionStatusLabel(session)}` : undefined} aria-current={selectedSessionId === session.id ? 'page' : undefined} data-session-id={session.id} data-session-status-label={sessionStatusLabel(session)} data-session-attention-kind={attentionKind ?? (attentionLabel ? 'approval' : undefined)} onClick={() => openSession(session)} className="min-w-0 flex-1 rounded px-1 py-1 text-left" title={session.title}>
                             <span className="flex min-w-0 items-center gap-2">
                               <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', sessionStatusDotClass(session))} />
                               <span className={cn('truncate text-[13px]', selectedSessionId === session.id ? 'font-medium text-wg-text-primary' : 'text-wg-text-secondary group-hover:text-wg-text-primary')}>{session.title}</span>
+                              {attentionLabel && <span data-session-attention-label className={cn('shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide', attentionKind === 'failed' || attentionKind === 'timed_out' ? 'border-wg-danger/40 bg-wg-danger/10 text-wg-danger' : 'border-wg-honey/40 bg-wg-honey/10 text-wg-honey')}>{attentionLabel}</span>}
                             </span>
                             <span className="mt-1 block truncate pl-3.5 text-[11px] text-wg-text-muted">
                               {sessionStatusLabel(session)} · {session.lastMessagePreview || relativeSessionTime(session.updatedAt)}
@@ -452,7 +467,8 @@ export function ProjectFilesPane() {
                             <Ellipsis size={15} />
                           </button>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </section>
                 ))}

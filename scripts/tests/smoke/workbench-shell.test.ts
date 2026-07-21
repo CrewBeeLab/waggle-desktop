@@ -57,7 +57,10 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(projectFilesPane, /aria-pressed=\{activeSidebarTab === tab\.id\}/);
   assert.match(projectFilesPane, /aria-current=\{selectedSessionId === session\.id \? 'page'/);
   assert.match(projectFilesPane, /group-focus-within:opacity-100/);
-  assert.match(projectFilesPane, /<button type="button" aria-current=\{selectedSessionId/);
+  assert.match(projectFilesPane, /<button type="button" aria-label=\{attentionLabel/);
+  assert.match(projectFilesPane, /data-session-group=\{group\}/);
+  assert.match(projectFilesPane, /Needs attention/);
+  assert.match(projectFilesPane, /data-session-attention-kind=\{attentionKind/);
   assert.match(projectFilesPane, /aria-label=\{`Change \$\{change\.path\}`\}/);
   assert.match(projectFilesPane, /const normalizedQuery = query\.trim\(\)\.toLowerCase\(\)/);
   assert.doesNotMatch(projectFilesPane, /useDeferredValue\(query\)/);
@@ -289,7 +292,8 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(topCommandBar, /Code2/);
   assert.doesNotMatch(topCommandBar, /ModelSelectorPopover/);
   assert.doesNotMatch(topCommandBar, />\s*DEV\s*</);
-  assert.doesNotMatch(topCommandBar, /Attention/);
+  assert.doesNotMatch(topCommandBar, />\s*Attention\s*</);
+  assert.match(topCommandBar, /data-session-attention-kind=\{attentionKind/);
   assert.doesNotMatch(topCommandBar, /pending/);
   assert.doesNotMatch(topCommandBar, /session\.status\} ·/);
   assert.doesNotMatch(topCommandBar, /demoSessions|demoFiles/);
