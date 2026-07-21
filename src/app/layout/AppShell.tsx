@@ -1,13 +1,20 @@
-import { useLayoutEffect, useRef } from 'react';
+import { lazy, Suspense, useLayoutEffect, useRef } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { ContextualInspector } from '@/app/layout/ContextualInspector';
 import { StatusBar } from '@/app/layout/StatusBar';
 import { TopCommandBar } from '@/app/layout/TopCommandBar';
 import { UtilityDrawers } from '@/app/layout/UtilityDrawers';
 import { useUIStore } from '@/app/state/ui-store';
-import { ConnectModelProviderDialog, ModelSettingsPopover } from '@/features/models/components/ModelProviderControls';
+import { ModelSettingsPopover } from '@/features/models/components/ModelProviderControls';
 import { SessionActionDialog } from '@/features/workbench/components/SessionActionDialog';
 import { compactWorkbenchQuery, useMediaQuery } from '@/shared/hooks/use-media-query';
+
+const LazyConnectModelProviderDialog = lazy(() => import('@/features/models/components/ConnectModelProviderDialog').then((module) => ({ default: module.ConnectModelProviderDialog })));
+
+function ConnectModelProviderDialogGate() {
+  const open = useUIStore((state) => state.connectProviderOpen);
+  return open ? <Suspense fallback={null}><LazyConnectModelProviderDialog /></Suspense> : null;
+}
 
 export function AppShell() {
   const location = useLocation();
@@ -37,7 +44,7 @@ export function AppShell() {
       </div>
       {isWorkbench && <StatusBar />}
       <UtilityDrawers />
-      <ConnectModelProviderDialog />
+      <ConnectModelProviderDialogGate />
       <ModelSettingsPopover />
       <SessionActionDialog />
     </div>

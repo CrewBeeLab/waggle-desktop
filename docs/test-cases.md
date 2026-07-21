@@ -71,7 +71,7 @@ For the full current frontend feature projection and test-design matrix, see [`f
 ## TC-05: Model Config and Credential Safety
 **Goal:** Verify Desktop uses Waggle config/auth fallback without leaking raw keys.
 1. Open Model provider settings.
-2. Configure provider `zai`, model `glm-5.1`, baseURL, and either Env ref or Local API key.
+2. Configure provider `zai`, model `glm-5.2`, choose the explicit Coding Plan or Standard API endpoint (or a custom baseURL), and use either Env ref or Local API key.
 3. Verify: `~/.config/waggle/config.json` contains only `{env:...}` or `{waggle_auth:zai}`.
 4. Verify: local API key mode stores the raw key only in `~/.local/share/waggle/auth.json`.
 5. Remove the referenced local-auth entry while keeping the configured model selected, then reload Desktop.

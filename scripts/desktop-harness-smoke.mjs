@@ -507,14 +507,14 @@ async function writeHarnessWaggleModelConfig(configHome, dataHome) {
   await mkdir(authDir, { recursive: true });
   await writeFile(path.join(configDir, 'config.json'), JSON.stringify({
     $schema: 'https://waggle.dev/config.json',
-    model: 'zai/glm-5.1',
-    small_model: 'zai/glm-5.1',
+    model: 'zai/glm-5.2',
+    small_model: 'zai/glm-5.2',
     provider: {
       zai: {
         name: 'Z.ai',
         kind: 'openai-compatible',
         options: { baseURL: 'https://open.bigmodel.cn/api/coding/paas/v4', apiKey: '{waggle_auth:zai}' },
-        models: { 'glm-5.1': { name: 'GLM 5.1' } },
+        models: { 'glm-5.2': { name: 'GLM-5.2' } },
       },
     },
   }, null, 2), 'utf8');
@@ -1751,7 +1751,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       return true;
     `);
   });
-  await runUserFlowStep(['FE-SET-04', 'FE-SEC-03', 'FE-A11Y-01'], 'Switch a provider from a local key to an environment reference', async () => {
+  await runUserFlowStep(['FE-SET-04', 'FE-SET-11', 'FE-SEC-03', 'FE-A11Y-01'], 'Choose the GLM-5.2 endpoint and switch a provider to an environment reference', async () => {
     await call(`
       const settings = document.querySelector('[data-settings-page]');
       const trigger = Array.from(settings?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Add device provider');
@@ -1760,6 +1760,28 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       trigger.click();
       await h.waitText('Model provider settings', 12000);
       const dialog = document.querySelector('[role="dialog"][aria-labelledby="model-provider-dialog-title"]');
+      const endpoint = dialog?.querySelector('select[aria-label="Z.ai endpoint"]');
+      const baseURL = dialog?.querySelector('input[aria-label="Device provider Base URL"]');
+      const displayName = dialog?.querySelector('input[aria-label="Device provider display name"]');
+      const modelId = dialog?.querySelector('input[aria-label="Device provider model ID"]');
+      const modelName = dialog?.querySelector('input[aria-label="Device provider model name"]');
+      if (!endpoint || endpoint.value !== 'coding_plan' || baseURL?.value !== 'https://open.bigmodel.cn/api/coding/paas/v4' || modelId?.value !== 'glm-5.2' || modelName?.value !== 'GLM-5.2') {
+        throw new Error('Z.ai device defaults did not expose GLM-5.2 Coding Plan explicitly');
+      }
+      const endpointSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+      if (!endpointSetter) throw new Error('Z.ai endpoint selector cannot be controlled');
+      endpointSetter.call(endpoint, 'standard');
+      endpoint.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      if (baseURL.value !== 'https://open.bigmodel.cn/api/paas/v4' || displayName?.value !== 'Z.ai Standard API') throw new Error('Standard API preset did not update the endpoint and display name');
+      endpointSetter.call(endpoint, 'custom');
+      endpoint.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      if (endpoint.value !== 'custom' || baseURL.value !== '' || displayName?.value !== 'Z.ai Custom') throw new Error('Custom endpoint choice did not clear inherited authority');
+      endpointSetter.call(endpoint, 'coding_plan');
+      endpoint.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      if (baseURL.value !== 'https://open.bigmodel.cn/api/coding/paas/v4' || displayName?.value !== 'Z.ai Coding Plan') throw new Error('Coding Plan preset did not restore the independent endpoint and display name');
       const envMode = Array.from(dialog?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Env ref');
       const localMode = Array.from(dialog?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Local API key');
       if (!dialog || !envMode || !localMode || localMode.getAttribute('aria-pressed') !== 'true' || envMode.getAttribute('aria-pressed') !== 'false') throw new Error('Credential mode did not expose its initial selection');
@@ -1787,7 +1809,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     const envAuthText = await readFile(path.join(dataHome, 'waggle', 'auth.json'), 'utf8');
     const envConfig = JSON.parse(envConfigText);
     const envAuth = JSON.parse(envAuthText);
-    if (envConfig.provider?.zai?.options?.apiKey !== '{env:WAGGLE_HARNESS_ENV_KEY}' || envConfig.model !== 'zai/glm-5.1' || envConfig.small_model !== 'zai/glm-5.1') {
+    if (envConfig.provider?.zai?.options?.apiKey !== '{env:WAGGLE_HARNESS_ENV_KEY}' || envConfig.provider?.zai?.options?.baseURL !== 'https://open.bigmodel.cn/api/coding/paas/v4' || envConfig.model !== 'zai/glm-5.2' || envConfig.small_model !== 'zai/glm-5.2') {
       throw new Error(`Env-ref provider was not persisted as the selected default: ${envConfigText}`);
     }
     if (envConfigText.includes('harness-zai-secret') || envAuth.providers?.zai || envAuthText.includes('harness-zai-secret')) {
@@ -1802,7 +1824,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       const trigger = Array.from(document.querySelectorAll('[data-settings-page] button')).find((button) => button.textContent?.trim() === 'Add device provider');
       if (dialog?.isConnected || document.activeElement !== trigger) throw new Error('Provider dialog did not close and restore Add provider focus');
       const settingsText = document.querySelector('[data-settings-page]')?.textContent ?? '';
-      if (!settingsText.includes('Environment variable') || !settingsText.includes('Selected for new runs: Z.ai / GLM 5.1')) throw new Error('Settings did not reflect the saved Env-ref provider: ' + settingsText);
+      if (!settingsText.includes('Environment variable') || !settingsText.includes('Selected for new runs: Z.ai Coding Plan / GLM-5.2')) throw new Error('Settings did not reflect the saved Env-ref provider: ' + settingsText);
       return true;
     `);
   });
