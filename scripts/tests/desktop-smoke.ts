@@ -12,6 +12,7 @@ import { verifyActiveTaskExit } from './smoke/active-task-exit.test.ts';
 import { verifyAttentionFeed } from './smoke/attention-feed.test.ts';
 import { verifyBackgroundSessionTracking } from './smoke/background-session-tracking.test.ts';
 import { verifyActiveTaskSnapshot } from './smoke/active-task-snapshot.test.ts';
+import { verifyComposerPreferences } from './smoke/composer-preferences.test.ts';
 
 await verifyBuildAndPackagingSmoke();
 await verifyFrontendFeatureMatrix();
@@ -19,6 +20,7 @@ await verifyRuntimeControlPlaneSmoke();
 await verifyRunWatchRegistry();
 verifyBackgroundSessionTracking();
 await verifyActiveTaskSnapshot();
+verifyComposerPreferences();
 await verifyTaskNotifications();
 await verifyActiveTaskExit();
 await verifyAttentionFeed();

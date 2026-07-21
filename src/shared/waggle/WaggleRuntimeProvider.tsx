@@ -49,8 +49,13 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
   const refreshModelProvidersFromWaggleConfig = useUIStore((state) => state.refreshModelProvidersFromWaggleConfig);
   const refreshModelProvidersFromControlPlane = useUIStore((state) => state.refreshModelProvidersFromControlPlane);
   const markServerModelProvidersStale = useUIStore((state) => state.markServerModelProvidersStale);
+  const setComposerAuthority = useUIStore((state) => state.setComposerAuthority);
   const initializationStartedRef = useRef(false);
   const backgroundRunWatchRegistryRef = useRef<BackgroundRunWatchRegistry | undefined>(undefined);
+
+  useEffect(() => {
+    setComposerAuthority(useWaggleRuntimeStore.getState().server.url);
+  }, [client, setComposerAuthority]);
 
   useEffect(() => {
     if (initializationStartedRef.current) return;

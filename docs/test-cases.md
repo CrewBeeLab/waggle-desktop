@@ -149,3 +149,14 @@ For the full current frontend feature projection and test-design matrix, see [`f
 4. Require terminal status `succeeded`; a truthful `failed`, `cancelled`, or `expired` outcome must fail this strict command even when all recovery and routing assertions pass.
 5. On failure, inspect `latest.json`: it may retain only the public bounded `code/category/retryable/upstreamStatus/providerCode` classification. It must not retain the failure reason/message, entity IDs, cursor, prompt, output, URL, path, or credential.
 6. Archive both disposable Projects before exiting and verify the strict report separately records recovery-gate success and model-completion success.
+
+## TC-12: Independent Session Composer Choices
+**Goal:** Verify concurrent Sessions cannot overwrite each other's Agent, model, or reasoning policy.
+1. Open Session A and select an AgentPackage, a governed server Connection/model, and High reasoning.
+2. Open Session B. Verify it inherits the new-Session defaults once and does not copy Session A's choices.
+3. Select a different model and Low reasoning in Session B, then switch between A and B repeatedly.
+4. Verify each Session restores its exact Agent/Model/Reasoning triple without changing the foreground Run route, canceling either Run, or changing Attention read state.
+5. Reload the production Renderer and repeat the assertions. Inspect `waggle.desktop.composerPreferences.v1`: it contains only authority/project/session keys plus non-secret IDs/enums, rejects malformed values, and retains at most 100 Sessions.
+6. Configure a Device Provider from Settings. Verify it explicitly becomes the default for new Sessions and the current Session, but does not rewrite other existing Session preferences.
+7. Start with a fresh live Desktop that has a device Provider but no explicit model preference. Verify Control Plane Default remains selected and the first Run omits `modelRequest`.
+8. Switch to another Control Plane with colliding Project/Session IDs. Verify preferences from the first authority are not reused.

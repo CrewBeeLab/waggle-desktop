@@ -8,6 +8,18 @@ import {
   type ModelDiscoveryStatus,
   type ModelProviderViewModel,
 } from '@/features/models/model-provider-catalog';
+import {
+  activateComposerPreference,
+  defaultComposerPreference,
+  parseStoredComposerPreferences,
+  updateComposerPreference,
+  type ComposerAgentSelection,
+  type ComposerPreferenceScope,
+  type ReasoningEffort,
+  type StoredComposerPreferences,
+} from '@/app/state/composer-preferences';
+
+export type { ComposerAgentSelection, ReasoningEffort } from '@/app/state/composer-preferences';
 
 export type InspectorTab =
   | 'details'
@@ -19,7 +31,6 @@ export type InspectorTab =
   | 'developer.auditBundle'
   | 'developer.raw';
 export type SidebarTab = 'sessions' | 'files' | 'changes' | 'doctor' | 'developer';
-export type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high';
 export interface SessionActionRequest {
   kind: 'rename' | 'archive';
   projectId: string;
@@ -44,12 +55,6 @@ export interface ToolInspectorSnapshot {
   durationMs?: number;
   inputPreview?: ToolInspectorPreview;
   outputPreview?: ToolInspectorPreview;
-}
-
-export interface ComposerAgentSelection {
-  agentId?: string;
-  agentPackageId?: string;
-  teamId?: string;
 }
 
 export interface LastWorkbenchSelection {
@@ -117,6 +122,7 @@ interface UIState {
   selectedAgent: ComposerAgentSelection;
   selectedModel: ComposerModelSelection;
   reasoningEffort: ReasoningEffort;
+  composerAuthority: string;
   toggleSidebar: () => void;
   toggleInspector: () => void;
   setInspectorCollapsed: (collapsed: boolean) => void;
@@ -141,7 +147,9 @@ interface UIState {
   setTaskAttentionNotice: (notice?: string) => void;
   setSelectedAgent: (agent: ComposerAgentSelection) => void;
   setSelectedModel: (model: ComposerModelSelection) => void;
+  setDefaultModel: (model: ComposerModelSelection) => void;
   setReasoningEffort: (effort: ReasoningEffort) => void;
+  setComposerAuthority: (authority: string) => void;
   upsertModelProvider: (provider: ModelProviderViewModel) => void;
   refreshModelProvidersFromWaggleConfig: () => Promise<void>;
   refreshModelProvidersFromControlPlane: (client: ModelDiscoveryClient) => Promise<void>;
@@ -151,6 +159,7 @@ interface UIState {
 const developerModeStorageKey = 'waggle.desktop.developerMode';
 const sidebarCollapsedStorageKey = 'waggle.desktop.sidebarCollapsed';
 const modelPreferenceStorageKey = 'waggle.desktop.modelPreference';
+const composerPreferencesStorageKey = 'waggle.desktop.composerPreferences.v1';
 const modelProvidersStorageKey = 'waggle.desktop.modelProviders';
 const lastWorkbenchSelectionStorageKey = 'waggle.desktop.lastWorkbenchSelection';
 const taskAttentionStorageKey = 'waggle.desktop.taskAttention';
@@ -284,6 +293,23 @@ const persistModelPreference = (selectedModel: ComposerModelSelection, reasoning
   }
 };
 
+const readComposerPreferences = (fallback: ReturnType<typeof defaultComposerPreference>): StoredComposerPreferences => {
+  try {
+    const raw = globalThis.localStorage?.getItem(composerPreferencesStorageKey);
+    return parseStoredComposerPreferences(raw ? JSON.parse(raw) : undefined, fallback);
+  } catch {
+    return parseStoredComposerPreferences(undefined, fallback);
+  }
+};
+
+const persistComposerPreferences = (preferences: StoredComposerPreferences) => {
+  try {
+    globalThis.localStorage?.setItem(composerPreferencesStorageKey, JSON.stringify(preferences));
+  } catch {
+    // Bounded, non-sensitive composer choices remain best effort.
+  }
+};
+
 const readModelProviders = (): ModelProviderViewModel[] => {
   return defaultModelProviders;
 };
@@ -313,6 +339,30 @@ let hasExplicitModelPreference = Boolean(storedModelPreference.selectedModel);
 const initialSelectedModel = storedModelPreference.selectedModel
   ?? { providerId: 'control-plane-default', modelId: 'server-default', source: 'global' as const };
 const initialReasoningEffort = storedModelPreference.reasoningEffort ?? 'auto';
+let storedComposerPreferences = readComposerPreferences(defaultComposerPreference(initialSelectedModel, initialReasoningEffort));
+
+const composerScope = (state: Pick<UIState, 'composerAuthority' | 'selectedProjectId' | 'selectedSessionId'>): ComposerPreferenceScope | undefined => (
+  state.selectedProjectId && state.selectedSessionId
+    ? { authority: state.composerAuthority, projectId: state.selectedProjectId, sessionId: state.selectedSessionId }
+    : undefined
+);
+
+const activateComposerScope = (scope?: ComposerPreferenceScope) => {
+  const active = activateComposerPreference(storedComposerPreferences, scope);
+  storedComposerPreferences = active.stored;
+  persistComposerPreferences(storedComposerPreferences);
+  return active.preference;
+};
+
+const updateActiveComposerPreference = (state: UIState, patch: Parameters<typeof updateComposerPreference>[2]) => {
+  const scope = composerScope(state);
+  storedComposerPreferences = updateComposerPreference(storedComposerPreferences, scope, patch);
+  persistComposerPreferences(storedComposerPreferences);
+  if (!scope) persistModelPreference(
+    patch.selectedModel ?? state.selectedModel,
+    patch.reasoningEffort ?? state.reasoningEffort,
+  );
+};
 
 const errorStatus = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error
   ? (error as { status?: unknown }).status
@@ -356,9 +406,10 @@ export const useUIStore = create<UIState>((set) => ({
   serverModelConnections: [],
   modelDiscoveryStatus: 'idle',
   modelDiscoveryMessage: undefined,
-  selectedAgent: {},
-  selectedModel: initialSelectedModel,
-  reasoningEffort: initialReasoningEffort,
+  selectedAgent: storedComposerPreferences.defaults.selectedAgent,
+  selectedModel: storedComposerPreferences.defaults.selectedModel,
+  reasoningEffort: storedComposerPreferences.defaults.reasoningEffort,
+  composerAuthority: 'unresolved',
   toggleSidebar: () => set((state) => {
     const sidebarCollapsed = !state.sidebarCollapsed;
     persistSidebarCollapsedPreference(sidebarCollapsed);
@@ -388,13 +439,23 @@ export const useUIStore = create<UIState>((set) => ({
     if (id) {
       persistLastWorkbenchSelection({ projectId: id, ...(sameProject ? { sessionId: state.selectedSessionId, runId: state.selectedRunId } : {}) });
     }
-    return sameProject ? { selectedProjectId: id } : { selectedProjectId: id, selectedSessionId: undefined, selectedRunId: undefined };
+    if (sameProject) return { selectedProjectId: id };
+    const preference = activateComposerScope();
+    return {
+      selectedProjectId: id,
+      selectedSessionId: undefined,
+      selectedRunId: undefined,
+      ...preference,
+    };
   }),
   setSessionId: (id) => set((state) => {
     if (state.selectedProjectId && id) {
       persistLastWorkbenchSelection({ projectId: state.selectedProjectId, sessionId: id, runId: state.selectedRunId });
     }
-    return { selectedSessionId: id };
+    const preference = activateComposerScope(state.selectedProjectId && id
+      ? { authority: state.composerAuthority, projectId: state.selectedProjectId, sessionId: id }
+      : undefined);
+    return { selectedSessionId: id, ...preference };
   }),
   setRunId: (id) => set((state) => {
     if (state.selectedProjectId && state.selectedSessionId && id) {
@@ -418,6 +479,11 @@ export const useUIStore = create<UIState>((set) => ({
       ...(selectedSessionId ? { sessionId: selectedSessionId } : {}),
       ...(selectedRunId ? { runId: selectedRunId } : {}),
     });
+    const preference = selection
+      ? activateComposerScope(selectedSessionId
+        ? { authority: state.composerAuthority, projectId: selection.projectId, sessionId: selectedSessionId }
+        : undefined)
+      : undefined;
     return {
       selectedObject: obj,
       ...(selection ? {
@@ -425,6 +491,7 @@ export const useUIStore = create<UIState>((set) => ({
         selectedSessionId,
         selectedRunId,
       } : {}),
+      ...(preference ?? {}),
     };
   }),
   setSelectedToolDetail: (selectedToolDetail) => set({ selectedToolDetail }),
@@ -453,15 +520,33 @@ export const useUIStore = create<UIState>((set) => ({
     return { taskAttentionItems, taskAttentionReadIds };
   }),
   setTaskAttentionNotice: (taskAttentionNotice) => set({ taskAttentionNotice }),
-  setSelectedAgent: (selectedAgent) => set({ selectedAgent }),
+  setSelectedAgent: (selectedAgent) => set((state) => {
+    updateActiveComposerPreference(state, { selectedAgent });
+    return { selectedAgent };
+  }),
   setSelectedModel: (selectedModel) => set((state) => {
     hasExplicitModelPreference = true;
-    persistModelPreference(selectedModel, state.reasoningEffort);
+    updateActiveComposerPreference(state, { selectedModel });
     return { selectedModel };
   }),
+  setDefaultModel: (selectedModel) => set((state) => {
+    hasExplicitModelPreference = true;
+    storedComposerPreferences = updateComposerPreference(storedComposerPreferences, undefined, { selectedModel });
+    persistComposerPreferences(storedComposerPreferences);
+    persistModelPreference(selectedModel, storedComposerPreferences.defaults.reasoningEffort);
+    return state.selectedSessionId ? {} : { selectedModel };
+  }),
   setReasoningEffort: (reasoningEffort) => set((state) => {
-    persistModelPreference(state.selectedModel, reasoningEffort);
+    updateActiveComposerPreference(state, { reasoningEffort });
     return { reasoningEffort };
+  }),
+  setComposerAuthority: (composerAuthority) => set((state) => {
+    const normalizedAuthority = composerAuthority.trim().replace(/\/$/, '') || 'unresolved';
+    if (normalizedAuthority === state.composerAuthority) return {};
+    const preference = activateComposerScope(state.selectedProjectId && state.selectedSessionId
+      ? { authority: normalizedAuthority, projectId: state.selectedProjectId, sessionId: state.selectedSessionId }
+      : undefined);
+    return { composerAuthority: normalizedAuthority, ...preference };
   }),
   upsertModelProvider: (provider) => set((state) => {
     const deviceModelProviders = state.deviceModelProviders.some((item) => item.id === provider.id)
@@ -506,14 +591,23 @@ export const useUIStore = create<UIState>((set) => ({
         provider.id === state.selectedModel.providerId && provider.models.some((model) => model.modelId === state.selectedModel.modelId)
       ));
       const selectedServerRow = state.selectedModel.providerId.startsWith('connection:') || state.selectedModel.providerId.startsWith('catalog:');
-      const shouldAdoptConfiguredSelection = configuredSelectionExists
+      const shouldAdoptConfiguredSelection = hasExplicitModelPreference
+        && configuredSelectionExists
         && !selectedServerRow
         && (state.selectedModel.providerId === 'control-plane-default' || !selectedDeviceModelStillExists);
+      const configuredSelection = shouldAdoptConfiguredSelection
+        ? { providerId: providerId!, modelId: modelId!, source: 'global' as const }
+        : undefined;
+      if (configuredSelection && !state.selectedSessionId) {
+        storedComposerPreferences = updateComposerPreference(storedComposerPreferences, undefined, { selectedModel: configuredSelection });
+        persistComposerPreferences(storedComposerPreferences);
+        persistModelPreference(configuredSelection, storedComposerPreferences.defaults.reasoningEffort);
+      }
       return {
         deviceModelProviders: configuredProviders,
         modelProviders: mergeModelProviderSources(configuredProviders, state.serverModelCatalog, state.serverModelConnections),
-        selectedModel: shouldAdoptConfiguredSelection
-          ? { providerId: providerId!, modelId: modelId!, source: 'global' as const }
+        selectedModel: configuredSelection && !state.selectedSessionId
+          ? configuredSelection
           : state.selectedModel,
       };
     });

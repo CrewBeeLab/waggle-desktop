@@ -19,6 +19,7 @@ const projectId = 'project_harness_1';
 const sessionId = 'desktop_session_harness_1';
 const runId = 'run_harness_1';
 const backgroundSessionId = 'desktop_session_harness_background';
+const preferenceSessionId = 'desktop_session_harness_preferences';
 const backgroundRunId = 'run_harness_background';
 const crossProjectId = 'project_harness_cross';
 const crossProjectSessionId = 'desktop_session_harness_cross';
@@ -85,6 +86,7 @@ const state = {
   crossProjectFlowConfirmationListRequests: 0,
   retryConfirmationListRequests: 0,
   activeTaskSnapshotFlowConfirmationListRequests: 0,
+  sessionPreferenceConfirmationListRequests: 0,
   rendererReloads: 0,
   toolPublicViewRequests: [],
   cancelRequests: 0,
@@ -1438,6 +1440,135 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       `button[data-session-id="${backgroundSessionId}"][data-session-status-label="Done"]`,
     );
   });
+  await runUserFlowStep(['FE-SES-19', 'FE-A11Y-04'], 'Keep Agent, model, and reasoning choices independent per Session', async () => {
+    const confirmationRequestsBefore = state.confirmationListRequests;
+    const foregroundHref = await call(`return location.href;`);
+    state.sessions = [...state.sessions.filter((session) => session.sessionId !== preferenceSessionId), sessionView(preferenceSessionId, 'Independent model choices')];
+    await call(`
+      await h.clickSelector('button[title="Refresh workbench"]');
+      await h.waitSelector('button[data-session-id="${preferenceSessionId}"]', 12000);
+      const composer = document.querySelector('[data-composer-preferences]');
+      if (composer?.dataset.composerPreferenceScope !== 'session') throw new Error('Existing Session did not expose Session-scoped composer choices');
+      const agent = document.querySelector('button[aria-label="Agent package"]');
+      agent?.click();
+      const packageDeadline = Date.now() + 3000;
+      let packageOption;
+      while (Date.now() < packageDeadline && !packageOption) {
+        packageOption = Array.from(document.querySelectorAll('[role="option"]')).find((option) => option.textContent?.includes('Harness Default AgentPackage'));
+        if (!packageOption) await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!packageOption) throw new Error('Harness AgentPackage option is unavailable');
+      packageOption.click();
+      const model = document.querySelector('button[aria-label="Choose model"]');
+      model?.click();
+      const teamDeadline = Date.now() + 3000;
+      let teamModel;
+      while (Date.now() < teamDeadline && !teamModel) {
+        teamModel = document.querySelector('button[title="Use Harness team model"]');
+        if (!teamModel) await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!teamModel) throw new Error('Harness team model is unavailable');
+      teamModel.click();
+      const reasoning = document.querySelector('button[aria-label="Reasoning effort"]');
+      reasoning?.click();
+      const highDeadline = Date.now() + 3000;
+      let high;
+      while (Date.now() < highDeadline && !high) {
+        high = Array.from(document.querySelectorAll('[role="option"]')).find((option) => option.textContent?.trim().startsWith('High'));
+        if (!high) await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!high) throw new Error('High reasoning option is unavailable');
+      high.click();
+      const highSettledDeadline = Date.now() + 3000;
+      while (Date.now() < highSettledDeadline && !reasoning?.textContent?.includes('High')) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!agent?.textContent?.includes('Harness Default AgentPackage') || !model?.textContent?.includes('Harness Team') || !model.textContent.includes('Harness team model') || !reasoning?.textContent?.includes('High')) throw new Error('Session A choices did not settle: ' + composer?.textContent);
+      document.querySelector('button[data-session-id="${preferenceSessionId}"]')?.click();
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline && !location.href.includes('/session/${preferenceSessionId}')) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!location.href.includes('/session/${preferenceSessionId}')) throw new Error('Second Session did not open');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const secondAgent = document.querySelector('button[aria-label="Agent package"]');
+      const secondModel = document.querySelector('button[aria-label="Choose model"]');
+      const secondReasoning = document.querySelector('button[aria-label="Reasoning effort"]');
+      if (!secondAgent?.textContent?.includes('Default assistant') || secondModel?.textContent?.includes('Harness Team') || secondReasoning?.textContent?.includes('High')) throw new Error('Session A choices leaked into Session B: ' + document.querySelector('[data-composer-preferences]')?.textContent);
+      secondModel?.click();
+      const fastDeadline = Date.now() + 3000;
+      let fastModel;
+      while (Date.now() < fastDeadline && !fastModel) {
+        fastModel = document.querySelector('button[title="Use Harness fast model"]');
+        if (!fastModel) await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!fastModel) throw new Error('Harness fast model is unavailable');
+      fastModel.click();
+      secondReasoning?.click();
+      const lowDeadline = Date.now() + 3000;
+      let low;
+      while (Date.now() < lowDeadline && !low) {
+        low = Array.from(document.querySelectorAll('[role="option"]')).find((option) => option.textContent?.trim().startsWith('Low'));
+        if (!low) await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!low) throw new Error('Low reasoning option is unavailable');
+      low.click();
+      const lowSettledDeadline = Date.now() + 3000;
+      while (Date.now() < lowSettledDeadline && !secondReasoning?.textContent?.includes('Low')) await new Promise((resolve) => setTimeout(resolve, 50));
+      document.querySelector('button[data-session-id="${state.currentSessionId}"]')?.click();
+      const returnDeadline = Date.now() + 8000;
+      while (Date.now() < returnDeadline && !location.href.includes('/session/${state.currentSessionId}')) await new Promise((resolve) => setTimeout(resolve, 50));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const restored = document.querySelector('[data-composer-preferences]');
+      if (!restored?.textContent?.includes('Harness Default AgentPackage') || !restored.textContent.includes('Harness Team') || !restored.textContent.includes('Harness team model') || !restored.textContent.includes('High')) throw new Error('Session A choices were not restored after switching back: ' + restored?.textContent);
+      return true;
+    `);
+    await captureHarnessArtifact(cdp, 'fe-ses-19-session-composer-preferences', '[data-composer-preferences]');
+    state.rendererReloads += 1;
+    await call(`
+      location.reload();
+      await h.waitText('Harness Default AgentPackage', 20000);
+      const restored = document.querySelector('[data-composer-preferences]');
+      if (!restored?.textContent?.includes('Harness Team') || !restored.textContent.includes('Harness team model') || !restored.textContent.includes('High')) throw new Error('Session choices did not survive a full renderer reload: ' + restored?.textContent);
+      const stored = JSON.parse(localStorage.getItem('waggle.desktop.composerPreferences.v1') ?? '{}');
+      const serialized = JSON.stringify(stored);
+      if (stored.version !== 1 || !Array.isArray(stored.sessions) || stored.sessions.length < 2 || serialized.includes('HARNESS_TEAM_KEY') || serialized.includes('harness-zai-secret')) throw new Error('Bounded Session preference persistence is missing or contains credential material');
+      document.querySelector('button[data-session-id="${preferenceSessionId}"]')?.click();
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline && !location.href.includes('/session/${preferenceSessionId}')) await new Promise((resolve) => setTimeout(resolve, 50));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const second = document.querySelector('[data-composer-preferences]');
+      if (!second?.textContent?.includes('Harness fast model') || !second.textContent.includes('Low') || second.textContent.includes('Harness Default AgentPackage')) throw new Error('Session B choices were not independently restored after reload: ' + second?.textContent);
+      document.querySelector('button[data-session-id="${state.currentSessionId}"]')?.click();
+      const returnDeadline = Date.now() + 8000;
+      while (Date.now() < returnDeadline && !location.href.includes('/session/${state.currentSessionId}')) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!location.href.includes('/session/${state.currentSessionId}')) throw new Error('Harness did not return to the original Session');
+      return true;
+    `);
+    await call(`
+      location.href = ${JSON.stringify(foregroundHref)};
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline && location.href !== ${JSON.stringify(foregroundHref)}) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (location.href !== ${JSON.stringify(foregroundHref)}) throw new Error('Session preference test did not restore the exact foreground Run route: ' + location.href);
+      const reasoning = document.querySelector('button[aria-label="Reasoning effort"]');
+      reasoning?.click();
+      const autoDeadline = Date.now() + 3000;
+      let auto;
+      while (Date.now() < autoDeadline && !auto) {
+        auto = Array.from(document.querySelectorAll('[role="option"]')).find((option) => option.textContent?.trim().startsWith('Auto'));
+        if (!auto) await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!auto) throw new Error('Could not restore the keyboard case Reasoning precondition');
+      auto.click();
+      const autoSettledDeadline = Date.now() + 3000;
+      while (Date.now() < autoSettledDeadline && !reasoning?.textContent?.includes('Auto')) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!reasoning?.textContent?.includes('Auto')) throw new Error('Reasoning precondition did not return to Auto');
+      // Attribute the RunConsole's bounded 250 ms confirmation refresh to this
+      // route-switch case, not to the following Task activity request budget.
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return true;
+    `);
+    state.sessionPreferenceConfirmationListRequests = state.confirmationListRequests - confirmationRequestsBefore;
+    if (state.sessionPreferenceConfirmationListRequests > 10) {
+      throw new Error(`Session preference switching caused confirmation refresh fanout. requests=${state.sessionPreferenceConfirmationListRequests}`);
+    }
+  });
   await runUserFlowStep(['FE-ATTN-01', 'FE-A11Y-01'], 'Recover and open background task outcomes from one attention queue', async () => {
     const confirmationRequestsBefore = state.confirmationListRequests;
     await call(`
@@ -2501,7 +2632,8 @@ async function main() {
       - state.attentionFlowConfirmationListRequests
       - state.notificationFlowConfirmationListRequests
       - state.crossProjectFlowConfirmationListRequests
-      - state.activeTaskSnapshotFlowConfirmationListRequests;
+      - state.activeTaskSnapshotFlowConfirmationListRequests
+      - state.sessionPreferenceConfirmationListRequests;
     if (baselineConfirmationListRequests > confirmationRefreshBudget) throw new Error(`Expected replay-safe confirmation refresh coalescing. baselineRequests=${baselineConfirmationListRequests} retryRequests=${state.retryConfirmationListRequests} reloads=${state.rendererReloads} budget=${confirmationRefreshBudget}`);
     if (runRequest?.contextPatch?.fileReferences?.[0]?.path !== changedPath || runRequest.contextPatch.fileReferences[0].source !== 'waggle_desktop_project_files') {
       throw new Error(`Expected structured governed contextPatch file reference. request=${JSON.stringify(runRequest).slice(0, 1200)}`);

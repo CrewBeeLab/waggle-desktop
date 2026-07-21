@@ -28,6 +28,7 @@ export function ConnectModelProviderDialog() {
   const open = useUIStore((state) => state.connectProviderOpen);
   const setOpen = useUIStore((state) => state.setConnectProviderOpen);
   const setSelectedModel = useUIStore((state) => state.setSelectedModel);
+  const setDefaultModel = useUIStore((state) => state.setDefaultModel);
   const refreshModelProvidersFromWaggleConfig = useUIStore((state) => state.refreshModelProvidersFromWaggleConfig);
   const [providerId, setProviderId] = useState('zai');
   const [kind, setKind] = useState<ModelProviderKind>('openai-compatible');
@@ -76,7 +77,9 @@ export function ConnectModelProviderDialog() {
         setDefault: true,
       });
       await refreshModelProvidersFromWaggleConfig();
-      setSelectedModel({ providerId: providerId.trim(), modelId: modelId.trim(), source: 'global' });
+      const selection = { providerId: providerId.trim(), modelId: modelId.trim(), source: 'global' as const };
+      setDefaultModel(selection);
+      setSelectedModel(selection);
       setLocalSecret('');
       setMessage(credentialMode === 'env'
         ? `Saved. New tasks will read the API key from ${envKey.trim()}; no key was stored by Waggle Desktop.`

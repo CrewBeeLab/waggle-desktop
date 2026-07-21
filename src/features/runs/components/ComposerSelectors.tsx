@@ -16,6 +16,7 @@ const reasoningOptions: Array<{ id: ReasoningEffort; label: string; description:
 
 export function ComposerSelectors() {
   const selectedAgent = useUIStore((state) => state.selectedAgent);
+  const selectedSessionId = useUIStore((state) => state.selectedSessionId);
   const setSelectedAgent = useUIStore((state) => state.setSelectedAgent);
   const reasoningEffort = useUIStore((state) => state.reasoningEffort);
   const setReasoningEffort = useUIStore((state) => state.setReasoningEffort);
@@ -36,7 +37,12 @@ export function ComposerSelectors() {
   ];
 
   return (
-    <div className="flex flex-wrap items-center gap-2.5 rounded-b-xl border-t border-wg-border-subtle/50 bg-wg-bg-surface/50 px-3 py-2 text-xs text-wg-text-muted">
+    <div
+      data-composer-preferences
+      data-composer-preference-scope={selectedSessionId ? 'session' : 'default'}
+      title={selectedSessionId ? 'Agent, model, and reasoning choices are saved for this session.' : 'These choices become the defaults for new sessions.'}
+      className="flex flex-wrap items-center gap-2.5 rounded-b-xl border-t border-wg-border-subtle/50 bg-wg-bg-surface/50 px-3 py-2 text-xs text-wg-text-muted"
+    >
       <ComposerPicker
         icon={<Bot size={13} className="text-wg-text-muted" />}
         title="Agent package"
