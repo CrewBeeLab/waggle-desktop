@@ -47,6 +47,11 @@ export const verifyNavigationAndGatewaySmoke = async () => {
   assert.match(gateway, /Resume work or open a folder on this computer/);
   assert.match(gateway, /Connecting…/);
   assert.match(gateway, /Connected\. Your Control Plane URL is saved/);
+  assert.match(gateway, /replacementToken \? \{ authToken: replacementToken \} : undefined/);
+  assert.match(gateway, /Saved token configured — enter only to replace/);
+  assert.doesNotMatch(gateway, /setTokenDraft\(token \?\? ''\)/);
+  assert.match(gateway, /secureToken\.has/);
+  assert.doesNotMatch(gateway, /secureToken\.get/);
   assert.match(gateway, /Not connected/);
   assert.match(gateway, /Connect before opening or creating projects/);
   assert.match(gateway, /liveProjects/);
@@ -94,6 +99,12 @@ export const verifyNavigationAndGatewaySmoke = async () => {
   assert.match(settingsPage, /settings-models-title/);
   assert.match(settingsPage, /focus\(\{ preventScroll: true \}\)/);
   assert.match(settingsPage, /data-settings-return-to-task/);
+  assert.match(settingsPage, /clearControlPlaneToken/);
+  assert.match(settingsPage, /Leaving this blank keeps the saved token/);
+  assert.match(settingsPage, /Clear saved token/);
+  assert.match(settingsPage, /replacementToken \? \{ authToken: replacementToken \} : undefined/);
+  assert.match(settingsPage, /secureToken\.has/);
+  assert.doesNotMatch(settingsPage, /secureToken\.get/);
 
   const projectSettings = await readProjectFile('src/features/workbench/pages/ProjectSettingsPage.tsx');
   assert.match(projectSettings, /Project settings/);
@@ -110,4 +121,6 @@ export const verifyNavigationAndGatewaySmoke = async () => {
   assert.doesNotMatch(runtimeStore, /client\.sdk\.projects\.filesystem\(projectId\)/);
   assert.doesNotMatch(runtimeStore, /resolveProjectLocations/);
   assert.match(runtimeStore, /findExistingLocalProject\(currentProjects, normalizedRootPath\)/);
+  assert.match(runtimeStore, /clearControlPlaneToken: async/);
+  assert.match(runtimeStore, /activeAuthToken = ''/);
 };

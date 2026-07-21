@@ -90,6 +90,8 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(controlPlaneConnectionDialog, /aria-modal="true"/);
   assert.match(controlPlaneConnectionDialog, /aria-label="Close connection dialog"/);
   assert.match(controlPlaneConnectionDialog, /http:\/\/127\.0\.0\.1:8787/);
+  assert.match(controlPlaneConnectionDialog, /Leave blank to keep the saved token/);
+  assert.match(controlPlaneConnectionDialog, /replacementToken \? \{ authToken: replacementToken \} : undefined/);
   assert.match(utilityDrawers, /Actions Required/);
   assert.match(utilityDrawers, /decidePendingAction/);
   assert.match(utilityDrawers, /evaluateConfirmationReview/);

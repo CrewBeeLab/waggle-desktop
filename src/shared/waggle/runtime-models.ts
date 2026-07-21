@@ -199,6 +199,7 @@ export interface WaggleRuntimeState {
   updateSessionRunState: (sessionId: string, update: { runId?: string; status: RuntimeSession['status']; pendingActions?: number; updatedAt?: string }) => void;
   initialize: () => Promise<void>;
   setControlPlaneUrl: (url: string, options?: { authToken?: string }) => Promise<void>;
+  clearControlPlaneToken: () => Promise<void>;
   createProject: (options?: CreateProjectOptions) => Promise<string>;
   archiveProject: (projectId: string) => Promise<void>;
   createProjectSession: (projectId: string, options?: CreateProjectSessionOptions) => Promise<string>;

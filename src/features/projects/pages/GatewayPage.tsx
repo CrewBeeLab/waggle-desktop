@@ -73,10 +73,10 @@ export function GatewayPage() {
       setTokenStatus('loading');
       try {
         const profile = await desktop.serverProfiles.getActive();
-        const token = profile ? await desktop.secureToken.get(profile.id) : undefined;
+        const storedToken = profile ? await desktop.secureToken.has(profile.id) : false;
         if (!cancelled) {
-          setTokenDraft(token ?? '');
-          setTokenStatus(token ? 'stored' : 'empty');
+          setTokenDraft('');
+          setTokenStatus(storedToken ? 'stored' : 'empty');
         }
       } catch {
         if (!cancelled) {
@@ -116,7 +116,10 @@ export function GatewayPage() {
 
     setConnecting(true);
     try {
-      await setControlPlaneUrl(nextUrl, { authToken: tokenDraft });
+      const replacementToken = tokenDraft.trim();
+      await setControlPlaneUrl(nextUrl, replacementToken ? { authToken: replacementToken } : undefined);
+      if (replacementToken) setTokenStatus('stored');
+      setTokenDraft('');
       setConnectionMessage('Connected. Your Control Plane URL is saved and will be reused next time.');
     } catch (error) {
       setConnectionMessage(null);
@@ -206,7 +209,7 @@ export function GatewayPage() {
               </div>
               <div>
                 <label htmlFor="gateway-bearer-token" className="mb-1.5 flex items-center gap-1.5 text-xs text-wg-text-secondary"><KeyRound size={13} /> Bearer token</label>
-                <input id="gateway-bearer-token" type="password" value={tokenDraft} placeholder={tokenStatus === 'stored' ? 'Stored token loaded' : 'Optional'} onChange={(event) => setTokenDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void reconnect(); }} autoComplete="off" className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary outline-none transition-colors focus:border-wg-honey focus:ring-1 focus:ring-wg-honey/30" />
+                <input id="gateway-bearer-token" type="password" value={tokenDraft} placeholder={tokenStatus === 'stored' ? 'Saved token configured — enter only to replace' : 'Optional'} onChange={(event) => setTokenDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void reconnect(); }} autoComplete="off" className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary outline-none transition-colors focus:border-wg-honey focus:ring-1 focus:ring-wg-honey/30" />
               </div>
             </div>
             <div className="mt-4 flex items-center justify-end gap-2">

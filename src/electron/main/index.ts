@@ -99,6 +99,7 @@ function registerIpc() {
 
   ipcMain.handle('secureToken:set', (_event, profileId: string, token: string) => profileStore.setToken(profileId, token));
   ipcMain.handle('secureToken:get', (_event, profileId: string) => profileStore.getToken(profileId));
+  ipcMain.handle('secureToken:has', (_event, profileId: string) => profileStore.hasToken(profileId));
   ipcMain.handle('secureToken:clear', (_event, profileId: string) => profileStore.clearToken(profileId));
 
   ipcMain.handle('waggleConfig:load', () => waggleModelConfigStore.load());

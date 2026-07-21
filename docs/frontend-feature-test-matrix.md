@@ -386,7 +386,7 @@ npm run test:frontend:matrix
 
 | ID | Scenario | Minimum layer | Key assertions |
 | --- | --- | --- | --- |
-| FE-SET-01 | Settings Control Plane profile | Manual/Electron | URL/token save path works; token message describes safe storage. |
+| FE-SET-01 | Settings Control Plane profile | Electron Harness + visual | A new Token is validated against the real request path, persisted only as Electron `safe:` ciphertext, removed from the input after save, and restored across reload without disclosure. Blank input preserves an existing Token; a separate `Clear saved token` action atomically removes the ciphertext, replaces the authenticated in-memory client, exposes the truthful 401/disconnected result, and supports re-authentication. Settings, Start Window, and Edit connection share the same blank-means-keep behavior. Visual evidence: `.local/desktop-harness-artifacts/fe-set-01-secure-control-plane-token.png`. |
 | FE-SET-02 | Diagnostics drawer refresh and safe copy | Harness/live | Bootstrap/compatibility/doctor values refresh and capability checks update. Copy diagnostics emits a versioned bounded JSON snapshot with connection, selection, transport, capabilities, compatibility, and doctor data while recursively redacting secret keys, Bearer values, URL credentials, sensitive query parameters, and URL fragments. |
 | FE-SET-03 | Model selector search and disabled states | Harness + manual | Harness covers search, empty recovery, arrow navigation, and focus restoration; missing-key/invalid/disabled providers remain non-selectable. |
 | FE-SET-04 | Save env-ref provider | Electron Harness | Settings rejects malformed variable names, exposes the selected credential mode, stores `{env:KEY}`, updates the selected model, removes an obsolete local fallback key for the same provider, and reports success without implying a key was stored. |
@@ -402,7 +402,7 @@ npm run test:frontend:matrix
 | ID | Scenario | Minimum layer | Key assertions |
 | --- | --- | --- | --- |
 | FE-SEC-01 | Renderer import boundary | Smoke | Renderer files do not import fs/path/child_process or Waggle core/runtime modules. |
-| FE-SEC-02 | No raw server tokens in localStorage | Smoke/manual | Server token only uses secure token API in Electron; web preview does not persist token. |
+| FE-SEC-02 | No raw server tokens in localStorage | Smoke + Electron Harness | A runtime-generated Token authenticates the mock Control Plane without entering source, reports, screenshots, renderer localStorage, or plaintext profile data. Electron persists only `safe:` ciphertext; reload can use it; explicit clear removes it and immediately replaces the in-memory authenticated client. Web preview remains memory-only. |
 | FE-SEC-03 | No raw model API keys in Waggle config/localStorage | Smoke + harness | Raw key absent from config and renderer localStorage; only auth fallback contains local key. |
 | FE-SEC-04 | Renderer does not read local files directly | Smoke/manual | File views come through SDK/runtime projections; local folder path is passed via Electron dialog only. |
 | FE-SEC-05 | Unknown events tolerated | Smoke/manual | Event reducer/chat rendering does not crash on unknown or dev-only events. |
@@ -551,7 +551,7 @@ Use this section when a test case cannot be fully executed by `npm run test:fron
 
 | Case | Setup | User actions | Expected user-visible result |
 | --- | --- | --- | --- |
-| FE-SET-01 | Open Electron Desktop. | Go to Settings; edit Control Plane URL/token; Save & Connect. | URL is saved; token is safe-storage only; UI reports save/connect result. |
+| FE-SET-01 | Open Electron Desktop against a Control Plane that requires a Token. | Save a new Token, save again with the field blank, reload, then explicitly clear it and reconnect with a replacement. Repeat URL-only Save from Start/Edit connection. | The password field never reveals the stored value; blank preserves it; profile storage contains only `safe:` ciphertext; reload authenticates; explicit clear removes both ciphertext and current-client use, truthfully disconnects on 401, and a replacement reconnects. |
 | FE-SET-03 | Have several providers/models. | Open model selector; search; try disabled provider/model. | Search filters list; disabled/missing-key model cannot be selected. |
 | FE-SET-04 | Open model provider settings. | Choose Env ref; save provider/model. | Waggle config contains `{env:KEY}`; UI selects model; no raw key is stored. |
 | FE-SET-06 | Open Model settings popover. | Inspect reasoning/default settings. | Reasoning default is visible; unsupported controls are clearly deferred. |

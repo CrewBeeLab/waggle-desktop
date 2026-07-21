@@ -70,6 +70,7 @@ export interface WaggleDesktopAPI {
   secureToken: {
     set(profileId: string, token: string): Promise<void>;
     get(profileId: string): Promise<string | undefined>;
+    has(profileId: string): Promise<boolean>;
     clear(profileId: string): Promise<void>;
   };
   waggleConfig: {

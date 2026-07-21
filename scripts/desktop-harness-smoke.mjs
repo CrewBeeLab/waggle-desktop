@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import electronPath from 'electron';
 import { captureScreenshotWithRetry } from '../.codex/skills/frontend-ui-interaction-testing/scripts/lib/screenshot-retry.mjs';
 
@@ -21,6 +22,7 @@ const retryableTask = 'Retry the exact harness task after a temporary timeout';
 const confirmationId = 'confirmation_harness_patch';
 const diffId = 'diff_harness_patch';
 const changedPath = 'src/middleware/auth.ts';
+const harnessBearerToken = randomUUID();
 const changedFiles = [
   { path: changedPath, status: 'modified', additions: 2, deletions: 1 },
   ...Array.from({ length: 99 }, (_, index) => ({ path: `src/generated/module-${String(index + 1).padStart(3, '0')}.ts`, status: 'modified', additions: 1, deletions: 0 })),
@@ -65,6 +67,9 @@ const state = {
   runFixture: 'approval',
   failBootstrapRequests: false,
   bootstrapFailureRequests: 0,
+  requireBearerToken: false,
+  authorizedBearerRequests: 0,
+  unauthorizedBearerRequests: 0,
   modelCatalogRequests: 0,
   modelConnectionRequests: 0,
   modelConnectionValidationFailures: 0,
@@ -518,6 +523,14 @@ function createMockControlPlane() {
     if (request.method === 'OPTIONS') {
       json(response, 204, {});
       return;
+    }
+
+    if (state.requireBearerToken) {
+      if (request.headers.authorization !== `Bearer ${harnessBearerToken}`) {
+        state.unauthorizedBearerRequests += 1;
+        return json(response, 401, { error: 'HARNESS_BEARER_TOKEN_REQUIRED', message: 'A valid harness token is required.' });
+      }
+      state.authorizedBearerRequests += 1;
     }
 
     try {
@@ -1032,7 +1045,7 @@ async function runUserFlowStep(ids, name, action) {
   await action();
 }
 
-async function driveHarness(cdp, configHome, dataHome) {
+async function driveHarness(cdp, configHome, dataHome, userDataDir) {
   await cdp.send('Runtime.enable');
   await cdp.send('Page.enable');
 
@@ -1405,6 +1418,79 @@ async function driveHarness(cdp, configHome, dataHome) {
       return true;
     `);
   });
+  await runUserFlowStep(['FE-SET-01', 'FE-SEC-02', 'FE-A11Y-01'], 'Store, restore, and explicitly clear a Control Plane token', async () => {
+    state.requireBearerToken = true;
+    const authorizedBeforeSave = state.authorizedBearerRequests;
+    await call(`
+      const tokenInput = document.querySelector('#settings-bearer-token');
+      if (!tokenInput || tokenInput.value) throw new Error('Stored Control Plane token was exposed in the Settings input');
+      await h.setInput('#settings-bearer-token', '${harnessBearerToken}');
+      const save = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Save & Connect');
+      if (!save) throw new Error('Control Plane Save & Connect action is unavailable');
+      save.click();
+      await h.waitText('Connection saved. A new token was stored securely only when entered.', 20000);
+      if (tokenInput.value) throw new Error('Control Plane token remained in the Settings input after save');
+      if (!tokenInput.placeholder.includes('Saved token configured')) throw new Error('Saved-token state was not disclosed without revealing the token');
+      if (!Array.from(document.querySelectorAll('button')).some((button) => button.textContent?.trim() === 'Clear saved token')) throw new Error('Saved token has no explicit clear action');
+      if (Object.values(localStorage).some((value) => String(value).includes('${harnessBearerToken}'))) throw new Error('Control Plane token leaked into renderer localStorage');
+      return true;
+    `);
+    if (state.authorizedBearerRequests <= authorizedBeforeSave) throw new Error('Saving the Control Plane token did not authenticate a real Control Plane request.');
+    const profilePath = path.join(userDataDir, 'server-profiles.json');
+    let profileText = await readFile(profilePath, 'utf8');
+    let profileStore = JSON.parse(profileText);
+    const activeProfileId = profileStore.activeProfileId;
+    if (!activeProfileId || !String(profileStore.tokens?.[activeProfileId] ?? '').startsWith('safe:')) throw new Error('Control Plane token was not persisted through Electron safeStorage.');
+    if (profileText.includes(harnessBearerToken)) throw new Error('Raw Control Plane token leaked into the Desktop server profile.');
+
+    const authorizedBeforeBlankSave = state.authorizedBearerRequests;
+    await call(`
+      const input = document.querySelector('#settings-bearer-token');
+      const save = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Save & Connect');
+      if (!input || input.value || !save) throw new Error('Blank-save token preservation precondition failed');
+      save.click();
+      const deadline = Date.now() + 20000;
+      while (Date.now() < deadline && (save.disabled || save.textContent?.trim() !== 'Save & Connect')) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (save.disabled) throw new Error('Blank token save did not settle');
+      if (!input.placeholder.includes('Saved token configured')) throw new Error('Blank save cleared the saved-token disclosure');
+      return true;
+    `);
+    if (state.authorizedBearerRequests <= authorizedBeforeBlankSave) throw new Error('Leaving the token blank did not reuse the saved token for connection validation.');
+    profileText = await readFile(profilePath, 'utf8');
+    profileStore = JSON.parse(profileText);
+    if (!String(profileStore.tokens?.[activeProfileId] ?? '').startsWith('safe:') || profileText.includes(harnessBearerToken)) throw new Error('Leaving the token blank changed or exposed the encrypted token.');
+    await captureHarnessArtifact(cdp, 'fe-set-01-secure-control-plane-token', '#settings-bearer-token');
+
+    const authorizedBeforeReload = state.authorizedBearerRequests;
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await call(`await h.waitText('Desktop settings', 20000); await h.waitText('Connected', 20000); const input = document.querySelector('#settings-bearer-token'); if (!input || input.value || !input.placeholder.includes('Saved token configured')) throw new Error('Reload did not restore the saved-token state safely'); return true;`);
+    if (state.authorizedBearerRequests <= authorizedBeforeReload) throw new Error('Reload did not restore the encrypted Control Plane token for authenticated requests.');
+
+    const unauthorizedBeforeClear = state.unauthorizedBearerRequests;
+    await call(`
+      const clear = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Clear saved token');
+      if (!clear) throw new Error('Explicit token clear action disappeared after reload');
+      clear.click();
+      await h.waitText('Saved token cleared. Enter a new token to reconnect to this Control Plane.', 20000);
+      if (Array.from(document.querySelectorAll('button')).some((button) => button.textContent?.trim() === 'Clear saved token')) throw new Error('Cleared token still appears configured');
+      if (Object.values(localStorage).some((value) => String(value).includes('${harnessBearerToken}'))) throw new Error('Cleared Control Plane token leaked into renderer localStorage');
+      return true;
+    `);
+    profileText = await readFile(profilePath, 'utf8');
+    profileStore = JSON.parse(profileText);
+    if (profileStore.tokens?.[activeProfileId] || profileText.includes(harnessBearerToken)) throw new Error('Explicit token clear left credential material in the Desktop server profile.');
+    if (state.unauthorizedBearerRequests <= unauthorizedBeforeClear) throw new Error('Clearing the token did not replace the in-memory authenticated client.');
+
+    await call(`
+      await h.setInput('#settings-bearer-token', '${harnessBearerToken}');
+      const save = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Save & Connect');
+      save?.click();
+      await h.waitText('Connection saved. A new token was stored securely only when entered.', 20000);
+      await h.waitText('Connected', 20000);
+      return true;
+    `);
+  });
   await runUserFlowStep(['FE-SET-04', 'FE-SEC-03', 'FE-A11Y-01'], 'Switch a provider from a local key to an environment reference', async () => {
     await call(`
       const settings = document.querySelector('[data-settings-page]');
@@ -1710,7 +1796,7 @@ async function main() {
     if (!page) throw new Error('No debuggable Electron page target found.');
 
     cdp = await CdpClient.connect(page.webSocketDebuggerUrl);
-    await driveHarness(cdp, configHome, dataHome);
+    await driveHarness(cdp, configHome, dataHome, userDataDir);
 
     if (!state.decisions.some((decision) => decision.decision === 'approve')) {
       throw new Error('Approval flow did not reach mock Control Plane.');

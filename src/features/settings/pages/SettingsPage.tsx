@@ -39,11 +39,14 @@ export function SettingsPage() {
   const eventPreference = useWaggleRuntimeStore((state) => state.eventPreference);
   const setEventPreference = useWaggleRuntimeStore((state) => state.setEventPreference);
   const setControlPlaneUrl = useWaggleRuntimeStore((state) => state.setControlPlaneUrl);
+  const clearControlPlaneToken = useWaggleRuntimeStore((state) => state.clearControlPlaneToken);
   const runtimeClient = useWaggleRuntimeStore((state) => state.client);
   const [serverUrlDraft, setServerUrlDraft] = useState(server.url);
   const [tokenDraft, setTokenDraft] = useState('');
   const [diagnostics, setDiagnostics] = useState<DesktopDiagnosticsView | null>(null);
   const [saving, setSaving] = useState(false);
+  const [clearingToken, setClearingToken] = useState(false);
+  const [hasStoredToken, setHasStoredToken] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [serverConnectionTarget, setServerConnectionTarget] = useState<ServerModelConnectionDialogTarget | null>(null);
   const [serverConnectionMutationId, setServerConnectionMutationId] = useState<string | null>(null);
@@ -82,11 +85,11 @@ export function SettingsPage() {
         window.waggleDesktop.app.getDiagnostics(),
         window.waggleDesktop.serverProfiles.getActive(),
       ]);
-      const token = activeProfile ? await window.waggleDesktop.secureToken.get(activeProfile.id) : undefined;
+      const storedToken = activeProfile ? await window.waggleDesktop.secureToken.has(activeProfile.id) : false;
 
       if (!cancelled) {
         setDiagnostics(desktopDiagnostics);
-        setTokenDraft(token ?? '');
+        setHasStoredToken(storedToken);
       }
     };
 
@@ -106,12 +109,33 @@ export function SettingsPage() {
     setSaving(true);
     setMessage(null);
     try {
-      await setControlPlaneUrl(nextUrl, { authToken: tokenDraft });
-      setMessage(window.waggleDesktop ? 'Saved to Desktop server profile and secure token store.' : 'Saved web preview server URL; token kept in memory only.');
+      const replacementToken = tokenDraft.trim();
+      await setControlPlaneUrl(nextUrl, replacementToken ? { authToken: replacementToken } : undefined);
+      if (replacementToken) setHasStoredToken(true);
+      setTokenDraft('');
+      setMessage(window.waggleDesktop ? 'Connection saved. A new token was stored securely only when entered.' : 'Connection saved. A new token is kept in memory only when entered.');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Unable to save connection profile.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const clearSavedToken = async () => {
+    setClearingToken(true);
+    setMessage(null);
+    try {
+      await clearControlPlaneToken();
+      setTokenDraft('');
+      setHasStoredToken(false);
+      const connection = useWaggleRuntimeStore.getState().server;
+      setMessage(connection.status === 'connected'
+        ? 'Saved token cleared. This Control Plane accepts a connection without it.'
+        : 'Saved token cleared. Enter a new token to reconnect to this Control Plane.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Unable to clear the saved token.');
+    } finally {
+      setClearingToken(false);
     }
   };
 
@@ -174,7 +198,7 @@ export function SettingsPage() {
                 type="password"
                 value={tokenDraft}
                 onChange={(event) => setTokenDraft(event.target.value)}
-                placeholder="Optional"
+                placeholder={hasStoredToken ? 'Saved token configured — enter only to replace' : 'Optional'}
                 autoComplete="off"
                 className="w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary transition-colors focus:border-wg-honey focus:outline-none"
               />
@@ -182,11 +206,18 @@ export function SettingsPage() {
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-wg-text-muted">
-              {window.waggleDesktop ? 'Stored securely on this device. Leave blank and save to clear it.' : 'Kept in memory for this browser session.'}
+              {window.waggleDesktop ? 'Stored securely on this device. Leaving this blank keeps the saved token.' : 'Kept in memory for this browser session.'}
             </p>
-            <button type="button" onClick={() => void saveConnection()} disabled={saving} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-4 py-2 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-60">
-              {saving ? 'Saving…' : 'Save & Connect'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {hasStoredToken && window.waggleDesktop && (
+                <button type="button" onClick={() => void clearSavedToken()} disabled={saving || clearingToken} className="rounded border border-wg-border-default px-3 py-2 text-xs text-wg-text-secondary transition-colors hover:border-wg-danger/40 hover:text-wg-danger disabled:cursor-not-allowed disabled:opacity-60">
+                  {clearingToken ? 'Clearing…' : 'Clear saved token'}
+                </button>
+              )}
+              <button type="button" onClick={() => void saveConnection()} disabled={saving || clearingToken} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-4 py-2 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-60">
+                {saving ? 'Saving…' : 'Save & Connect'}
+              </button>
+            </div>
           </div>
           {message && <div role="status" aria-live="polite" className="mt-3 border-l-2 border-wg-border-default pl-3 text-xs text-wg-text-secondary">{message}</div>}
         </section>

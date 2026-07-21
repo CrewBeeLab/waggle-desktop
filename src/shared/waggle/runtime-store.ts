@@ -13,6 +13,7 @@ import {
   defaultAuthToken,
   forceFixtureMode,
   formatControlPlaneConnectionError,
+  getDesktopApi,
   normalizeControlPlaneUrl,
   persistEventPreference,
   persistControlPlaneConnection,
@@ -368,6 +369,20 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       activeAuthToken = previousAuthToken;
       throw error;
     }
+  },
+
+  clearControlPlaneToken: async () => {
+    const desktop = getDesktopApi();
+    if (desktop) {
+      const profileId = activeDesktopProfileId ?? (await desktop.serverProfiles.getActive().catch(() => undefined))?.id;
+      if (profileId) await desktop.secureToken.clear(profileId);
+    }
+    activeAuthToken = '';
+    set((state) => ({
+      client: createRuntimeClient(state.server.url, '', state.eventPreference),
+      activeRunTransport: undefined,
+    }));
+    await get().initialize();
   },
 
   createProject: async (options) => {

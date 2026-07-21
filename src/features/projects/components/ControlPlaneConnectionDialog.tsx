@@ -25,6 +25,10 @@ export function ControlPlaneConnectionDialog() {
     }
   }, [open, server.lastError, server.url]);
 
+  useEffect(() => {
+    if (!open) setAuthToken('');
+  }, [open]);
+
   if (!open) return null;
 
   const connect = async () => {
@@ -37,7 +41,9 @@ export function ControlPlaneConnectionDialog() {
     setConnecting(true);
     setMessage(null);
     try {
-      await setControlPlaneUrl(nextUrl, { authToken });
+      const replacementToken = authToken.trim();
+      await setControlPlaneUrl(nextUrl, replacementToken ? { authToken: replacementToken } : undefined);
+      setAuthToken('');
       setOpen(false);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not connect to Waggle Control Plane.');
@@ -61,8 +67,8 @@ export function ControlPlaneConnectionDialog() {
           <label className="text-xs text-wg-text-muted">Server URL
             <input ref={serverUrlRef} value={serverUrl} onChange={(event) => setServerUrl(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void connect(); }} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary focus:border-wg-honey focus:outline-none" />
           </label>
-          <label className="text-xs text-wg-text-muted">Auth token, optional
-            <input type="password" value={authToken} onChange={(event) => setAuthToken(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void connect(); }} placeholder="Optional Control Plane token" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary focus:border-wg-honey focus:outline-none" />
+          <label className="text-xs text-wg-text-muted">New auth token, optional
+            <input type="password" value={authToken} onChange={(event) => setAuthToken(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void connect(); }} placeholder="Leave blank to keep the saved token" autoComplete="off" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary focus:border-wg-honey focus:outline-none" />
           </label>
         </div>
 

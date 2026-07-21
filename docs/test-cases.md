@@ -80,6 +80,15 @@ For the full current frontend feature projection and test-design matrix, see [`f
 6. Verify: run request uses `modelRequest.credential.type=inline_api_key` with `persist=false` for `{waggle_auth:zai}`, or `env_ref` for env mode.
 7. Verify: evidence, trace, UI, and ordinary metadata do not contain the raw key.
 
+## TC-05A: Control Plane Token Lifecycle
+**Goal:** Verify Control Plane authentication is recoverable and never makes credential replacement or deletion ambiguous.
+1. Connect to a Control Plane that requires a Bearer Token and save a new Token from Desktop Settings.
+2. Verify: the password field clears after save, the profile contains only Electron `safe:` ciphertext, and renderer localStorage, diagnostics, screenshots, and reports contain no raw Token.
+3. Leave the Token field blank and choose Save & Connect. Verify: the existing encrypted Token is preserved and reused instead of being silently cleared.
+4. Reload Desktop. Verify: the encrypted Token restores authentication without being rendered into the password field.
+5. Choose `Clear saved token`. Verify: the ciphertext is removed, the current in-memory client immediately stops using the old Token, and an authentication-required server truthfully becomes disconnected with a recovery path.
+6. Enter a replacement Token and reconnect. Verify: Start Window, Settings, and Edit connection all treat blank as keep and a non-empty value as replacement.
+
 ## TC-06: Tool Failure Transparency
 **Goal:** Verify frontend does not hide backend/tool failures.
 1. Run a task that uses a workspace tool such as `workspace.artifact.create`.

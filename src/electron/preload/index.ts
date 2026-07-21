@@ -16,6 +16,7 @@ const desktopApi: WaggleDesktopAPI = {
   secureToken: {
     set: (profileId, token) => ipcRenderer.invoke('secureToken:set', profileId, token),
     get: (profileId) => ipcRenderer.invoke('secureToken:get', profileId),
+    has: (profileId) => ipcRenderer.invoke('secureToken:has', profileId),
     clear: (profileId) => ipcRenderer.invoke('secureToken:clear', profileId),
   },
   waggleConfig: {

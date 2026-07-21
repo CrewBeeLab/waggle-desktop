@@ -5,7 +5,7 @@ import type { RuntimeEventPreference, RuntimeRunEventTransportStatus, RuntimeSer
 
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 
-const getDesktopApi = () => {
+export const getDesktopApi = () => {
   if (typeof window === 'undefined') return undefined;
   return window.waggleDesktop;
 };

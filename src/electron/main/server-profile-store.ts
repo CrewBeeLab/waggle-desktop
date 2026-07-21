@@ -86,6 +86,11 @@ export class ServerProfileStore {
     return safeStorage.decryptString(Buffer.from(encrypted.slice('safe:'.length), 'base64'));
   }
 
+  async hasToken(profileId: string): Promise<boolean> {
+    const store = await this.read();
+    return Boolean(store.tokens[profileId]?.startsWith('safe:'));
+  }
+
   async clearToken(profileId: string): Promise<void> {
     const store = await this.read();
     delete store.tokens[profileId];
