@@ -124,7 +124,7 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const notifications = window.waggleDesktop?.notification;
     const stopActivation = notifications?.onActivate((notificationId) => {
-      void import('@/features/notifications/task-notifications').then(({ activateTaskNotification }) => activateTaskNotification(notificationId));
+      void import('@/features/notifications/task-notifications').then(({ activateTaskNotification }) => void activateTaskNotification(notificationId));
     });
     let stopAttention: (() => void) | undefined;
     let disposed = false;

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { TaskAttentionFeedResponse, TaskAttentionItem } from '@crewbeelab/waggle-sdk/contracts';
-import { createAttentionFeedSync, formatAttentionTargetAccessError, validateAttentionTargetAccess } from '../../../src/features/notifications/attention-feed.ts';
+import { createAttentionFeedSync } from '../../../src/features/notifications/attention-feed.ts';
+import { formatAttentionTargetAccessError, validateAttentionTargetAccess } from '../../../src/features/notifications/attention-target-access.ts';
 
 const page = (nextCursor: string, items: TaskAttentionItem[] = [], hasMore = false): TaskAttentionFeedResponse => ({
   items,

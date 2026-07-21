@@ -107,6 +107,7 @@ interface UIState {
   selectedToolDetail?: ToolInspectorSnapshot;
   taskAttentionItems: TaskAttentionItem[];
   taskAttentionReadIds: string[];
+  taskAttentionNotice?: string;
   modelProviders: ModelProviderViewModel[];
   deviceModelProviders: ModelProviderViewModel[];
   serverModelCatalog?: ModelCatalog;
@@ -137,6 +138,7 @@ interface UIState {
   recordTaskAttention: (item: TaskAttentionItem) => void;
   dismissTaskAttention: (id: string) => void;
   markSessionAttentionRead: (sessionId: string) => void;
+  setTaskAttentionNotice: (notice?: string) => void;
   setSelectedAgent: (agent: ComposerAgentSelection) => void;
   setSelectedModel: (model: ComposerModelSelection) => void;
   setReasoningEffort: (effort: ReasoningEffort) => void;
@@ -347,6 +349,7 @@ export const useUIStore = create<UIState>((set) => ({
   selectedToolDetail: undefined,
   taskAttentionItems: readTaskAttentionItems(),
   taskAttentionReadIds: readTaskAttentionReadIds(),
+  taskAttentionNotice: undefined,
   modelProviders: readModelProviders(),
   deviceModelProviders: [],
   serverModelCatalog: undefined,
@@ -374,7 +377,7 @@ export const useUIStore = create<UIState>((set) => ({
   },
   setActiveInspectorTab: (activeInspectorTab) => set({ activeInspectorTab }),
   setActiveSidebarTab: (activeSidebarTab) => set({ activeSidebarTab }),
-  setPendingActionsOpen: (open) => set({ pendingActionsOpen: open }),
+  setPendingActionsOpen: (open) => set({ pendingActionsOpen: open, ...(open ? { taskAttentionNotice: undefined } : {}) }),
   setDiagnosticsOpen: (open) => set({ diagnosticsOpen: open }),
   setConnectControlPlaneOpen: (open) => set({ connectControlPlaneOpen: open }),
   setConnectProviderOpen: (open) => set({ connectProviderOpen: open }),
@@ -449,6 +452,7 @@ export const useUIStore = create<UIState>((set) => ({
     persistTaskAttentionReadIds(taskAttentionReadIds);
     return { taskAttentionItems, taskAttentionReadIds };
   }),
+  setTaskAttentionNotice: (taskAttentionNotice) => set({ taskAttentionNotice }),
   setSelectedAgent: (selectedAgent) => set({ selectedAgent }),
   setSelectedModel: (selectedModel) => set((state) => {
     hasExplicitModelPreference = true;

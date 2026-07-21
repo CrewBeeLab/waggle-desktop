@@ -1,5 +1,6 @@
 import type { DesktopNotificationResult, WaggleDesktopAPI } from '@/electron/shared/desktop-api';
 import { useUIStore, type TaskAttentionKind } from '@/app/state/ui-store';
+import { formatAttentionTargetAccessError, validateAttentionTargetAccess } from '@/features/notifications/attention-target-access';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 export type TaskNotificationKind = TaskAttentionKind | 'approval';
@@ -108,15 +109,41 @@ export const taskNotificationRoute = (projectId: string, sessionId: string, runI
   `#/workbench/${encodeURIComponent(projectId)}/session/${encodeURIComponent(sessionId)}?runId=${encodeURIComponent(runId)}`
 );
 
-export const activateTaskNotification = (notificationId: string) => {
+const showTaskNotificationActivationNotice = (message: string) => {
+  const ui = useUIStore.getState();
+  ui.setPendingActionsOpen(true);
+  ui.setTaskAttentionNotice(message);
+};
+
+export const activateTaskNotification = async (notificationId: string) => {
   const runId = runIdFromTaskNotification(notificationId);
   if (!runId) return false;
-  const session = useWaggleRuntimeStore.getState().sessions.find((item) => item.runId === runId);
+  const runtime = useWaggleRuntimeStore.getState();
+  const session = runtime.sessions.find((item) => item.runId === runId);
   const ui = useUIStore.getState();
   const attention = ui.taskAttentionItems.find((item) => item.id === notificationId);
   const projectId = session?.projectId ?? attention?.projectId;
   const sessionId = session?.id ?? attention?.sessionId;
-  if (!projectId || !sessionId) return false;
+  if (!projectId || !sessionId) {
+    showTaskNotificationActivationNotice('This task update is no longer available on this device. Task activity has been refreshed.');
+    return false;
+  }
+  if (runtime.server.mode !== 'live' || runtime.server.status !== 'connected') {
+    showTaskNotificationActivationNotice('Reconnect to the Control Plane before opening this notification. A saved notification is not an access grant.');
+    return false;
+  }
+  try {
+    const accessible = await validateAttentionTargetAccess(runtime.client.sdk, projectId);
+    if (!accessible) {
+      if (attention) ui.dismissTaskAttention(notificationId);
+      showTaskNotificationActivationNotice('This task is no longer available. Its Project may have been archived or your access may have changed.');
+      void runtime.refreshProjects();
+      return false;
+    }
+  } catch (error) {
+    showTaskNotificationActivationNotice(formatAttentionTargetAccessError(error));
+    return false;
+  }
   if (ui.taskAttentionItems.some((item) => item.id === notificationId)) ui.dismissTaskAttention(notificationId);
   ui.setSelectedObject({ type: 'run', projectId, sessionId, runId });
   window.location.hash = taskNotificationRoute(projectId, sessionId, runId);

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import type { ProjectResponse } from '@crewbeelab/waggle-sdk/contracts';
+import { useUIStore } from '../../../src/app/state/ui-store.ts';
 import type { DesktopNotificationRequest, DesktopNotificationResult, WaggleDesktopAPI } from '../../../src/electron/shared/desktop-api.ts';
-import { dispatchTaskNotification, runIdFromTaskNotification, taskNotificationId, taskNotificationRoute } from '../../../src/features/notifications/task-notifications.ts';
+import { activateTaskNotification, dispatchTaskNotification, runIdFromTaskNotification, taskNotificationId, taskNotificationRoute } from '../../../src/features/notifications/task-notifications.ts';
+import { useWaggleRuntimeStore } from '../../../src/shared/waggle/runtime-store.ts';
 
 class MemoryStorage {
   readonly values = new Map<string, string>();
@@ -90,4 +93,89 @@ export const verifyTaskNotifications = async () => {
   assert.equal(await dispatchTaskNotification(retryEvent, { mode: 'always', showTaskNames: false, storage: retryStorage, api: flakyApi }), 'shown');
   assert.equal(retryCalls, 2);
   assert.equal(runIdFromTaskNotification('invalid'), undefined);
+
+  const originalUi = useUIStore.getState();
+  const originalRuntime = useWaggleRuntimeStore.getState();
+  const originalWindow = globalThis.window;
+  const location = { hash: '#/workbench/current' };
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { location } });
+  const activationId = taskNotificationId('run-notification', 'completed');
+  const attentionItem = {
+    id: activationId,
+    projectId: 'project-notification',
+    sessionId: 'session-notification',
+    runId: 'run-notification',
+    sessionTitle: 'Background task',
+    kind: 'completed' as const,
+    updatedAt: '2026-07-22T00:00:00.000Z',
+  };
+  const activationProject = (status: 'active' | 'archived'): ProjectResponse => ({
+    project: {
+      projectId: attentionItem.projectId,
+      displayName: 'Notification project',
+      status,
+      createdAt: attentionItem.updatedAt,
+      updatedAt: attentionItem.updatedAt,
+    },
+  });
+  const resetActivationState = (getProject: (projectId: string) => Promise<ProjectResponse>) => {
+    useUIStore.setState({
+      pendingActionsOpen: false,
+      selectedObject: { type: 'none' },
+      taskAttentionItems: [attentionItem],
+      taskAttentionReadIds: [],
+      taskAttentionNotice: undefined,
+    });
+    useWaggleRuntimeStore.setState({
+      server: { ...originalRuntime.server, mode: 'live', status: 'connected' },
+      sessions: [],
+      client: {
+        ...originalRuntime.client,
+        sdk: {
+          ...originalRuntime.client.sdk,
+          projects: { ...originalRuntime.client.sdk.projects, get: getProject },
+        },
+      },
+      refreshProjects: async () => undefined,
+    });
+  };
+  try {
+    let accessChecks = 0;
+    resetActivationState(async () => { accessChecks += 1; return activationProject('active'); });
+    assert.equal(await activateTaskNotification(activationId), true);
+    assert.equal(accessChecks, 1);
+    assert.equal(location.hash, '#/workbench/project-notification/session/session-notification?runId=run-notification');
+    assert.deepEqual(useUIStore.getState().selectedObject, { type: 'run', projectId: 'project-notification', sessionId: 'session-notification', runId: 'run-notification' });
+    assert.equal(useUIStore.getState().taskAttentionItems.length, 0);
+
+    location.hash = '#/workbench/current';
+    resetActivationState(async () => activationProject('archived'));
+    assert.equal(await activateTaskNotification(activationId), false);
+    assert.equal(location.hash, '#/workbench/current');
+    assert.equal(useUIStore.getState().taskAttentionItems.length, 0);
+    assert.equal(useUIStore.getState().pendingActionsOpen, true);
+    assert.match(useUIStore.getState().taskAttentionNotice ?? '', /no longer available/);
+
+    resetActivationState(async () => { throw Object.assign(new Error('authentication failed'), { status: 401 }); });
+    assert.equal(await activateTaskNotification(activationId), false);
+    assert.equal(useUIStore.getState().taskAttentionItems.length, 1);
+    assert.match(useUIStore.getState().taskAttentionNotice ?? '', /\(401\)/);
+
+    resetActivationState(async () => activationProject('active'));
+    useWaggleRuntimeStore.setState({ server: { ...useWaggleRuntimeStore.getState().server, mode: 'offline', status: 'disconnected' } });
+    assert.equal(await activateTaskNotification(activationId), false);
+    assert.equal(useUIStore.getState().taskAttentionItems.length, 1);
+    assert.match(useUIStore.getState().taskAttentionNotice ?? '', /not an access grant/);
+
+    useUIStore.setState({ taskAttentionItems: [], pendingActionsOpen: false, taskAttentionNotice: undefined });
+    useWaggleRuntimeStore.setState({ server: { ...useWaggleRuntimeStore.getState().server, mode: 'live', status: 'connected' } });
+    assert.equal(await activateTaskNotification(activationId), false);
+    assert.equal(useUIStore.getState().pendingActionsOpen, true);
+    assert.match(useUIStore.getState().taskAttentionNotice ?? '', /no longer available on this device/);
+  } finally {
+    useUIStore.setState(originalUi, true);
+    useWaggleRuntimeStore.setState(originalRuntime, true);
+    if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
+    else Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+  }
 };

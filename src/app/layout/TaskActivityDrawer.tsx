@@ -3,7 +3,7 @@ import { ExternalLink, ShieldQuestion } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { DrawerShell } from '@/app/layout/DrawerShell';
 import { hasReadTerminalTaskAttention, useUIStore, type TaskAttentionItem } from '@/app/state/ui-store';
-import { formatAttentionTargetAccessError, validateAttentionTargetAccess } from '@/features/notifications/attention-feed';
+import { formatAttentionTargetAccessError, validateAttentionTargetAccess } from '@/features/notifications/attention-target-access';
 import { evaluateConfirmationReview } from '@/features/runs/confirmation-review';
 import { cn } from '@/shared/lib/cn';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
@@ -18,7 +18,9 @@ export function TaskActivityDrawer() {
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
   const taskAttentionItems = useUIStore((state) => state.taskAttentionItems);
   const taskAttentionReadIds = useUIStore((state) => state.taskAttentionReadIds);
+  const taskAttentionNotice = useUIStore((state) => state.taskAttentionNotice);
   const dismissTaskAttention = useUIStore((state) => state.dismissTaskAttention);
+  const setTaskAttentionNotice = useUIStore((state) => state.setTaskAttentionNotice);
   const developerMode = useUIStore((state) => state.developerMode);
   const client = useWaggleRuntimeStore((state) => state.client);
   const server = useWaggleRuntimeStore((state) => state.server);
@@ -30,7 +32,6 @@ export function TaskActivityDrawer() {
   const refreshProjects = useWaggleRuntimeStore((state) => state.refreshProjects);
   const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
   const [decisionError, setDecisionError] = useState<string | null>(null);
-  const [attentionOpenError, setAttentionOpenError] = useState<string | null>(null);
   const [attentionOpenInFlight, setAttentionOpenInFlight] = useState<string | null>(null);
   const detailedApprovalRunIds = new Set(pendingActions.map((action) => action.runId));
   const approvalSessions = sessions.filter((session) => (
@@ -45,7 +46,6 @@ export function TaskActivityDrawer() {
   useEffect(() => {
     if (!open) return;
     setDecisionError(null);
-    setAttentionOpenError(null);
     void refreshPendingActions(selectedRunId);
   }, [open, refreshPendingActions, selectedRunId]);
 
@@ -67,9 +67,9 @@ export function TaskActivityDrawer() {
   };
 
   const openAttentionTask = async (item: TaskAttentionItem) => {
-    setAttentionOpenError(null);
+    setTaskAttentionNotice(undefined);
     if (server.mode !== 'live' || server.status !== 'connected') {
-      setAttentionOpenError('Reconnect to the Control Plane before opening this task. The saved update is not an access grant.');
+      setTaskAttentionNotice('Reconnect to the Control Plane before opening this task. The saved update is not an access grant.');
       return;
     }
     setAttentionOpenInFlight(item.id);
@@ -77,13 +77,13 @@ export function TaskActivityDrawer() {
       const accessible = await validateAttentionTargetAccess(client.sdk, item.projectId);
       if (!accessible) {
         dismissTaskAttention(item.id);
-        setAttentionOpenError('This task is no longer available. Its Project may have been archived or your access may have changed.');
+        setTaskAttentionNotice('This task is no longer available. Its Project may have been archived or your access may have changed.');
         void refreshProjects();
         return;
       }
       openTask(item.projectId, item.sessionId, item.runId, item.id);
     } catch (error) {
-      setAttentionOpenError(formatAttentionTargetAccessError(error));
+      setTaskAttentionNotice(formatAttentionTargetAccessError(error));
     } finally {
       setAttentionOpenInFlight(null);
     }
@@ -110,7 +110,7 @@ export function TaskActivityDrawer() {
         <span>{attentionCount > 0 ? attentionCount === 1 ? '1 item needs your attention' : `${attentionCount} items need your attention` : 'You are caught up'}</span>
       </div>
       {decisionError && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs text-wg-danger" role="alert">{decisionError}</div>}
-      {attentionOpenError && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs text-wg-danger" role="alert">{attentionOpenError}</div>}
+      {taskAttentionNotice && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs text-wg-danger" role="alert">{taskAttentionNotice}</div>}
       <div className="space-y-3">
         {backgroundApprovalSessions.map((session) => (
           <div key={`approval:${session.id}`} data-task-attention-kind="approval" className="rounded-xl border border-wg-honey/30 bg-wg-honey/5 p-4">
