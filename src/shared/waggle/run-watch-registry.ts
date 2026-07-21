@@ -4,12 +4,15 @@ import type { RuntimeRunEventTransportStatus, RuntimeSession } from '@/shared/wa
 export interface BackgroundRunWatchTarget {
   runId: string;
   sessionId: string;
+  pollingOnly?: boolean;
 }
 
 export interface BackgroundRunWatchOptions {
   afterSequence?: number;
   signal: AbortSignal;
   onTransportStatus: (status: RuntimeRunEventTransportStatus) => void;
+  eventPreference?: 'auto' | 'polling';
+  pollingIntervalMs?: number;
 }
 
 export type BackgroundRunStream = (
@@ -86,7 +89,7 @@ export class BackgroundRunWatchRegistry {
     const targetByRunId = new Map(targets.map((target) => [target.runId, target]));
     for (const [runId, watcher] of this.watchers) {
       const target = targetByRunId.get(runId);
-      if (!target || target.sessionId !== watcher.target.sessionId) this.stop(runId);
+      if (!target || target.sessionId !== watcher.target.sessionId || target.pollingOnly !== watcher.target.pollingOnly) this.stop(runId);
     }
     for (const target of targetByRunId.values()) {
       if (!this.watchers.has(target.runId)) this.start(target);
@@ -123,6 +126,7 @@ export class BackgroundRunWatchRegistry {
       for await (const event of this.options.stream(runId, {
         afterSequence: state.lastSequence,
         signal: watcher.controller.signal,
+        ...(watcher.target.pollingOnly ? { eventPreference: 'polling', pollingIntervalMs: 5_000 } : {}),
         onTransportStatus: (status) => {
           if (!watcher.controller.signal.aborted) this.options.onTransport(runId, status);
         },

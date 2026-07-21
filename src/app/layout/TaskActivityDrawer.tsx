@@ -27,6 +27,7 @@ export function TaskActivityDrawer() {
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
   const backgroundSessionWatchLimitReached = useWaggleRuntimeStore((state) => state.backgroundSessionWatchLimitReached);
+  const activeTaskSnapshotStatus = useWaggleRuntimeStore((state) => state.activeTaskSnapshotStatus);
   const projectChanges = useWaggleRuntimeStore((state) => state.projectChanges);
   const confirmationDecisionsInFlight = useWaggleRuntimeStore((state) => state.confirmationDecisionsInFlight);
   const refreshPendingActions = useWaggleRuntimeStore((state) => state.refreshPendingActions);
@@ -113,6 +114,7 @@ export function TaskActivityDrawer() {
       {decisionError && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs text-wg-danger" role="alert">{decisionError}</div>}
       {taskAttentionNotice && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs text-wg-danger" role="alert">{taskAttentionNotice}</div>}
       {backgroundSessionWatchLimitReached && <div className="mb-4 rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs leading-relaxed text-wg-honey" role="status">Live background observation is limited to the 24 most recently active tasks. Older tasks can still surface approvals and outcomes through the Control Plane task feed.</div>}
+      {activeTaskSnapshotStatus === 'error' && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs leading-relaxed text-wg-danger" role="alert">Waggle could not recover active tasks from the Control Plane. Reconnect or open Diagnostics; existing task outcomes remain available through Task activity.</div>}
       <div className="space-y-3">
         {backgroundApprovalSessions.map((session) => (
           <div key={`approval:${session.id}`} data-task-attention-kind="approval" className="rounded-xl border border-wg-honey/30 bg-wg-honey/5 p-4">

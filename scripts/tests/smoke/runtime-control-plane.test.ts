@@ -207,7 +207,8 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.match(runtimeConnection, /report\('sse'/);
   assert.match(runtimeConnection, /report\('polling'/);
   assert.match(runtimeConnection, /report\('reconnecting'/);
-  assert.match(runtimeConnection, /eventPreference === 'auto'/);
+  assert.match(runtimeConnection, /effectiveEventPreference === 'auto'/);
+  assert.match(runtimeConnection, /options\?\.pollingIntervalMs \?\? 750/);
   assert.match(runtimeConnection, /Polling-only live updates are active\./);
   assert.match(runtimeConnection, /eventPreferenceStorageKey = 'waggle\.desktop\.eventPreference'/);
   assert.match(runtimeStore, /setEventPreference/);

@@ -70,6 +70,24 @@ export const verifyRunWatchRegistry = async () => {
   assert.equal(transports.size, 0);
   registry.stopAll();
 
+  let recoveredPreference: string | undefined;
+  let recoveredPollingInterval: number | undefined;
+  const recoveredRegistry = new BackgroundRunWatchRegistry({
+    stream: async function* (recoveredRunId, options) {
+      recoveredPreference = options.eventPreference;
+      recoveredPollingInterval = options.pollingIntervalMs;
+      yield event(recoveredRunId, 43, 'run.succeeded');
+    },
+    lastSequence: () => 42,
+    onCursor: () => undefined,
+    onTransport: () => undefined,
+    onSessionUpdate: () => undefined,
+  });
+  recoveredRegistry.reconcile([{ runId: 'run-recovered', sessionId: 'session-recovered', pollingOnly: true }]);
+  await waitFor(() => recoveredRegistry.watchedRunIds().length === 0);
+  assert.equal(recoveredPreference, 'polling', 'cold-start recovery must not reserve one persistent SSE connection per snapshot item');
+  assert.equal(recoveredPollingInterval, 5_000, 'snapshot polling must remain low frequency at the 24-task device bound');
+
   const churnCycles = 50;
   const cursorByRun = new Map<string, number>();
   const requestedCursors: number[] = [];

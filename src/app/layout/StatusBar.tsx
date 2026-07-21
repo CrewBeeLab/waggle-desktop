@@ -15,6 +15,7 @@ export function StatusBar() {
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
   const backgroundSessionWatchLimitReached = useWaggleRuntimeStore((state) => state.backgroundSessionWatchLimitReached);
+  const activeTaskSnapshotStatus = useWaggleRuntimeStore((state) => state.activeTaskSnapshotStatus);
   const runTransports = useWaggleRuntimeStore((state) => state.runTransports);
   const eventPreference = useWaggleRuntimeStore((state) => state.eventPreference);
   const warningCount = server.mode === 'fixture' || server.lastError ? 1 : 0;
@@ -53,6 +54,12 @@ export function StatusBar() {
           <button type="button" onClick={() => setPendingActionsOpen(true)} className="flex h-6 cursor-pointer items-center gap-1.5 px-1 text-wg-honey transition-colors hover:text-wg-honey-soft" title="Open background task watch warning">
             <AlertTriangle size={12} />
             <span>Task watch limit</span>
+          </button>
+        )}
+        {activeTaskSnapshotStatus === 'error' && (
+          <button type="button" onClick={() => setDiagnosticsOpen(true)} className="flex h-6 cursor-pointer items-center gap-1.5 px-1 text-wg-honey transition-colors hover:text-wg-honey-soft" title="Open task recovery diagnostics">
+            <AlertTriangle size={12} />
+            <span>Task recovery unavailable</span>
           </button>
         )}
         {attentionCount > 0 && (

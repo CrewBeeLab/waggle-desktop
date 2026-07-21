@@ -209,6 +209,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   sessions: forceFixtureMode ? fixtureSessions() : [],
   backgroundSessions: [],
   backgroundSessionWatchLimitReached: false,
+  activeTaskSnapshotStatus: 'idle',
   sessionsProjectId: undefined,
   projectFiles: forceFixtureMode ? fixtureProjectFiles() : { status: 'idle', nodes: [] },
   projectChanges: forceFixtureMode ? fixtureProjectChanges() : { status: 'idle', changes: [] },
@@ -252,6 +253,20 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   forgetBackgroundSession: (sessionId) => set((state) => ({
     backgroundSessions: state.backgroundSessions.filter((session) => session.id !== sessionId),
   })),
+  applyActiveTaskSnapshot: (snapshot) => set((state) => {
+    const foregroundRunIds = new Set(state.sessions.flatMap((session) => session.runId ? [session.runId] : []));
+    const runEventCursors = { ...state.runEventCursors };
+    for (const [runId, sequence] of Object.entries(snapshot.cursors)) {
+      runEventCursors[runId] = Math.max(runEventCursors[runId] ?? 0, sequence);
+    }
+    return {
+      backgroundSessions: snapshot.sessions.filter((session) => !foregroundRunIds.has(session.runId ?? '')),
+      backgroundSessionWatchLimitReached: snapshot.limitReached,
+      runEventCursors,
+      activeTaskSnapshotStatus: 'ready',
+    };
+  }),
+  setActiveTaskSnapshotStatus: (activeTaskSnapshotStatus) => set({ activeTaskSnapshotStatus }),
 
   initialize: async () => {
     if (runtimeInitializationInFlight) return runtimeInitializationInFlight;
@@ -311,6 +326,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         sessions: [],
         backgroundSessions: [],
         backgroundSessionWatchLimitReached: false,
+        activeTaskSnapshotStatus: 'idle',
         sessionsProjectId: undefined,
         projectFiles: { status: 'idle', nodes: [] },
         projectChanges: { status: 'idle', changes: [] },
@@ -334,6 +350,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         sessions: [],
         backgroundSessions: [],
         backgroundSessionWatchLimitReached: false,
+        activeTaskSnapshotStatus: 'idle',
         sessionsProjectId: undefined,
         projectFiles: { status: 'idle', nodes: [], message: 'Connect to a live Control Plane to load project files.' },
         projectChanges: { status: 'idle', changes: [], message: 'Connect to a live Control Plane to load changes.' },
@@ -379,6 +396,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       sessions: [],
       backgroundSessions: [],
       backgroundSessionWatchLimitReached: false,
+      activeTaskSnapshotStatus: 'idle',
       sessionsProjectId: undefined,
       projectFiles: { status: 'idle', nodes: [] },
       projectChanges: { status: 'idle', changes: [] },

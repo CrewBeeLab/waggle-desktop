@@ -29,6 +29,8 @@ export interface WaggleDesktopRuntimeClient extends WaggleInteractiveClient {
     readonly afterSequence?: number;
     readonly signal?: AbortSignal;
     readonly onTransportStatus?: (status: RuntimeRunEventTransportStatus) => void;
+    readonly eventPreference?: RuntimeEventPreference;
+    readonly pollingIntervalMs?: number;
   }) => AsyncIterable<ClientRunEvent>;
 }
 
@@ -97,6 +99,7 @@ export interface RuntimeSession {
   updatedAt: string;
   runId?: string;
   origin: 'sdk' | 'fixture';
+  backgroundSource?: 'visited' | 'snapshot';
 }
 
 export interface RuntimeFileNode {
@@ -187,6 +190,7 @@ export interface WaggleRuntimeState {
   sessions: RuntimeSession[];
   backgroundSessions: RuntimeSession[];
   backgroundSessionWatchLimitReached: boolean;
+  activeTaskSnapshotStatus: 'idle' | 'loading' | 'ready' | 'unsupported' | 'error';
   sessionsProjectId?: string;
   projectFiles: RuntimeProjectFilesState;
   projectChanges: RuntimeChangesState;
@@ -202,6 +206,8 @@ export interface WaggleRuntimeState {
   setEventPreference: (preference: RuntimeEventPreference) => void;
   updateSessionRunState: (sessionId: string, update: { runId?: string; status: RuntimeSession['status']; pendingActions?: number; updatedAt?: string }) => void;
   forgetBackgroundSession: (sessionId: string) => void;
+  applyActiveTaskSnapshot: (snapshot: { sessions: RuntimeSession[]; cursors: Record<string, number>; limitReached: boolean }) => void;
+  setActiveTaskSnapshotStatus: (status: WaggleRuntimeState['activeTaskSnapshotStatus']) => void;
   initialize: () => Promise<void>;
   setControlPlaneUrl: (url: string, options?: { authToken?: string }) => Promise<void>;
   clearControlPlaneToken: () => Promise<void>;

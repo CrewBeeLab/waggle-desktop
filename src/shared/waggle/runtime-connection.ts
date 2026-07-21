@@ -259,6 +259,8 @@ async function* streamRunViaSdk(
     readonly afterSequence?: number;
     readonly signal?: AbortSignal;
     readonly onTransportStatus?: (status: RuntimeRunEventTransportStatus) => void;
+    readonly eventPreference?: RuntimeEventPreference;
+    readonly pollingIntervalMs?: number;
   },
 ): AsyncIterable<ClientRunEvent> {
   let lastSequence = options?.afterSequence ?? 0;
@@ -304,7 +306,8 @@ async function* streamRunViaSdk(
 
   if (sawTerminal || isAborted()) return;
 
-  if (eventPreference === 'auto') {
+  const effectiveEventPreference = options?.eventPreference ?? eventPreference;
+  if (effectiveEventPreference === 'auto') {
     report('connecting', 'Connecting to the live SSE event stream.');
     try {
       for await (const event of streamRunEventsFromSse(apiBaseUrl, authToken, runId, lastSequence, options?.signal, () => report('sse', 'Receiving live updates over SSE.'))) {
@@ -343,7 +346,7 @@ async function* streamRunViaSdk(
       consecutiveFailures = 0;
       report('polling', received > 0 ? 'Polling fallback received new ordered events.' : 'Polling fallback is active.');
       if (sawTerminal) break;
-      if (!await waitForAbortableDelay(received > 0 ? 50 : 750, options?.signal)) return;
+      if (!await waitForAbortableDelay(received > 0 ? 50 : (options?.pollingIntervalMs ?? 750), options?.signal)) return;
     } catch (error) {
       if (isAborted()) return;
       consecutiveFailures += 1;
@@ -362,7 +365,7 @@ export const createRuntimeClient = (apiBaseUrl: string, authToken = defaultAuthT
     stream: { preferred: eventPreference === 'polling' ? 'polling' : 'sse', pollingIntervalMs: 750 },
   });
 
-  const stream = (runId: string, options?: { readonly afterSequence?: number; readonly signal?: AbortSignal; readonly onTransportStatus?: (status: RuntimeRunEventTransportStatus) => void }) =>
+  const stream = (runId: string, options?: { readonly afterSequence?: number; readonly signal?: AbortSignal; readonly onTransportStatus?: (status: RuntimeRunEventTransportStatus) => void; readonly eventPreference?: RuntimeEventPreference; readonly pollingIntervalMs?: number }) =>
     streamRunViaSdk(apiBaseUrl, authToken, runId, eventPreference, options);
   return {
     ...client,

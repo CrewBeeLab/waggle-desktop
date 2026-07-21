@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import type { ActiveTaskItem, ActiveTaskSnapshotResponse } from '@crewbeelab/waggle-sdk/contracts';
+import { collectActiveTaskSnapshot, projectActiveTaskSnapshot } from '../../../src/shared/waggle/active-task-snapshot.ts';
+import { maxRememberedBackgroundSessions } from '../../../src/shared/waggle/background-session-tracking.ts';
+
+const item = (index: number): ActiveTaskItem => ({
+  projectId: `project-${index % 3}`,
+  sessionId: `session-${index}`,
+  runId: `run-${index}`,
+  status: index % 4 === 0 ? 'waiting_confirmation' : index % 4 === 1 ? 'queued' : index % 4 === 2 ? 'starting' : 'running',
+  updatedAt: `2026-07-22T00:${String(index).padStart(2, '0')}:00.000Z`,
+  requiresAction: index % 4 === 0,
+  eventSequence: index + 10,
+});
+
+async function* pages(overrides?: { duplicate?: boolean; changedSnapshot?: boolean }): AsyncIterable<ActiveTaskSnapshotResponse> {
+  const items = Array.from({ length: 27 }, (_, index) => item(index));
+  yield { items: items.slice(0, 10), snapshotAt: '2026-07-22T01:00:00.000Z', nextCursor: 'opaque-1', hasMore: true };
+  yield { items: overrides?.duplicate ? [items[9]!, ...items.slice(10, 19)] : items.slice(10, 20), snapshotAt: overrides?.changedSnapshot ? '2026-07-22T01:00:01.000Z' : '2026-07-22T01:00:00.000Z', nextCursor: 'opaque-2', hasMore: true };
+  yield { items: items.slice(20), snapshotAt: '2026-07-22T01:00:00.000Z', hasMore: false };
+}
+
+export const verifyActiveTaskSnapshot = async () => {
+  const collected = await collectActiveTaskSnapshot(pages());
+  assert.equal(collected.pageCount, 3);
+  assert.equal(collected.items.length, 27, 'all stable pages must be enumerated before applying the local watcher bound');
+  assert.equal(new Set(collected.items.map((entry) => entry.runId)).size, 27);
+
+  const projected = projectActiveTaskSnapshot(collected.items);
+  assert.equal(projected.discoveredCount, 27);
+  assert.equal(projected.sessions.length, maxRememberedBackgroundSessions);
+  assert.equal(projected.limitReached, true, 'capacity loss must remain explicit after complete pagination');
+  assert.equal(projected.sessions[0]?.id, 'session-26');
+  assert.equal(projected.cursors['run-26'], 36, 'watchers must resume after the server-owned Event sequence');
+  assert.equal(projected.sessions.find((entry) => entry.id === 'session-24')?.status, 'waiting_approval');
+  assert.equal(projected.sessions.find((entry) => entry.id === 'session-24')?.title, 'Background task', 'the snapshot must not invent or fetch private Session titles');
+  assert.equal(projected.sessions[0]?.backgroundSource, 'snapshot');
+
+  await assert.rejects(() => collectActiveTaskSnapshot(pages({ duplicate: true })), /duplicate Run/);
+  await assert.rejects(() => collectActiveTaskSnapshot(pages({ changedSnapshot: true })), /changed during pagination/);
+};

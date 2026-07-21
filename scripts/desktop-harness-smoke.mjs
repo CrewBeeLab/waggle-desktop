@@ -23,6 +23,8 @@ const backgroundRunId = 'run_harness_background';
 const crossProjectId = 'project_harness_cross';
 const crossProjectSessionId = 'desktop_session_harness_cross';
 const crossProjectRunId = 'run_harness_cross';
+const recoveredRunIds = ['run_harness_recovered_a', 'run_harness_recovered_b'];
+const recoveredSessionIds = ['desktop_session_harness_recovered_a', 'desktop_session_harness_recovered_b'];
 const retryableTask = 'Retry the exact harness task after a temporary timeout';
 const confirmationId = 'confirmation_harness_patch';
 const diffId = 'diff_harness_patch';
@@ -68,6 +70,10 @@ const state = {
   crossProjectRunCompleted: false,
   crossProjectEventRequests: [],
   crossProjectGetRequests: 0,
+  activeTaskSnapshotItems: [],
+  activeTaskSnapshotRequests: [],
+  recoveredEventRequests: [],
+  projectSessionListRequests: [],
   eventReplayAttempts: 0,
   diffSummaryRequests: 0,
   diffFileRequests: [],
@@ -78,6 +84,7 @@ const state = {
   notificationFlowConfirmationListRequests: 0,
   crossProjectFlowConfirmationListRequests: 0,
   retryConfirmationListRequests: 0,
+  activeTaskSnapshotFlowConfirmationListRequests: 0,
   rendererReloads: 0,
   toolPublicViewRequests: [],
   cancelRequests: 0,
@@ -643,6 +650,10 @@ function createMockControlPlane() {
 
     try {
       if (request.method === 'GET' && pathname === '/waggle/v1/health') return json(response, 200, { ok: true });
+      if (request.method === 'GET' && pathname === '/waggle/v1/active-tasks') {
+        state.activeTaskSnapshotRequests.push({ pathname, search: url.search, at: now() });
+        return json(response, 200, { items: state.activeTaskSnapshotItems, snapshotAt: '2026-07-22T02:00:00.000Z', hasMore: false });
+      }
       if (request.method === 'GET' && pathname === '/waggle/v1/attention') return json(response, 200, {
         items: [], nextCursor: 'harness-attention-baseline', hasMore: false,
         retention: { mode: 'source_event_history', latestCursor: 'harness-attention-baseline' },
@@ -654,7 +665,7 @@ function createMockControlPlane() {
         }
         return json(response, 200, {
           server: { version: 'harness-1.0.0', protocolVersion: 'v1.3' },
-          capabilities: { eventStream: 'sse', confirmation: true, permissionExplain: true },
+          capabilities: { eventStream: 'sse', confirmation: true, permissionExplain: true, activeTaskSnapshot: true },
         });
       }
       if (request.method === 'GET' && pathname === '/waggle/v1/client/compatibility') {
@@ -768,8 +779,14 @@ function createMockControlPlane() {
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${crossProjectId}/agent-packages`) {
         return json(response, 200, { packages: [{ packageId: 'pkg_harness_default', displayName: 'Harness Default AgentPackage', version: '1.0.0', status: 'available', defaultAgentId: 'default', agents: [{ agentId: 'default', runnable: { default: true, fromRunRequest: true } }] }] });
       }
-      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/sessions`) return json(response, 200, { sessions: state.sessions });
-      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${crossProjectId}/sessions`) return json(response, 200, { sessions: [crossProjectSessionView()] });
+      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/sessions`) {
+        state.projectSessionListRequests.push(pathname);
+        return json(response, 200, { sessions: state.sessions });
+      }
+      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${crossProjectId}/sessions`) {
+        state.projectSessionListRequests.push(pathname);
+        return json(response, 200, { sessions: [crossProjectSessionView()] });
+      }
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${crossProjectId}/sessions/${crossProjectSessionId}`) return json(response, 200, { session: crossProjectSessionView() });
       if (request.method === 'POST' && pathname === `/waggle/v1/projects/${projectId}/sessions`) {
         const body = await readJson(request);
@@ -815,6 +832,21 @@ function createMockControlPlane() {
         state.projectRunRequests.push(await readJson(request));
         state.runs.set(runId, runView());
         return json(response, 200, { runId, status: 'created' });
+      }
+      if (request.method === 'GET' && recoveredRunIds.some((candidate) => pathname === `/waggle/v1/runs/${candidate}/events`)) {
+        state.recoveredEventRequests.push({ pathname, search: url.search, at: now() });
+        return json(response, 200, { events: [] });
+      }
+      if (request.method === 'GET' && recoveredRunIds.some((candidate) => pathname === `/waggle/v1/runs/${candidate}/events:stream` || pathname === `/waggle/v1/runs/${candidate}/events/stream`)) {
+        state.recoveredEventRequests.push({ pathname, search: url.search, at: now() });
+        response.writeHead(200, {
+          'access-control-allow-origin': '*',
+          'cache-control': 'no-cache',
+          connection: 'keep-alive',
+          'content-type': 'text/event-stream; charset=utf-8',
+        });
+        await new Promise((resolve) => request.once('close', resolve));
+        return;
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${crossProjectRunId}`) return json(response, 200, crossProjectRunView());
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${crossProjectRunId}/events`) {
@@ -2231,6 +2263,43 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       throw new Error(`Retry caused confirmation refresh fanout. requests=${state.retryConfirmationListRequests}`);
     }
   });
+  await runUserFlowStep(['FE-SES-18', 'FE-LIFE-01', 'FE-SEC-10'], 'Recover server-owned active tasks after a full renderer restart', async () => {
+    const snapshotRequestsBefore = state.activeTaskSnapshotRequests.length;
+    const projectSessionRequestsBefore = state.projectSessionListRequests.length;
+    const cancelRequestsBefore = state.cancelRequests;
+    const confirmationRequestsBefore = state.confirmationListRequests;
+    const executeRequestsBefore = state.requestLog.filter((entry) => entry.method === 'POST' && entry.pathname.endsWith('/execute')).length;
+    state.activeTaskSnapshotItems = [
+      { projectId: crossProjectId, sessionId: recoveredSessionIds[0], runId: recoveredRunIds[0], status: 'running', updatedAt: now(), requiresAction: false, eventSequence: 41 },
+      { projectId: 'project_harness_recovered_b', sessionId: recoveredSessionIds[1], runId: recoveredRunIds[1], status: 'waiting_confirmation', updatedAt: now(), requiresAction: true, eventSequence: 57 },
+    ];
+    await call(`location.reload(); await h.waitText('Control Plane connected', 20000); return true;`);
+    const streamDeadline = Date.now() + 12_000;
+    while (Date.now() < streamDeadline && recoveredRunIds.some((recoveredRunId) => !state.recoveredEventRequests.some((entry) => entry.pathname.includes(recoveredRunId)))) await new Promise((resolve) => setTimeout(resolve, 50));
+    for (const [index, recoveredRunId] of recoveredRunIds.entries()) {
+      const request = state.recoveredEventRequests.find((entry) => entry.pathname.includes(recoveredRunId));
+      if (!request) throw new Error(`Recovered active task ${index + 1} did not start its own public Event watcher.`);
+      const expectedSequence = index === 0 ? 41 : 57;
+      if (!request.search.includes(`afterSequence=${expectedSequence}`) && !request.search.includes(`fromSequence=${expectedSequence}`)) throw new Error(`Recovered watcher did not resume after Event sequence ${expectedSequence}: ${request.search}`);
+    }
+    await call(`
+      await window.waggleDesktop.lifecycle.requestWindowClose();
+      await h.waitText('Tasks are still running', 5000);
+      const dialog = document.querySelector('[role="dialog"][aria-labelledby="active-tasks-exit-title"]');
+      const text = dialog?.textContent ?? '';
+      if (!text.includes('following 2 active tasks')) throw new Error('Recovered active task count did not reach the native exit boundary: ' + text);
+      if (${JSON.stringify([...recoveredRunIds, ...recoveredSessionIds])}.some((identifier) => text.includes(identifier))) throw new Error('Recovered active-task exit guard leaked internal identifiers');
+      return true;
+    `);
+    await captureHarnessArtifact(cdp, 'fe-ses-18-restart-active-task-recovery', '[role="dialog"][aria-labelledby="active-tasks-exit-title"]');
+    await call(`const dialog = document.querySelector('[role="dialog"][aria-labelledby="active-tasks-exit-title"]'); dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 150)); return true;`);
+    if (state.activeTaskSnapshotRequests.length !== snapshotRequestsBefore + 1) throw new Error(`Renderer restart issued ${state.activeTaskSnapshotRequests.length - snapshotRequestsBefore} Active Task snapshot requests instead of one bounded sequence.`);
+    const newProjectSessionRequests = state.projectSessionListRequests.slice(projectSessionRequestsBefore);
+    if (newProjectSessionRequests.some((pathname) => pathname.includes(crossProjectId) || pathname.includes('project_harness_recovered_b'))) throw new Error(`Active Task recovery used Project Session N+1: ${JSON.stringify(newProjectSessionRequests)}`);
+    const executeRequestsAfter = state.requestLog.filter((entry) => entry.method === 'POST' && entry.pathname.endsWith('/execute')).length;
+    if (executeRequestsAfter !== executeRequestsBefore || state.cancelRequests !== cancelRequestsBefore) throw new Error('Active Task recovery executed or cancelled a server-owned Run.');
+    state.activeTaskSnapshotFlowConfirmationListRequests = state.confirmationListRequests - confirmationRequestsBefore;
+  });
 }
 
 const runWatchPerformanceBudgets = {
@@ -2431,7 +2500,8 @@ async function main() {
       - state.retryConfirmationListRequests
       - state.attentionFlowConfirmationListRequests
       - state.notificationFlowConfirmationListRequests
-      - state.crossProjectFlowConfirmationListRequests;
+      - state.crossProjectFlowConfirmationListRequests
+      - state.activeTaskSnapshotFlowConfirmationListRequests;
     if (baselineConfirmationListRequests > confirmationRefreshBudget) throw new Error(`Expected replay-safe confirmation refresh coalescing. baselineRequests=${baselineConfirmationListRequests} retryRequests=${state.retryConfirmationListRequests} reloads=${state.rendererReloads} budget=${confirmationRefreshBudget}`);
     if (runRequest?.contextPatch?.fileReferences?.[0]?.path !== changedPath || runRequest.contextPatch.fileReferences[0].source !== 'waggle_desktop_project_files') {
       throw new Error(`Expected structured governed contextPatch file reference. request=${JSON.stringify(runRequest).slice(0, 1200)}`);

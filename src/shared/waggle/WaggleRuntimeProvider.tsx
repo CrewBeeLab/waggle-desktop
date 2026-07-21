@@ -12,7 +12,7 @@ const backgroundTargets = (): BackgroundRunWatchTarget[] => {
     && session.id !== selection.selectedSessionId
     && session.runId !== selection.selectedRunId
     && (session.status === 'running' || session.status === 'waiting_approval')
-      ? [[session.runId, { runId: session.runId, sessionId: session.id }] as const]
+      ? [[session.runId, { runId: session.runId, sessionId: session.id, pollingOnly: session.backgroundSource === 'snapshot' }] as const]
       : []
   )));
   return [...byRunId.values()];
@@ -35,6 +35,9 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
   const serverStatus = useWaggleRuntimeStore((state) => state.server.status);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
   const backgroundSessions = useWaggleRuntimeStore((state) => state.backgroundSessions);
+  const bootstrap = useWaggleRuntimeStore((state) => state.bootstrap);
+  const applyActiveTaskSnapshot = useWaggleRuntimeStore((state) => state.applyActiveTaskSnapshot);
+  const setActiveTaskSnapshotStatus = useWaggleRuntimeStore((state) => state.setActiveTaskSnapshotStatus);
   const setRunTransport = useWaggleRuntimeStore((state) => state.setRunTransport);
   const setRunEventCursor = useWaggleRuntimeStore((state) => state.setRunEventCursor);
   const updateSessionRunState = useWaggleRuntimeStore((state) => state.updateSessionRunState);
@@ -65,6 +68,24 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
       markServerModelProvidersStale();
     }
   }, [client, markServerModelProvidersStale, refreshModelProvidersFromControlPlane, serverMode, serverStatus]);
+
+  useEffect(() => {
+    if (serverMode !== 'live' || serverStatus !== 'connected') return undefined;
+    const capability = (bootstrap?.capabilities as Record<string, unknown> | undefined)?.activeTaskSnapshot;
+    if (capability !== true) {
+      setActiveTaskSnapshotStatus('unsupported');
+      return undefined;
+    }
+    let disposed = false;
+    setActiveTaskSnapshotStatus('loading');
+    void import('@/shared/waggle/active-task-snapshot').then(async ({ collectActiveTaskSnapshot, projectActiveTaskSnapshot }) => {
+      const snapshot = await collectActiveTaskSnapshot(client.sdk.activeTasks.pages({ limit: 50 }));
+      if (!disposed) applyActiveTaskSnapshot(projectActiveTaskSnapshot(snapshot.items));
+    }).catch(() => {
+      if (!disposed) setActiveTaskSnapshotStatus('error');
+    });
+    return () => { disposed = true; };
+  }, [applyActiveTaskSnapshot, bootstrap, client, serverMode, serverStatus, setActiveTaskSnapshotStatus]);
 
   useEffect(() => {
     if (serverMode !== 'live' || serverStatus !== 'connected') {

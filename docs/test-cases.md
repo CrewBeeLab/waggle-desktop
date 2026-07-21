@@ -117,7 +117,10 @@ For the full current frontend feature projection and test-design matrix, see [`f
 5. Cancel Run A. Verify Session A changes to Stopped and Session B remains Done.
 6. Switch between both Sessions and confirm each Timeline replays only its own events with no duplicated text, confirmations, tool state, or transport warning.
 7. Repeat with Session B in another Project. After returning to Project A, verify Run B transfers from the foreground stream to one background stream, completes without a cancel or route change, appears in Task activity without internal IDs, and opens only after one authoritative Project access check.
-8. Close and reopen Desktop while an otherwise unknown cross-Project Run remains active. Until the Control Plane exposes a public active-task summary, do not claim that active observation is recovered; only approval/terminal discovery is authoritative through Attention Feed.
+8. Close and reopen Desktop while otherwise unknown cross-Project Runs remain active. Verify one capability-gated `activeTasks.pages` sequence restores their minimal summaries without per-Project Session requests.
+9. Verify each retained Run watcher starts after its snapshot `eventSequence`; recovered watchers use low-frequency ordered polling while foreground/recently visited Runs keep realtime SSE. Recovery sends no execute, cancel, acknowledgement, or automatic rerun request.
+10. Repeat with 27 items over three stable pages. Verify all 27 are enumerated without duplicate/omission before the explicit device watcher budget retains the newest 24 and shows `Task watch limit`; approval/terminal discovery for older tasks remains authoritative through Attention Feed.
+11. Force snapshot pagination failure. Verify Status Bar and Task activity expose recoverable task-recovery feedback instead of silently pretending all tasks are observed.
 
 ## TC-09: Incremental Resource Cost of a Second Active Run
 **Goal:** Verify background observation has a bounded marginal cost and does not retain unbounded state while events are idle.
