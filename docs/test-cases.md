@@ -116,6 +116,8 @@ For the full current frontend feature projection and test-design matrix, see [`f
 4. Complete Run B. Verify Session B changes from Running to Done without navigating away from Session A or moving Composer focus.
 5. Cancel Run A. Verify Session A changes to Stopped and Session B remains Done.
 6. Switch between both Sessions and confirm each Timeline replays only its own events with no duplicated text, confirmations, tool state, or transport warning.
+7. Repeat with Session B in another Project. After returning to Project A, verify Run B transfers from the foreground stream to one background stream, completes without a cancel or route change, appears in Task activity without internal IDs, and opens only after one authoritative Project access check.
+8. Close and reopen Desktop while an otherwise unknown cross-Project Run remains active. Until the Control Plane exposes a public active-task summary, do not claim that active observation is recovered; only approval/terminal discovery is authoritative through Attention Feed.
 
 ## TC-09: Incremental Resource Cost of a Second Active Run
 **Goal:** Verify background observation has a bounded marginal cost and does not retain unbounded state while events are idle.

@@ -185,6 +185,8 @@ export interface WaggleRuntimeState {
   projectsStatus: RuntimeDataStatus;
   projects: RuntimeProject[];
   sessions: RuntimeSession[];
+  backgroundSessions: RuntimeSession[];
+  backgroundSessionWatchLimitReached: boolean;
   sessionsProjectId?: string;
   projectFiles: RuntimeProjectFilesState;
   projectChanges: RuntimeChangesState;
@@ -199,6 +201,7 @@ export interface WaggleRuntimeState {
   setRunEventCursor: (runId: string, sequence: number) => void;
   setEventPreference: (preference: RuntimeEventPreference) => void;
   updateSessionRunState: (sessionId: string, update: { runId?: string; status: RuntimeSession['status']; pendingActions?: number; updatedAt?: string }) => void;
+  forgetBackgroundSession: (sessionId: string) => void;
   initialize: () => Promise<void>;
   setControlPlaneUrl: (url: string, options?: { authToken?: string }) => Promise<void>;
   clearControlPlaneToken: () => Promise<void>;

@@ -5,14 +5,17 @@ import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 const backgroundTargets = (): BackgroundRunWatchTarget[] => {
   const selection = useUIStore.getState();
-  return useWaggleRuntimeStore.getState().sessions.flatMap((session) => (
+  const runtime = useWaggleRuntimeStore.getState();
+  const sessions = [...runtime.sessions, ...runtime.backgroundSessions];
+  const byRunId = new Map(sessions.flatMap((session) => (
     session.runId
     && session.id !== selection.selectedSessionId
     && session.runId !== selection.selectedRunId
     && (session.status === 'running' || session.status === 'waiting_approval')
-      ? [{ runId: session.runId, sessionId: session.id }]
+      ? [[session.runId, { runId: session.runId, sessionId: session.id }] as const]
       : []
-  ));
+  )));
+  return [...byRunId.values()];
 };
 
 const terminalAttentionKind = (status: string): TaskAttentionKind | undefined => {
@@ -21,6 +24,7 @@ const terminalAttentionKind = (status: string): TaskAttentionKind | undefined =>
   if (normalized.includes('expire') || normalized.includes('timeout')) return 'timed_out';
   if (normalized.includes('cancel')) return 'stopped';
   if (normalized.includes('done') || normalized.includes('succeed') || normalized.includes('complete')) return 'completed';
+  if (normalized.includes('approval') || normalized.includes('confirmation')) return 'approval';
   return undefined;
 };
 
@@ -30,9 +34,11 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
   const serverMode = useWaggleRuntimeStore((state) => state.server.mode);
   const serverStatus = useWaggleRuntimeStore((state) => state.server.status);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
+  const backgroundSessions = useWaggleRuntimeStore((state) => state.backgroundSessions);
   const setRunTransport = useWaggleRuntimeStore((state) => state.setRunTransport);
   const setRunEventCursor = useWaggleRuntimeStore((state) => state.setRunEventCursor);
   const updateSessionRunState = useWaggleRuntimeStore((state) => state.updateSessionRunState);
+  const forgetBackgroundSession = useWaggleRuntimeStore((state) => state.forgetBackgroundSession);
   const selectedSessionId = useUIStore((state) => state.selectedSessionId);
   const selectedRunId = useUIStore((state) => state.selectedRunId);
   const recordTaskAttention = useUIStore((state) => state.recordTaskAttention);
@@ -81,7 +87,8 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
           if (useUIStore.getState().selectedRunId !== runId) setRunTransport(runId, status);
         },
         onSessionUpdate: (sessionId, update) => {
-          const session = useWaggleRuntimeStore.getState().sessions.find((item) => item.id === sessionId);
+          const runtime = useWaggleRuntimeStore.getState();
+          const session = [...runtime.sessions, ...runtime.backgroundSessions].find((item) => item.id === sessionId);
           updateSessionRunState(sessionId, update);
           const kind = terminalAttentionKind(update.status);
           const selection = useUIStore.getState();
@@ -105,6 +112,7 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
               dispatchBackgroundTaskNotification(update, session.title, kind);
             });
           }
+          if (kind && kind !== 'approval') forgetBackgroundSession(sessionId);
         },
       });
       backgroundRunWatchRegistryRef.current = registry;
@@ -115,7 +123,7 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
       backgroundRunWatchRegistryRef.current?.stopAll();
       backgroundRunWatchRegistryRef.current = undefined;
     };
-  }, [client, recordTaskAttention, serverMode, serverStatus, setRunEventCursor, setRunTransport, updateSessionRunState]);
+  }, [client, forgetBackgroundSession, recordTaskAttention, serverMode, serverStatus, setRunEventCursor, setRunTransport, updateSessionRunState]);
 
   useEffect(() => {
     if (selectedSessionId) markSessionAttentionRead(selectedSessionId);
@@ -145,7 +153,7 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
       backgroundRunWatchRegistryRef.current?.reconcile(backgroundTargets());
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [selectedRunId, selectedSessionId, sessions]);
+  }, [backgroundSessions, selectedRunId, selectedSessionId, sessions]);
 
   return children;
 }

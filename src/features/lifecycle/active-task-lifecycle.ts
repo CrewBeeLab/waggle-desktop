@@ -17,9 +17,11 @@ const activeSession = (session: ActiveTaskSession) => {
 
 export const knownActiveTaskCount = (state: {
   sessions: ActiveTaskSession[];
+  backgroundSessions?: ActiveTaskSession[];
   runTransports: Record<string, RuntimeRunEventTransportStatus>;
 }) => {
-  const runIds = new Set(state.sessions.filter(activeSession).map((session) => session.runId ?? `session:${session.id}`));
+  const sessions = [...state.sessions, ...(state.backgroundSessions ?? [])];
+  const runIds = new Set(sessions.filter(activeSession).map((session) => session.runId ?? `session:${session.id}`));
   for (const runId of Object.keys(state.runTransports)) runIds.add(runId);
   return Math.min(99, runIds.size);
 };

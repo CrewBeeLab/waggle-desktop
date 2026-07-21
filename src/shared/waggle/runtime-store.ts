@@ -35,6 +35,7 @@ import type { RuntimeChange, RuntimeCreateSessionRunRequest, RuntimeProject, Run
 import {
   findExistingLocalProject,
 } from '@/shared/waggle/project-location';
+import { retainBackgroundSessions } from '@/shared/waggle/background-session-tracking';
 import {
   artifactToFilePath,
   basenameFromPath,
@@ -206,6 +207,8 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   projectsStatus: forceFixtureMode ? 'fixture' : 'idle',
   projects: forceFixtureMode ? fixtureProjects() : [],
   sessions: forceFixtureMode ? fixtureSessions() : [],
+  backgroundSessions: [],
+  backgroundSessionWatchLimitReached: false,
   sessionsProjectId: undefined,
   projectFiles: forceFixtureMode ? fixtureProjectFiles() : { status: 'idle', nodes: [] },
   projectChanges: forceFixtureMode ? fixtureProjectChanges() : { status: 'idle', changes: [] },
@@ -244,6 +247,10 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   },
   updateSessionRunState: (sessionId, update) => set((state) => ({
     sessions: state.sessions.map((session) => session.id === sessionId ? mergeSessionRunState(session, update) : session),
+    backgroundSessions: state.backgroundSessions.map((session) => session.id === sessionId ? mergeSessionRunState(session, update) : session),
+  })),
+  forgetBackgroundSession: (sessionId) => set((state) => ({
+    backgroundSessions: state.backgroundSessions.filter((session) => session.id !== sessionId),
   })),
 
   initialize: async () => {
@@ -302,6 +309,8 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         projectsStatus: projects.projects.length > 0 ? 'ready' : 'empty',
         projects: mappedProjects,
         sessions: [],
+        backgroundSessions: [],
+        backgroundSessionWatchLimitReached: false,
         sessionsProjectId: undefined,
         projectFiles: { status: 'idle', nodes: [] },
         projectChanges: { status: 'idle', changes: [] },
@@ -323,6 +332,8 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         projectsStatus: 'error',
         projects: [],
         sessions: [],
+        backgroundSessions: [],
+        backgroundSessionWatchLimitReached: false,
         sessionsProjectId: undefined,
         projectFiles: { status: 'idle', nodes: [], message: 'Connect to a live Control Plane to load project files.' },
         projectChanges: { status: 'idle', changes: [], message: 'Connect to a live Control Plane to load changes.' },
@@ -366,6 +377,8 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       projectsStatus: 'loading',
       projects: [],
       sessions: [],
+      backgroundSessions: [],
+      backgroundSessionWatchLimitReached: false,
       sessionsProjectId: undefined,
       projectFiles: { status: 'idle', nodes: [] },
       projectChanges: { status: 'idle', changes: [] },
@@ -563,20 +576,44 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   refreshProjectSessions: async (projectId) => {
     const server = get().server;
     if (server.mode === 'fixture') {
-      set({ sessions: fixtureSessions(), sessionsProjectId: projectId });
+      set((state) => {
+        const retained = retainBackgroundSessions(state.backgroundSessions, state.sessions, projectId);
+        return {
+          sessions: fixtureSessions(),
+          backgroundSessions: retained.sessions,
+          backgroundSessionWatchLimitReached: state.backgroundSessionWatchLimitReached || retained.limitReached,
+          sessionsProjectId: projectId,
+        };
+      });
       return;
     }
     if (!isLiveConnection(server)) {
-      set({ sessions: [], sessionsProjectId: projectId });
+      set({ sessions: [], backgroundSessions: [], backgroundSessionWatchLimitReached: false, sessionsProjectId: projectId });
       return;
     }
     if (!projectId) {
-      set({ sessions: [], sessionsProjectId: undefined });
+      set((state) => {
+        const retained = retainBackgroundSessions(state.backgroundSessions, state.sessions);
+        return {
+          sessions: [],
+          backgroundSessions: retained.sessions,
+          backgroundSessionWatchLimitReached: state.backgroundSessionWatchLimitReached || retained.limitReached,
+          sessionsProjectId: undefined,
+        };
+      });
       return;
     }
 
     if (get().sessionsProjectId !== projectId) {
-      set({ sessions: [], sessionsProjectId: projectId });
+      set((state) => {
+        const retained = retainBackgroundSessions(state.backgroundSessions, state.sessions, projectId);
+        return {
+          sessions: [],
+          backgroundSessions: retained.sessions,
+          backgroundSessionWatchLimitReached: state.backgroundSessionWatchLimitReached || retained.limitReached,
+          sessionsProjectId: projectId,
+        };
+      });
     }
 
     const existingRefresh = projectSessionRefreshes.get(projectId);
@@ -600,8 +637,11 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
               ? state.sessions.map((session) => [session.id, session.runId])
               : [],
           );
+          const retained = retainBackgroundSessions(state.backgroundSessions, [], projectId);
           return {
             sessionsProjectId: projectId,
+            backgroundSessions: retained.sessions,
+            backgroundSessionWatchLimitReached: state.backgroundSessionWatchLimitReached || retained.limitReached,
             sessions: sessions.map((session) => ({
               ...session,
               runId: session.runId ?? latestRunIds.get(session.id),

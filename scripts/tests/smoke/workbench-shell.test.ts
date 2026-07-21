@@ -178,6 +178,7 @@ export const verifyWorkbenchShellSmoke = async () => {
 
   const topCommandBar = await readProjectFile('src/app/layout/TopCommandBar.tsx');
   const statusBar = await readProjectFile('src/app/layout/StatusBar.tsx');
+  const taskActivityDrawer = await readProjectFile('src/app/layout/TaskActivityDrawer.tsx');
   const commandPalette = await readProjectFile('src/app/layout/CommandPalette.tsx');
   const modalFocus = await readProjectFile('src/shared/hooks/use-modal-focus.ts');
   const focusHelpers = await readProjectFile('src/shared/lib/focus.ts');
@@ -242,6 +243,9 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(statusBar, /h-6 cursor-pointer/);
   assert.match(statusBar, /data-live-update-status/);
   assert.match(statusBar, /liveUpdatePresentation/);
+  assert.match(statusBar, /Task watch limit/);
+  assert.match(taskActivityDrawer, /limited to the 24 most recently active tasks/);
+  assert.match(taskActivityDrawer, /Control Plane task feed/);
   assert.doesNotMatch(statusBar, /const streamLabel/);
   assert.match(runConsolePage, /data-run-live-update-status/);
   assert.match(runConsolePage, /clearCurrentRunTransport\(\);\s*await loadSessionMessages\(\)/);

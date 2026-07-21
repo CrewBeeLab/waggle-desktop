@@ -14,6 +14,7 @@ export function StatusBar() {
   const server = useWaggleRuntimeStore((state) => state.server);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
+  const backgroundSessionWatchLimitReached = useWaggleRuntimeStore((state) => state.backgroundSessionWatchLimitReached);
   const runTransports = useWaggleRuntimeStore((state) => state.runTransports);
   const eventPreference = useWaggleRuntimeStore((state) => state.eventPreference);
   const warningCount = server.mode === 'fixture' || server.lastError ? 1 : 0;
@@ -48,6 +49,12 @@ export function StatusBar() {
       </div>
 
       <div className="flex items-center gap-4">
+        {backgroundSessionWatchLimitReached && (
+          <button type="button" onClick={() => setPendingActionsOpen(true)} className="flex h-6 cursor-pointer items-center gap-1.5 px-1 text-wg-honey transition-colors hover:text-wg-honey-soft" title="Open background task watch warning">
+            <AlertTriangle size={12} />
+            <span>Task watch limit</span>
+          </button>
+        )}
         {attentionCount > 0 && (
           <button type="button" onClick={() => setPendingActionsOpen(true)} data-task-attention-count={attentionCount} className="flex h-6 cursor-pointer items-center gap-1.5 px-1 text-wg-honey transition-colors hover:text-wg-honey-soft" title="Open task activity">
             <ShieldQuestion size={12} />
