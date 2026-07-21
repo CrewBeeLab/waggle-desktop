@@ -210,9 +210,25 @@ const eventSequence = (event: ClientRunEvent) => event.kind === 'run_event' ? ev
 const isTerminalEvent = (event: ClientRunEvent) => event.kind === 'run_event' && ['run.succeeded', 'run.completed', 'run.failed', 'run.cancelled', 'run.expired'].includes(event.type);
 const rendererDeliveryBatchSize = 32;
 
-const yieldToRenderer = () => new Promise<void>((resolve) => {
-  window.setTimeout(resolve, 0);
+export const runEventReconnectDelayMs = (failures: number, randomValue = Math.random()) => Math.min(
+  15_000,
+  Math.round(Math.min(15_000, 750 * (2 ** Math.max(0, failures - 1))) * (0.8 + (randomValue * 0.4))),
+);
+
+export const waitForAbortableDelay = (delayMs: number, signal?: AbortSignal) => new Promise<boolean>((resolve) => {
+  if (signal?.aborted) return resolve(false);
+  const timer = globalThis.setTimeout(() => {
+    signal?.removeEventListener('abort', onAbort);
+    resolve(true);
+  }, delayMs);
+  const onAbort = () => {
+    globalThis.clearTimeout(timer);
+    resolve(false);
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
 });
+
+const yieldToRenderer = () => waitForAbortableDelay(0);
 
 async function* replayRunEvents(
   apiBaseUrl: string,
@@ -327,13 +343,14 @@ async function* streamRunViaSdk(
       consecutiveFailures = 0;
       report('polling', received > 0 ? 'Polling fallback received new ordered events.' : 'Polling fallback is active.');
       if (sawTerminal) break;
-      await new Promise((resolve) => window.setTimeout(resolve, received > 0 ? 50 : 750));
+      if (!await waitForAbortableDelay(received > 0 ? 50 : 750, options?.signal)) return;
     } catch (error) {
       if (isAborted()) return;
       consecutiveFailures += 1;
       console.debug('Waggle run event replay stopped.', error);
-      report('reconnecting', 'Event replay is temporarily unavailable. Retrying without losing sequence position.', error);
-      await new Promise((resolve) => window.setTimeout(resolve, 1000));
+      const retryDelayMs = runEventReconnectDelayMs(consecutiveFailures);
+      report('reconnecting', `Event replay is temporarily unavailable. Retrying in ${(retryDelayMs / 1000).toFixed(1)} seconds.`, error);
+      if (!await waitForAbortableDelay(retryDelayMs, options?.signal)) return;
     }
   }
 }

@@ -5,10 +5,56 @@ import { evaluateConfirmationReview } from '../../../src/features/runs/confirmat
 import { createComposerRunOptions, createRunModelRequest, resolveComposerModel } from '../../../src/features/runs/composer-run-request.ts';
 import { isModelProviderInScope, mergeModelProviderSources, type ModelProviderViewModel } from '../../../src/features/models/model-provider-catalog.ts';
 import { validateModelConnectionBaseURL } from '../../../src/features/models/components/ServerModelConnectionDialog.tsx';
+import { createRuntimeClient, runEventReconnectDelayMs, waitForAbortableDelay } from '../../../src/shared/waggle/runtime-connection.ts';
 import { collectDiffReferences, collectPathCandidates, extractLatestRunStatus, extractLatestRunUpdatedAt, extractPackageList, mapConfirmation, mapConfirmationToChange, mapProject, mapRunDiffFile, mapSession, mergeSessionRunState, resolveAgentPackageIdForSession, titleFromFirstUserMessage } from '../../../src/shared/waggle/runtime-projections.ts';
 import { readProjectFile } from '../helpers/project.ts';
 
 export const verifyRuntimeControlPlaneSmoke = async () => {
+  assert.deepEqual(
+    Array.from({ length: 6 }, (_, index) => runEventReconnectDelayMs(index + 1, 0.5)),
+    [750, 1500, 3000, 6000, 12000, 15000],
+    'reconnect failures must use capped exponential backoff',
+  );
+  assert.equal(runEventReconnectDelayMs(1, 0), 600, 'jitter must spread the first retry below the base delay');
+  assert.equal(runEventReconnectDelayMs(1, 1), 900, 'jitter must spread the first retry above the base delay');
+  const alreadyAborted = new AbortController();
+  alreadyAborted.abort();
+  assert.equal(await waitForAbortableDelay(60_000, alreadyAborted.signal), false, 'an aborted retry delay must resolve immediately');
+
+  const originalFetch = globalThis.fetch;
+  const originalDebug = console.debug;
+  let replayRequests = 0;
+  const transportModes: string[] = [];
+  try {
+    console.debug = () => undefined;
+    globalThis.fetch = async () => {
+      replayRequests += 1;
+      return new Response('{"error":"temporary_unavailable"}', { status: 503, headers: { 'content-type': 'application/json' } });
+    };
+    const controller = new AbortController();
+    const client = createRuntimeClient('http://127.0.0.1:8787', '', 'polling');
+    const iterator = client.streamRunWithStatus('run-reconnect-smoke', {
+      signal: controller.signal,
+      onTransportStatus: (status) => transportModes.push(status.mode),
+    })[Symbol.asyncIterator]();
+    const pending = iterator.next();
+    const deadline = Date.now() + 500;
+    while (!transportModes.includes('reconnecting') && Date.now() < deadline) {
+      await new Promise((resolve) => globalThis.setTimeout(resolve, 5));
+    }
+    assert.ok(transportModes.includes('reconnecting'), 'a 503 replay failure must expose reconnecting state');
+    const requestsAtAbort = replayRequests;
+    const abortStartedAt = Date.now();
+    controller.abort();
+    assert.equal((await pending).done, true);
+    assert.ok(Date.now() - abortStartedAt < 200, 'abort must interrupt the pending reconnect delay promptly');
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 30));
+    assert.equal(replayRequests, requestsAtAbort, 'no replay request may fire after the stream is aborted');
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.debug = originalDebug;
+  }
+
   assert.equal(validateModelConnectionBaseURL('https://api.example.test/v1'), undefined);
   assert.equal(validateModelConnectionBaseURL('http://127.0.0.1:11434/v1'), undefined);
   assert.match(validateModelConnectionBaseURL('http://remote.example.test/v1') ?? '', /HTTPS/);
