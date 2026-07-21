@@ -5,6 +5,7 @@ import { readProjectFile } from '../helpers/project.ts';
 
 export const verifyWorkbenchShellSmoke = async () => {
   const projectFilesPane = await readProjectFile('src/features/workbench/components/ProjectFilesPane.tsx');
+  const projectOutputsPane = await readProjectFile('src/features/workbench/components/ProjectOutputsPane.tsx');
   const runConsolePage = await readProjectFile('src/features/runs/pages/RunConsolePage.tsx');
   const sessionViewModel = await readProjectFile('src/features/workbench/session-view-model.ts');
   assert.match(projectFilesPane, /refreshProjectFiles/);
@@ -14,6 +15,7 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(projectFilesPane, /Sessions/);
   assert.match(projectFilesPane, /Files/);
   assert.match(projectFilesPane, /Changes/);
+  assert.match(projectFilesPane, /Outputs/);
   assert.match(projectFilesPane, /Doctor/);
   assert.match(projectFilesPane, /Developer/);
   assert.match(projectFilesPane, /New Session/);
@@ -22,6 +24,13 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(projectFilesPane, /setSessionAction/);
   assert.doesNotMatch(projectFilesPane, /window\.prompt|window\.confirm/);
   assert.match(projectFilesPane, /Search files/);
+  assert.match(projectFilesPane, /Search outputs/);
+  assert.match(projectFilesPane, /lazy\(\(\) => import\('@\/features\/workbench\/components\/ProjectOutputsPane'\)\)/);
+  assert.match(projectOutputsPane, /Could not load Project outputs/);
+  assert.match(projectOutputsPane, /Retry outputs/);
+  assert.match(projectOutputsPane, /No outputs match/);
+  assert.match(projectOutputsPane, /setActiveInspectorTab\('details'\)/);
+  assert.doesNotMatch(projectOutputsPane, /toolCallId|contentHash/);
   assert.match(projectFilesPane, /aria-label=\{activeSidebarTab === 'sessions' \? 'Search sessions'/);
   assert.match(projectFilesPane, /aria-label="Clear search"/);
   assert.match(projectFilesPane, /className="flex h-9 items-center/);
@@ -127,8 +136,9 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(uiStore, /waggle\.desktop\.lastWorkbenchSelection/);
   assert.match(uiStore, /readLastWorkbenchSelection/);
   assert.match(uiStore, /setSessionId/);
-  assert.match(uiStore, /obj\.type === 'file' && sameProject \? state\.selectedSessionId/);
-  assert.match(uiStore, /obj\.type === 'file' && sameProject[\s\S]*state\.selectedRunId/);
+  assert.match(uiStore, /const preservesTaskSelection = obj\.type === 'file' \|\| obj\.type === 'artifact'/);
+  assert.match(uiStore, /preservesTaskSelection && sameProject \? state\.selectedSessionId/);
+  assert.match(uiStore, /preservesTaskSelection && sameProject[\s\S]*state\.selectedRunId/);
   assert.match(uiStore, /setConnectControlPlaneOpen/);
   assert.match(uiStore, /'developer\.providerSurface'/);
   assert.match(uiStore, /'developer\.auditBundle'/);
@@ -137,7 +147,7 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(uiStore, /sidebarCollapsedStorageKey = 'waggle\.desktop\.sidebarCollapsed'/);
   assert.match(uiStore, /sidebarCollapsed: readSidebarCollapsedPreference\(\)/);
   assert.match(uiStore, /persistSidebarCollapsedPreference\(sidebarCollapsed\)/);
-  assert.match(uiStore, /SidebarTab = 'sessions' \| 'files' \| 'changes' \| 'doctor' \| 'developer'/);
+  assert.match(uiStore, /SidebarTab = 'sessions' \| 'files' \| 'changes' \| 'artifacts' \| 'doctor' \| 'developer'/);
   assert.match(uiStore, /activeSidebarTab: 'sessions'/);
   assert.doesNotMatch(uiStore, /ActivityId/);
 
@@ -265,6 +275,7 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(commandPalette, /Show Sessions/);
   assert.match(commandPalette, /Show Files/);
   assert.match(commandPalette, /Show Changes/);
+  assert.match(commandPalette, /Show Outputs/);
   assert.match(commandPalette, /Open Doctor/);
   assert.match(commandPalette, /ArrowDown/);
   assert.match(commandPalette, /ArrowUp/);

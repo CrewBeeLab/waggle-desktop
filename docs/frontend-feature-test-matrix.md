@@ -161,7 +161,7 @@ Reference baselines: [Codex feature maturity](https://learn.chatgpt.com/docs/fea
 | Fixture approval blocked | Implemented | disabled buttons / explanatory error |
 | Approval idempotency UI proof | Implemented | Shared confirmation-scoped in-flight lock covers Timeline, Inspector, and Actions drawer; Electron Harness verifies double-click dedupe, submitting state, transient failure, and retry |
 
-### 1.8 Project files and changes
+### 1.8 Project files, changes, and outputs
 
 | Feature | Status | Primary implementation |
 | --- | --- | --- |
@@ -171,6 +171,9 @@ Reference baselines: [Codex feature maturity](https://learn.chatgpt.com/docs/fea
 | File selection opens Inspector file tab | Implemented | `selectFile`, `ContextualInspector` |
 | Copy selected path | Implemented | Inspector diff tab |
 | Governed file content preview | Implemented | SDK 0.8.7 `projects.fileContent`, bounded Inspector preview with explicit policy errors |
+| Project Outputs tab | Implemented | Lazy `ProjectOutputsPane`, `/outputs`, and Command Palette entry |
+| Output loading/search/error/retry states | Implemented | Lazy pane-local governed state; Control Plane failures are never collapsed into an empty list |
+| Governed output inspection | Implemented | Selecting an output opens its path through the existing bounded Project file Inspector |
 | Changes tab | Implemented | `ProjectFilesPane` |
 | Changed files from artifacts/confirmations/tool/evidence | Implemented | `refreshProjectChanges` consolidates each path and enriches it through SDK `runs.diff` / `runs.diffFile` |
 | Diff viewer | Implemented | Inspector renders governed patch/before-after content and line stats; metadata-only responses remain explicitly unavailable |
@@ -376,7 +379,7 @@ npm run test:frontend:matrix
 | FE-ATTN-03 | Recover a deployed Control Plane Run created while Desktop is closed | Deployed Control Plane + two-launch production Electron gate + visual | The gate uses separate disposable baseline/task Projects and the public SDK only, preventing automatic Session selection from consuming the target reminder on restart. The first Desktop must fully page to a cursor whose follow-up feed query is empty before it closes; a persistent Session/Run is then created and explicitly executed while no Desktop process is present. The second launch must recover that target terminal outcome, show a generic actionable card, hide internal IDs, and open only its exact public Project/Session/Run route. Concurrent unrelated outcomes on the shared deployment may remain visible and untouched. All gate Projects are archived before the privacy-safe report is written. The ordinary command proves recovery for any truthful terminal status; `:success` additionally fails unless the real model Run succeeds. After WCP-MODEL-LIVE-005 removed the misleading placeholder credential and deployed the valid Coding Plan key, the strict gate passed with `terminalStatusObserved=succeeded`, `recoveryGatePassed=true`, and `modelCompletionRequirementMet=true`; its report contains no model output or IDs. Visual evidence: `.local/desktop-live-attention-recovery-artifacts/fe-attn-03-live-control-plane-restart-recovery.png`; safe report: `.local/desktop-live-attention-recovery-artifacts/latest.json`. |
 | FE-ATTN-04 | Reject cached attention after Project archive or access loss | Access classifier + deployed Control Plane + production Electron + visual | `Open task` treats local attention as a locator, never an access grant. It re-reads the public Project immediately before navigation: active opens normally; authoritative archived/403/404/410 removes the stale card, records its bounded read tombstone, keeps the user on the current route, and explains that archive or access change made it unavailable without exposing IDs. Offline, 401, and transient failures retain the card and provide retryable connection/status feedback. The deployed gate first proves the recovered task can open, archives its Project, deliberately replays the prior safe local cache item, reloads Desktop, and proves the second click fails closed. Visual evidence: `.local/desktop-live-attention-recovery-artifacts/fe-attn-04-archived-project-cache-invalidated.png`; safe report: `.local/desktop-live-attention-recovery-artifacts/latest.json`. |
 
-### 3.6 Files, changes, and diff review
+### 3.6 Files, changes, outputs, and diff review
 
 | ID | Scenario | Minimum layer | Key assertions |
 | --- | --- | --- | --- |
@@ -385,6 +388,7 @@ npm run test:frontend:matrix
 | FE-FILE-03 | File listing denied | Smoke + harness | Harness injects a governed 403, removes stale file rows, preserves the active Session route, shows the real policy denial with Retry files and Diagnostics, then restores the file tree in place after policy recovery. Generic request errors use an accessible alert with the same recovery actions. |
 | FE-FILE-04 | File selection | Harness/manual | Inspector opens File or Diff based on changed path status. |
 | FE-FILE-05 | Search file tree | Harness | Query produces one exact governed match and a clear query-specific empty state when nothing matches. |
+| FE-ART-01 | Browse and recover Project outputs | Production Electron Harness + visual | Outputs is independently reachable through the Activity Rail, Command Palette, and `/outputs`; it shows path, available package source, and newest-first time without exposing artifact/Run/tool/hash identifiers. Search has a query-specific empty state. A real artifact-list `503` removes stale rows and shows the server code plus Retry outputs and Diagnostics; one retry restores the list. Selecting an output lazily reads its governed Project file into Inspector. Rich MIME previews, downloads, versioning, and full provenance remain explicitly dependent on a future Control Plane contract. Visual evidence: `.local/desktop-harness-artifacts/fe-art-01-project-outputs.png`. |
 | FE-CHG-01 | Consolidated changes from diff/artifact/confirmation/tool/evidence | Harness | Each affected path appears once with the richest source, status, summary, and line stats. |
 | FE-CHG-02 | Diff unavailable state | Smoke + harness | Harness injects a transient governed diff `503`; Changes shows the real error with in-place retry, Inspector keeps diff-required approval disabled, and retry restores the patch without leaving the Session. Metadata-only responses remain explicit and fail closed. |
 | FE-CHG-03 | Governed real diff content | Harness + live | Desktop calls `runs.diff` / `runs.diffFile` and renders patch content outside Developer Mode. Approve Run `run_7519a5e7-4c60-4b64-8c2d-0c475c4b091e` proved exact apply and reload recovery. Deny Run `run_4c42b1ac-4542-44dc-b65d-535e7d5493c5` kept immutable diff `diff_call_4ba5676b6d884748978b309e` reviewable from Changes after resolution and reload while SDK read preserved `src/live.ts` at SHA-256 `e80335ed...f733a`. Large Evidence traversal prioritizes diff snapshots so historical review is not lost behind event volume. |

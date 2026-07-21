@@ -113,6 +113,10 @@ export function ContextualInspector() {
 
     if (selectedObject.type === 'file') {
       setActiveTab(projectChanges.changes.some((change) => change.path === selectedObject.path) ? 'changes' : 'details');
+      return;
+    }
+    if (selectedObject.type === 'artifact') {
+      setActiveTab('details');
     }
   }, [projectChanges.changes, selectedObject, setActiveTab]);
 
@@ -122,7 +126,7 @@ export function ContextualInspector() {
     }
   }, [activeTab, availableTabs, setActiveTab]);
 
-  const selectedPath = selectedObject.type === 'file' ? selectedObject.path : undefined;
+  const selectedPath = selectedObject.type === 'file' || selectedObject.type === 'artifact' ? selectedObject.path : undefined;
   const selectedFile = selectedPath ? projectFiles.nodes.find((file) => file.path === selectedPath) : undefined;
   const selectedChange = selectedPath ? projectChanges.changes.find((change) => change.path === selectedPath) : undefined;
   const selectedRunId = 'runId' in selectedObject ? selectedObject.runId : selectedChange?.runId;
@@ -156,7 +160,7 @@ export function ContextualInspector() {
   }, [activeTab, loadProjectChangeDiff, selectedChange]);
 
   useEffect(() => {
-    if (!selectedPath || selectedObject.type !== 'file' || selectedFile?.kind !== 'file' || server.mode !== 'live' || server.status !== 'connected') {
+    if (!selectedPath || (selectedObject.type !== 'file' && selectedObject.type !== 'artifact') || selectedFile?.kind !== 'file' || server.mode !== 'live' || server.status !== 'connected') {
       setFileContent(null);
       setFileContentError(null);
       setFileContentLoading(false);

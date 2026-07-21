@@ -97,6 +97,9 @@ const state = {
   projectFilesystemRequests: 0,
   projectFileListRequests: 0,
   denyProjectFiles: false,
+  projectArtifactListRequests: 0,
+  failedProjectArtifactRequests: 0,
+  denyProjectArtifacts: false,
   failNextSessionRun: false,
   failedSessionRunRequests: 0,
   runFixture: 'approval',
@@ -763,12 +766,19 @@ function createMockControlPlane() {
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/files/content`) {
         const path = url.searchParams.get('path');
-        if (path !== 'README.md') return json(response, 404, { error: 'not_found' });
-        const content = '# Harness Project\n\nGoverned file preview from Waggle SDK 0.8.7.\n';
-        return json(response, 200, { projectId, path, content, encoding: 'utf-8', contentHash: 'sha256:harness-readme', startLine: 1, endLine: 3, totalLines: 3, truncated: false });
+        if (path !== 'README.md' && path !== changedPath) return json(response, 404, { error: 'not_found' });
+        const content = path === changedPath
+          ? "export async function authenticate(request) {\n  return fetch(request.url);\n}\n"
+          : '# Harness Project\n\nGoverned file preview from Waggle SDK 0.8.7.\n';
+        return json(response, 200, { projectId, path, content, encoding: 'utf-8', contentHash: `sha256:harness-${path === changedPath ? 'auth' : 'readme'}`, startLine: 1, endLine: 3, totalLines: 3, truncated: false });
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/artifacts`) {
-        return json(response, 200, { projectId, artifacts: [{ artifactId: 'artifact_harness_auth', path: changedPath, runId, toolCallId: 'tool_harness_patch' }] });
+        state.projectArtifactListRequests += 1;
+        if (state.denyProjectArtifacts) {
+          state.failedProjectArtifactRequests += 1;
+          return json(response, 503, { error: 'HARNESS_PROJECT_ARTIFACTS_UNAVAILABLE', message: 'Harness Project outputs are temporarily unavailable.' });
+        }
+        return json(response, 200, { projectId, artifacts: [{ artifactId: 'artifact_harness_auth', path: changedPath, runId, toolCallId: 'tool_harness_patch', packageRef: { id: 'pkg_harness_default', version: '1.0.0' }, contentHash: 'sha256:harness-auth', createdAt: now() }] });
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/agent-packages`) {
         return json(response, 200, { packages: [{ packageId: 'pkg_harness_default', displayName: 'Harness Default AgentPackage', version: '1.0.0', status: 'available', defaultAgentId: 'default', agents: [{ agentId: 'default', runnable: { default: true, fromRunRequest: true } }], mission: 'Exercise OpenCode-style Agent Harness flow.' }] });
@@ -1808,6 +1818,48 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
   });
   await runUserFlowStep(['FE-APP-05', 'FE-VIS-02', 'FE-A11Y-01'], 'Keep task activity focused and fail-closed before review', async () => {
     await call(`const trigger = document.querySelector('button[title="Open task activity"]'); if (!trigger) throw new Error('Task activity trigger is unavailable'); trigger.focus(); trigger.click(); await h.waitText('Task activity', 12000); const dialog = document.querySelector('[role="dialog"][aria-labelledby="drawer-task-activity"]'); const deadline = Date.now() + 3000; while (Date.now() < deadline && dialog && !dialog.contains(document.activeElement)) await new Promise((resolve) => setTimeout(resolve, 50)); if (!dialog || !dialog.contains(document.activeElement)) throw new Error('Task activity did not acquire modal focus'); const text = dialog.textContent ?? ''; if (!text.includes('Approve file modification') || !text.includes('${changedPath}')) throw new Error('Pending action summary or target is missing: ' + text); if (text.includes('${runId}') || text.includes('boundary_harness_1') || text.includes('RunPermissionBoundary')) throw new Error('Raw governance identifiers leaked into normal Task activity: ' + text); const approve = Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Approve Once'); const deny = Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Deny'); const review = Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Review'); if (!approve?.disabled || !deny || deny.disabled || !review) throw new Error('Task activity did not keep approve locked while preserving safe actions'); dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 140)); if (document.querySelector('[role="dialog"][aria-labelledby="drawer-task-activity"]') || document.activeElement !== trigger) throw new Error('Task activity Escape did not close and restore trigger focus'); return true;`);
+  });
+  await runUserFlowStep(['FE-ART-01', 'FE-A11Y-01'], 'Browse, recover, search, and inspect governed Project outputs', async () => {
+    // Let the preceding route/attention refreshes finish so this count measures
+    // only the explicit Outputs refresh and its recovery request.
+    await new Promise((resolve) => setTimeout(resolve, 750));
+    const requestsBefore = state.projectArtifactListRequests;
+    const failedRequestsBefore = state.failedProjectArtifactRequests;
+    state.denyProjectArtifacts = true;
+    await call(`
+      await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Outputs"]');
+      document.querySelector('button[aria-label="Refresh workbench"]')?.click();
+      await h.waitText('HARNESS_PROJECT_ARTIFACTS_UNAVAILABLE', 12000);
+      const alert = Array.from(document.querySelectorAll('[role="alert"]')).find((element) => element.textContent?.includes('HARNESS_PROJECT_ARTIFACTS_UNAVAILABLE'));
+      if (!alert?.textContent?.includes('503') || !alert.textContent.includes('Could not load Project outputs')) throw new Error('Output failure did not expose the real Control Plane response: ' + alert?.textContent);
+      if (!Array.from(alert.querySelectorAll('button')).some((button) => button.textContent?.trim() === 'Retry outputs')) throw new Error('Output failure did not expose in-place retry');
+      if (!Array.from(alert.querySelectorAll('button')).some((button) => button.textContent?.trim() === 'Diagnostics')) throw new Error('Output failure did not expose Diagnostics');
+      if (document.querySelector('button[aria-label^="Output "]')) throw new Error('Failed output refresh retained stale output rows');
+      return true;
+    `);
+    state.denyProjectArtifacts = false;
+    await call(`
+      const retry = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Retry outputs');
+      if (!retry) throw new Error('Output retry action disappeared before recovery');
+      retry.click();
+      await h.waitSelector('button[aria-label="Output ${changedPath}"]', 12000);
+      const output = document.querySelector('button[aria-label="Output ${changedPath}"]');
+      const asideText = output?.closest('aside')?.textContent ?? '';
+      if (!output || !asideText.includes('pkg_harness_default@1.0.0') || !asideText.includes('newest first')) throw new Error('Recovered output did not show path, source, and ordering context: ' + asideText);
+      for (const identifier of ['artifact_harness_auth', '${runId}', 'tool_harness_patch', 'sha256:harness-auth']) if (asideText.includes(identifier)) throw new Error('Ordinary Outputs leaked internal provenance: ' + identifier);
+      await h.setInput('input[aria-label="Search outputs"]', 'missing-output');
+      await h.waitText('No outputs match', 5000);
+      document.querySelector('button[aria-label="Clear search"]')?.click();
+      await h.waitSelector('button[aria-label="Output ${changedPath}"]', 5000);
+      document.querySelector('button[aria-label="Output ${changedPath}"]')?.click();
+      await h.waitText('export async function authenticate(request)', 12000);
+      if (document.querySelector('button[aria-label="Output ${changedPath}"]')?.getAttribute('aria-current') !== 'true') throw new Error('Selected output has no semantic selected state');
+      return true;
+    `);
+    const requestDelta = state.projectArtifactListRequests - requestsBefore;
+    const failedRequestDelta = state.failedProjectArtifactRequests - failedRequestsBefore;
+    if (requestDelta > 5 || requestDelta < 4 || failedRequestDelta !== 3) throw new Error(`Output failure/retry escaped the bounded SDK retry policy. requests=${requestDelta} failed=${failedRequestDelta}`);
+    await captureHarnessArtifact(cdp, 'fe-art-01-project-outputs', `button[aria-label="Output ${changedPath}"]`);
   });
   await runUserFlowStep(['FE-APP-02', 'FE-FILE-04', 'FE-CHG-02'], 'Review requested change', async () => {
     await call(`await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Changes"]'); await h.waitText('100 changes', 12000); const change = document.querySelector('button[aria-label="Change ${changedPath}"]'); if (!change) throw new Error('Governed changed file is missing from Changes'); change.click(); const deadline = Date.now() + 12000; let inspector; let error; while (Date.now() < deadline) { inspector = document.querySelector('[data-workbench-inspector-mode]'); error = inspector?.querySelector('[role="alert"]'); if (error?.textContent?.includes('Could not load governed diff')) break; await new Promise((resolve) => setTimeout(resolve, 100)); } const retry = Array.from(inspector?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Retry diff'); if (!error?.textContent?.includes('Could not load governed diff') || !error.textContent.includes('503 HARNESS_DIFF_TEMPORARILY_UNAVAILABLE') || !retry) throw new Error('Transient diff failure did not expose an understandable retry state: ' + JSON.stringify({ inspector: inspector?.textContent, alerts: Array.from(inspector?.querySelectorAll('[role="alert"]') ?? []).map((item) => item.textContent), currentChange: change.getAttribute('aria-current') })); const reviewApproval = Array.from(inspector.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Review approval'); if (!reviewApproval) throw new Error('Diff failure did not preserve the related approval'); reviewApproval.click(); await h.waitText('The governed diff could not be reviewed', 5000); const approve = Array.from(inspector.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Approve once'); if (!approve?.disabled) throw new Error('Diff-required approval was enabled before a reviewable diff loaded'); const changesTab = Array.from(inspector.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Changes'); if (!changesTab) throw new Error('Inspector Changes tab is unavailable'); changesTab.click(); await new Promise((resolve) => setTimeout(resolve, 100)); if (!Array.from(inspector.querySelectorAll('button')).some((button) => button.textContent?.trim() === 'Retry diff')) throw new Error('Retry diff action disappeared after returning to Changes'); return true;`);

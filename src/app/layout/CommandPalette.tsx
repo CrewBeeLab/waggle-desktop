@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Activity, Code2, Files, GitPullRequest, Hexagon, MessageSquare, PanelLeft, PanelRight, Plus, Search, Settings, Wrench, type LucideIcon } from 'lucide-react';
+import { Activity, Code2, Download, Files, GitPullRequest, Hexagon, MessageSquare, PanelLeft, PanelRight, Plus, Search, Settings, Wrench, type LucideIcon } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useUIStore, type SidebarTab } from '@/app/state/ui-store';
 import { cn } from '@/shared/lib/cn';
@@ -23,6 +23,7 @@ const activityCommands: Array<{ tab: SidebarTab; label: string; icon: LucideIcon
   { tab: 'sessions', label: 'Show Sessions', icon: MessageSquare, keywords: 'conversation history threads' },
   { tab: 'files', label: 'Show Files', icon: Files, keywords: 'project explorer tree' },
   { tab: 'changes', label: 'Show Changes', icon: GitPullRequest, keywords: 'diff modified review' },
+  { tab: 'artifacts', label: 'Show Outputs', icon: Download, keywords: 'artifacts results' },
   { tab: 'doctor', label: 'Open Doctor', icon: Activity, keywords: 'health runtime diagnostics' },
 ];
 

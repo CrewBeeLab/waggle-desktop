@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type TextareaHTMLAttributes } from 'react';
-import { Activity, Files, FileText, GitPullRequest, MessageSquare, Plus, Wrench, type LucideIcon } from 'lucide-react';
+import { Activity, Download, Files, FileText, GitPullRequest, MessageSquare, Plus, Wrench, type LucideIcon } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useUIStore, type SidebarTab } from '@/app/state/ui-store';
 import { composerMentionQuery, insertComposerFileReference } from '@/features/runs/composer-file-references';
@@ -57,6 +57,7 @@ export function WorkbenchComposerInput({ value, onValueChange, onSubmit, submitB
       { name: 'sessions', label: 'Show Sessions', detail: 'Browse conversation history', icon: MessageSquare, run: () => openActivity('sessions') },
       { name: 'files', label: 'Show Files', detail: 'Browse known project files', icon: Files, run: () => openActivity('files') },
       { name: 'changes', label: 'Show Changes', detail: 'Review changed files', icon: GitPullRequest, run: () => openActivity('changes') },
+      { name: 'outputs', label: 'Show Outputs', detail: 'Browse outputs', icon: Download, run: () => openActivity('artifacts') },
       { name: 'doctor', label: 'Open Doctor', detail: 'Check runtime health', icon: Activity, run: () => openActivity('doctor') },
       { name: 'settings', label: 'Project Settings', detail: 'Configure this Project', icon: Wrench, run: () => navigate(`/workbench/${projectId}/settings`) },
     ];

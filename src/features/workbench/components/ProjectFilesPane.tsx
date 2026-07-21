@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Activity, Archive, Braces, ChevronDown, ChevronRight, Code2, Download, Ellipsis, FileText, Files, GitPullRequest, MessageSquare, Pencil, Plus, RefreshCcw, Search, Settings, ShieldQuestion, Wrench, X } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -10,6 +10,8 @@ import { compareSessionsByRecentActivity } from '@/shared/waggle/runtime-project
 import { useWaggleRuntimeStore, type RuntimeChange, type RuntimeSession } from '@/shared/waggle/runtime-store';
 
 type ChangeFilter = 'all' | 'review' | 'files';
+
+const ProjectOutputsPane = lazy(() => import('@/features/workbench/components/ProjectOutputsPane'));
 
 interface SessionActionsMenuState {
   sessionId: string;
@@ -56,6 +58,7 @@ const sidebarTabs: Array<{ id: SidebarTab; label: string; icon: typeof MessageSq
   { id: 'sessions', label: 'Sessions', icon: MessageSquare },
   { id: 'files', label: 'Files', icon: Files },
   { id: 'changes', label: 'Changes', icon: GitPullRequest },
+  { id: 'artifacts', label: 'Outputs', icon: Download },
   { id: 'doctor', label: 'Doctor', icon: Activity },
   { id: 'developer', label: 'Developer', icon: Code2, developerOnly: true },
 ];
@@ -99,6 +102,7 @@ export function ProjectFilesPane() {
   const refreshDiagnostics = useWaggleRuntimeStore((state) => state.refreshDiagnostics);
   const [query, setQuery] = useState('');
   const [changeFilter, setChangeFilter] = useState<ChangeFilter>('all');
+  const [outputsRefreshRevision, setOutputsRefreshRevision] = useState(0);
   const [collapsedDirectories, setCollapsedDirectories] = useState<Set<string>>(() => new Set());
   const [sessionActionsMenu, setSessionActionsMenu] = useState<SessionActionsMenuState>();
   const sidebarContentRef = useRef<HTMLDivElement>(null);
@@ -151,7 +155,7 @@ export function ProjectFilesPane() {
   const normalizedQuery = query.trim().toLowerCase();
   const visibleSidebarTabs = useMemo(() => sidebarTabs.filter((tab) => !tab.developerOnly || developerMode), [developerMode]);
   const activeActivity = sidebarTabs.find((tab) => tab.id === activeSidebarTab);
-  const searchEnabled = activeSidebarTab === 'sessions' || activeSidebarTab === 'files' || activeSidebarTab === 'changes';
+  const searchEnabled = activeSidebarTab === 'sessions' || activeSidebarTab === 'files' || activeSidebarTab === 'changes' || activeSidebarTab === 'artifacts';
   const changedPaths = useMemo(() => new Set(projectChanges.changes.map((change) => change.path)), [projectChanges.changes]);
   const visibleSessions = useMemo(() => sessions
     .filter((session) => !normalizedQuery || session.title.toLowerCase().includes(normalizedQuery) || session.lastMessagePreview?.toLowerCase().includes(normalizedQuery))
@@ -190,7 +194,8 @@ export function ProjectFilesPane() {
 
   const refresh = () => {
     void refreshProjectSessions(projectId).then(() => refreshProjectFiles(projectId, selectedRunId));
-    void refreshProjectChanges(projectId, selectedRunId);
+    if (activeSidebarTab === 'artifacts') setOutputsRefreshRevision((current) => current + 1);
+    else void refreshProjectChanges(projectId, selectedRunId);
     if (activeSidebarTab === 'doctor') {
       void refreshDiagnostics();
     }
@@ -388,8 +393,8 @@ export function ProjectFilesPane() {
                   setQuery('');
                 }
               }}
-              aria-label={activeSidebarTab === 'sessions' ? 'Search sessions' : activeSidebarTab === 'changes' ? 'Search changes' : 'Search files'}
-              placeholder={activeSidebarTab === 'sessions' ? 'Search sessions' : activeSidebarTab === 'changes' ? 'Search changes' : 'Search files'}
+              aria-label={activeSidebarTab === 'sessions' ? 'Search sessions' : activeSidebarTab === 'changes' ? 'Search changes' : activeSidebarTab === 'artifacts' ? 'Search outputs' : 'Search files'}
+              placeholder={activeSidebarTab === 'sessions' ? 'Search sessions' : activeSidebarTab === 'changes' ? 'Search changes' : activeSidebarTab === 'artifacts' ? 'Search outputs' : 'Search files'}
               className="h-full min-w-0 flex-1 bg-transparent text-wg-text-primary outline-none placeholder:text-wg-text-faint"
             />
             {query && (
@@ -518,6 +523,12 @@ export function ProjectFilesPane() {
             ))}
             {visibleChanges.length === 0 && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">{projectChanges.changes.length === 0 ? 'No changes reported yet. Proposed edits will appear here for review.' : 'No changes match this filter and search.'}</div>}
           </div>
+        )}
+
+        {activeSidebarTab === 'artifacts' && (
+          <Suspense fallback={<div role="status" className="p-3 text-xs text-wg-text-muted">Loading outputs...</div>}>
+            <ProjectOutputsPane projectId={projectId} query={query} refreshRevision={outputsRefreshRevision} />
+          </Suspense>
         )}
 
         {activeSidebarTab === 'doctor' && (

@@ -30,7 +30,7 @@ export type InspectorTab =
   | 'developer.activityLog'
   | 'developer.auditBundle'
   | 'developer.raw';
-export type SidebarTab = 'sessions' | 'files' | 'changes' | 'doctor' | 'developer';
+export type SidebarTab = 'sessions' | 'files' | 'changes' | 'artifacts' | 'doctor' | 'developer';
 export interface SessionActionRequest {
   kind: 'rename' | 'archive';
   projectId: string;
@@ -91,6 +91,7 @@ export type SelectedObject =
   | { type: 'confirmation'; projectId: string; sessionId: string; runId: string; confirmationId: string }
   | { type: 'boundary'; projectId: string; sessionId: string; runId: string; boundaryId: string }
   | { type: 'traceEvent'; projectId: string; sessionId: string; runId: string; eventId: string }
+  | { type: 'artifact'; projectId: string; path: string }
   | { type: 'file'; projectId: string; path: string };
 
 interface UIState {
@@ -236,7 +237,7 @@ const persistTaskAttentionReadIds = (ids: string[]) => {
 
 const lastSelectionFromObject = (obj: SelectedObject): LastWorkbenchSelection | undefined => {
   if (obj.type === 'none') return undefined;
-  if (obj.type === 'project' || obj.type === 'file') return { projectId: obj.projectId };
+  if (obj.type === 'project' || obj.type === 'file' || obj.type === 'artifact') return { projectId: obj.projectId };
   if (obj.type === 'session') return { projectId: obj.projectId, sessionId: obj.sessionId };
   return { projectId: obj.projectId, sessionId: obj.sessionId, runId: obj.runId };
 };
@@ -466,12 +467,13 @@ export const useUIStore = create<UIState>((set) => ({
   setSelectedObject: (obj) => set((state) => {
     const selection = lastSelectionFromObject(obj);
     const sameProject = Boolean(selection?.projectId && state.selectedProjectId === selection.projectId);
+    const preservesTaskSelection = obj.type === 'file' || obj.type === 'artifact';
     const selectedSessionId = selection?.sessionId
-      ?? (obj.type === 'file' && sameProject ? state.selectedSessionId : undefined);
+      ?? (preservesTaskSelection && sameProject ? state.selectedSessionId : undefined);
     const selectedRunId = selection?.runId
       ?? (obj.type === 'session' && sameProject && state.selectedSessionId === obj.sessionId
         ? state.selectedRunId
-        : obj.type === 'file' && sameProject
+        : preservesTaskSelection && sameProject
           ? state.selectedRunId
           : undefined);
     if (selection?.projectId) persistLastWorkbenchSelection({
