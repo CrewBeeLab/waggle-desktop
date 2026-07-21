@@ -17,6 +17,7 @@ const historicalRunActivityAt = new Date(Date.now() - 2 * 60 * 60 * 1_000).toISO
 const projectId = 'project_harness_1';
 const sessionId = 'desktop_session_harness_1';
 const runId = 'run_harness_1';
+const retryableTask = 'Retry the exact harness task after a temporary timeout';
 const confirmationId = 'confirmation_harness_patch';
 const diffId = 'diff_harness_patch';
 const changedPath = 'src/middleware/auth.ts';
@@ -49,6 +50,7 @@ const state = {
   denyDiffFile: true,
   failedDiffFileRequests: 0,
   confirmationListRequests: 0,
+  retryConfirmationListRequests: 0,
   rendererReloads: 0,
   toolPublicViewRequests: [],
   cancelRequests: 0,
@@ -60,6 +62,7 @@ const state = {
   denyProjectFiles: false,
   failNextSessionRun: false,
   failedSessionRunRequests: 0,
+  runFixture: 'approval',
   failBootstrapRequests: false,
   bootstrapFailureRequests: 0,
   modelCatalogRequests: 0,
@@ -141,7 +144,76 @@ const confirmation = () => ({
   ...(state.decisions.at(-1) ? { decision: state.decisions.at(-1) } : {}),
 });
 
-const runEvents = () => [
+const retryableFailureEvents = () => [
+  {
+    id: 'event_harness_retryable_started',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 1,
+    type: 'run.started',
+    timestamp: historicalRunActivityAt,
+    visibility: 'product',
+    payload: { input: { task: retryableTask } },
+  },
+  {
+    id: 'event_harness_retryable_failed',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 2,
+    type: 'run.failed',
+    timestamp: historicalRunActivityAt,
+    visibility: 'product',
+    payload: {
+      code: 'model_provider_timeout',
+      category: 'timeout',
+      message: 'The model provider did not respond before the deadline.',
+      reason: 'The model provider did not respond before the deadline.',
+      retryable: true,
+      upstreamStatus: 504,
+      providerCode: 'TIMEOUT',
+    },
+  },
+];
+
+const retrySucceededEvents = () => [
+  {
+    id: 'event_harness_retry_succeeded_started',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 1,
+    type: 'run.started',
+    timestamp: now(),
+    visibility: 'product',
+    payload: { input: { task: retryableTask } },
+  },
+  {
+    id: 'event_harness_retry_succeeded_message',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 2,
+    type: 'message.completed',
+    timestamp: now(),
+    visibility: 'product',
+    payload: { messageId: 'message_harness_retry_success', kind: 'text', finalText: 'The retry completed successfully.', status: 'completed', renderHint: 'markdown' },
+    correlation: { messageId: 'message_harness_retry_success' },
+  },
+  {
+    id: 'event_harness_retry_succeeded',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 3,
+    type: 'run.succeeded',
+    timestamp: now(),
+    visibility: 'product',
+    payload: { status: 'succeeded' },
+  },
+];
+
+const runEvents = () => state.runFixture === 'retryable_failure'
+  ? retryableFailureEvents()
+  : state.runFixture === 'retry_succeeded'
+    ? retrySucceededEvents()
+    : [
   {
     id: 'event_harness_context',
     runId,
@@ -345,8 +417,9 @@ const runView = () => ({
   runId,
   projectId,
   sessionId: state.currentSessionId,
-  status: state.decisions.length > 0 ? 'running' : 'waiting_for_confirmation',
-  input: { task: 'Explain this project and identify the key entry points.' },
+  status: state.runFixture === 'retryable_failure' ? 'failed' : state.runFixture === 'retry_succeeded' ? 'succeeded' : state.decisions.length > 0 ? 'running' : 'waiting_for_confirmation',
+  input: { task: state.runFixture === 'retryable_failure' || state.runFixture === 'retry_succeeded' ? retryableTask : 'Explain this project and identify the key entry points.' },
+  ...(state.runFixture === 'retryable_failure' ? { failure: retryableFailureEvents().at(-1).payload } : {}),
   createdAt: historicalRunActivityAt,
   updatedAt: historicalRunActivityAt,
 });
@@ -590,6 +663,9 @@ function createMockControlPlane() {
           state.failNextSessionRun = false;
           state.failedSessionRunRequests += 1;
           return json(response, 500, { error: 'HARNESS_RUN_SETUP_FAILURE', message: 'Harness run setup rejected.' });
+        }
+        if (state.runFixture === 'retryable_failure' && body?.input?.task === retryableTask) {
+          state.runFixture = 'retry_succeeded';
         }
         state.runs.set(runId, runView());
         return json(response, 200, { id: runId, runId, sessionId: state.currentSessionId, status: 'created' });
@@ -1533,6 +1609,45 @@ async function driveHarness(cdp, configHome, dataHome) {
       return true;
     `);
   });
+  await runUserFlowStep(['FE-RUN-14', 'FE-A11Y-01'], 'Retry one server-authorized model failure without losing the current draft', async () => {
+    const requestsBefore = state.sessionRunRequests.length;
+    const confirmationRequestsBefore = state.confirmationListRequests;
+    state.runFixture = 'retryable_failure';
+    state.runs.set(runId, runView());
+    await call(`
+      location.hash = '#/start';
+      await h.waitText('Recent Projects', 12000);
+      location.hash = '#/workbench/${projectId}/session/${state.currentSessionId}?runId=${runId}';
+      await h.waitText('Model response timed out', 12000);
+      await h.waitText('${retryableTask}', 12000);
+      const draft = 'Keep this unrelated composer draft during retry';
+      await h.setTextarea(draft);
+      const retry = document.querySelector('button[data-run-failure-action="retry"]');
+      if (!retry || retry.disabled || retry.textContent?.trim() !== 'Retry task') throw new Error('Retryable model failure did not expose one enabled Retry task action');
+      retry.click();
+      retry.click();
+      await h.waitText('Retrying…', 2000);
+      if (document.querySelector('textarea')?.value !== draft) throw new Error('Retry discarded or replaced the unrelated Composer draft');
+      const card = document.querySelector('[data-run-failure-category="timeout"][data-run-failure-retryable="true"]');
+      if (!card?.querySelector('button[data-run-failure-action="retry"]:disabled')) throw new Error('Retry action did not become synchronously unavailable while submitting');
+      return true;
+    `);
+    await captureHarnessArtifact(cdp, 'fe-run-14-retryable-model-recovery', '[data-run-failure-category="timeout"][data-run-failure-retryable="true"]');
+    const deadline = Date.now() + 3_000;
+    while (state.sessionRunRequests.length === requestsBefore && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+    const retryRequests = state.sessionRunRequests.slice(requestsBefore);
+    if (retryRequests.length !== 1) throw new Error(`One retry click sequence created ${retryRequests.length} Session Runs.`);
+    if (retryRequests[0]?.input?.task !== retryableTask) throw new Error(`Retry did not reuse the exact failed task. request=${JSON.stringify(retryRequests[0]).slice(0, 800)}`);
+    await new Promise((resolve) => setTimeout(resolve, 1_650));
+    await call(`
+      if (document.querySelector('textarea')?.value !== 'Keep this unrelated composer draft during retry') throw new Error('Completed retry changed the unrelated Composer draft');
+      return true;
+    `);
+    state.retryConfirmationListRequests = state.confirmationListRequests - confirmationRequestsBefore;
+    if (state.retryConfirmationListRequests > 2) {
+      throw new Error(`Retry caused confirmation refresh fanout. requests=${state.retryConfirmationListRequests}`);
+    }
+  });
 }
 
 async function main() {
@@ -1584,7 +1699,7 @@ async function main() {
     if (state.decisionAttempts !== 2 || state.decisions.length !== 1) {
       throw new Error(`Expected one deduplicated failed attempt followed by one successful retry. attempts=${state.decisionAttempts} decisions=${state.decisions.length}`);
     }
-    const successfulRunRequests = state.sessionRunRequests.filter((request) => request?.input?.task !== 'Trigger a transparent run setup failure');
+    const successfulRunRequests = state.sessionRunRequests.filter((request) => request?.input?.task !== 'Trigger a transparent run setup failure' && request?.input?.task !== retryableTask);
     if (successfulRunRequests.length !== 1 || state.projectRunRequests.length !== 0) {
       throw new Error(`Expected one successful session-scoped run plus idempotent failure retries and no project-scoped runs. successfulSessionRuns=${successfulRunRequests.length} failedSessionRuns=${state.failedSessionRunRequests} projectRuns=${state.projectRunRequests.length}`);
     }
@@ -1610,7 +1725,8 @@ async function main() {
     // Includes one authoritative sync when the public timeline first changes
     // pending-confirmation state, plus the explicit drawer/change refreshes.
     const confirmationRefreshBudget = 19 + state.rendererReloads;
-    if (state.confirmationListRequests > confirmationRefreshBudget) throw new Error(`Expected replay-safe confirmation refresh coalescing. requests=${state.confirmationListRequests} reloads=${state.rendererReloads} budget=${confirmationRefreshBudget}`);
+    const baselineConfirmationListRequests = state.confirmationListRequests - state.retryConfirmationListRequests;
+    if (baselineConfirmationListRequests > confirmationRefreshBudget) throw new Error(`Expected replay-safe confirmation refresh coalescing. baselineRequests=${baselineConfirmationListRequests} retryRequests=${state.retryConfirmationListRequests} reloads=${state.rendererReloads} budget=${confirmationRefreshBudget}`);
     if (runRequest?.contextPatch?.fileReferences?.[0]?.path !== changedPath || runRequest.contextPatch.fileReferences[0].source !== 'waggle_desktop_project_files') {
       throw new Error(`Expected structured governed contextPatch file reference. request=${JSON.stringify(runRequest).slice(0, 1200)}`);
     }

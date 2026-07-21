@@ -13,7 +13,7 @@ import {
 } from '../../../src/features/runs/composer-file-references.ts';
 import { AssistantTextStreamBuffer, buildTimelineSegments } from '../../../src/features/runs/timeline-segments.ts';
 import { describeComposerSendError, describeLiveRunError } from '../../../src/features/runs/run-error-view-model.ts';
-import { describeRunFailureRecovery, formatRunFailureTechnicalDetails } from '../../../src/features/runs/run-failure-recovery.ts';
+import { describeRunFailureRecovery, formatRunFailureTechnicalDetails, retryTaskForFailure } from '../../../src/features/runs/run-failure-recovery.ts';
 import { createComposerRunOptions } from '../../../src/features/runs/composer-run-request.ts';
 import { deriveRunLoopSummary, hasAssistantMessageEvents, taskStatusLabel } from '../../../src/features/runs/run-view-model.ts';
 import { readProjectFile } from '../helpers/project.ts';
@@ -1327,6 +1327,15 @@ const verifyRunFailureKeepsPublicDetailSmoke = () => {
   }));
   assert.match(retryableHtml, /data-run-failure-action="retry"/);
   assert.match(retryableHtml, /Retry task/);
+
+  const retryTask = 'Retry this exact timeout task';
+  const retryTimeline = buildTimelineSegments([{
+    kind: 'run_event', id: 'event_timeout_started', runId: 'run_timeout', sequence: 1, type: 'run.started', timestamp: '2026-07-22T00:00:00.000Z', visibility: 'product', payload: { input: { task: retryTask } },
+  }, {
+    kind: 'run_event', id: 'event_timeout_failed', runId: 'run_timeout', sequence: 2, type: 'run.failed', timestamp: '2026-07-22T00:00:01.000Z', visibility: 'product', payload: { code: 'model_provider_timeout', category: 'timeout', message: 'The model provider timed out.', retryable: true },
+  }] as unknown as RunViewState['events'], [], false, false);
+  assert.equal(retryTaskForFailure(retryTimeline, 'run_timeout'), retryTask);
+  assert.equal(retryTaskForFailure(retryTimeline, 'run_other'), undefined);
 };
 
 const verifyDurableAssistantFallbackSmoke = () => {
@@ -1508,7 +1517,8 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /message\.runId === pendingRunId[\s\S]*runId: nextRunId\.runId, pending: false/);
   assert.match(runConsole, /filter\(\(message\) => message\.runId !== pendingRunId\)/);
   assert.match(runConsole, /setComposerText\(retryOfRunId \? draftBeforeRetry : task\)/);
-  assert.match(runConsole, /message\.role === 'user' && message\.runId === failedRunId/);
+  assert.match(chatStream, /retryTaskForFailure\(segments, segment\.runId\)/);
+  assert.match(runConsole, /projectedTask\?\.trim\(\)/);
   assert.match(runConsole, /submitTask\(originalTask, failedRunId\)/);
   assert.match(runConsole, /onRetryRun=\{retryFailedRun\}/);
   assert.match(runConsole, /\/settings\?focus=models/);

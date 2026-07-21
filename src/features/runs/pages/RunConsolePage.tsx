@@ -709,8 +709,8 @@ export function RunConsolePage() {
 
   const createFollowUpRun = async () => submitTask(composerText);
 
-  const retryFailedRun = async (failedRunId: string) => {
-    const originalTask = [...visibleMessages].reverse().find((message) => message.role === 'user' && message.runId === failedRunId)?.content.trim();
+  const retryFailedRun = async (failedRunId: string, projectedTask?: string) => {
+    const originalTask = projectedTask?.trim();
     if (!originalTask) {
       setRunActionError('The original task is unavailable for a safe retry. Copy or re-enter it in the composer.');
       focusWithPaintFallback(() => composerContainerRef.current?.querySelector('textarea'));

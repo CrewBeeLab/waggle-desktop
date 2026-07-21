@@ -1,4 +1,5 @@
 import type { ModelRuntimeFailureCategory } from '@crewbeelab/waggle-sdk/contracts';
+import type { TimelineSegment } from '@/features/runs/timeline-segments';
 
 export interface PublicRunFailure {
   code?: string;
@@ -93,3 +94,9 @@ export const formatRunFailureTechnicalDetails = (failure: PublicRunFailure) => [
   failure.providerCode ? `Provider code ${failure.providerCode}` : undefined,
   typeof failure.retryable === 'boolean' ? `Retryable ${failure.retryable ? 'yes' : 'no'}` : undefined,
 ].filter((value): value is string => Boolean(value));
+
+export const retryTaskForFailure = (segments: readonly TimelineSegment[], runId: string) => {
+  const segment = [...segments].reverse().find((item) => item.type === 'user_message' && item.runId === runId);
+  if (segment?.type !== 'user_message') return undefined;
+  return segment.text.trim() || undefined;
+};
