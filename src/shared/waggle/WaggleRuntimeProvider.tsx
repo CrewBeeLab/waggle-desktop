@@ -76,8 +76,7 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (serverMode !== 'live' || serverStatus !== 'connected') return undefined;
-    const capability = (bootstrap?.capabilities as Record<string, unknown> | undefined)?.activeTaskSnapshot;
-    if (capability !== true) {
+    if (bootstrap?.capabilities.activeTaskSnapshot !== true) {
       setActiveTaskSnapshotStatus('unsupported');
       return undefined;
     }

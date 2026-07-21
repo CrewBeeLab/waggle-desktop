@@ -24,6 +24,7 @@ import { extractLatestRunId } from '@/shared/waggle/runtime-projections';
 import { liveUpdatePresentation } from '@/shared/waggle/live-update-view-model';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 import { focusWithPaintFallback } from '@/shared/lib/focus';
+import { useComposerDraft } from '@/features/runs/use-composer-draft';
 
 const toClientRunEvent = (event: ParsedRunEvent): ClientRunEvent => {
   if ('raw' in event) return { kind: 'unknown', raw: event.raw };
@@ -85,6 +86,7 @@ export function RunConsolePage() {
   const reasoningEffort = useUIStore((state) => state.reasoningEffort);
   const modelProviders = useUIStore((state) => state.modelProviders);
   const setConnectProviderOpen = useUIStore((state) => state.setConnectProviderOpen);
+  const composerAuthority = useUIStore((state) => state.composerAuthority);
   const modelLabel = useSelectedModelLabel();
   const client = useWaggleRuntimeStore((state) => state.client);
   const server = useWaggleRuntimeStore((state) => state.server);
@@ -128,7 +130,18 @@ export function RunConsolePage() {
   activeSessionIdRef.current = sessionId;
   const [sessionMessages, setSessionMessages] = useState<ChatMessage[]>([]);
   const [optimisticMessages, setOptimisticMessages] = useState<ChatMessage[]>([]);
-  const [composerText, setComposerText] = useState('');
+  const composerDraftScope = useMemo(() => projectId && sessionId ? {
+    authority: composerAuthority,
+    projectId,
+    sessionId,
+  } : undefined, [composerAuthority, projectId, sessionId]);
+  const {
+    text: composerText,
+    setText: setComposerText,
+    clear: clearComposerDraft,
+    persistence: composerDraftPersistence,
+    maxLength: composerDraftMaxLength,
+  } = useComposerDraft(composerDraftScope);
   const [creatingRun, setCreatingRun] = useState(false);
   const [retryingRunId, setRetryingRunId] = useState<string | undefined>();
   const runCreationInFlightRef = useRef(false);
@@ -680,7 +693,6 @@ export function RunConsolePage() {
     const task = taskInput.trim();
     const draftBeforeRetry = composerText;
     const pendingRunId = `pending:${Date.now()}:${pendingSubmissionSequenceRef.current++}`;
-    if (!retryOfRunId) setComposerText('');
     setOptimisticMessages((current) => [...current, { role: 'user', content: task, runId: pendingRunId, pending: true }]);
     try {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
@@ -693,6 +705,7 @@ export function RunConsolePage() {
         task,
       }));
       setLocalRunId(nextRunId.runId);
+      if (!retryOfRunId) await clearComposerDraft();
       setOptimisticMessages((current) => current.map((message) => message.runId === pendingRunId
         ? { ...message, runId: nextRunId.runId, pending: false }
         : message));
@@ -905,6 +918,7 @@ export function RunConsolePage() {
           <WorkbenchComposerInput
             value={composerText}
             onValueChange={setComposerText}
+            maxLength={composerDraftMaxLength}
             onSubmit={() => void createFollowUpRun()}
             submitBlocked={runIsActive}
             projectId={projectId}
@@ -916,6 +930,11 @@ export function RunConsolePage() {
             {creatingRun ? <LoaderCircle size={14} className="animate-spin" /> : runIsActive ? <StopCircle size={14} /> : isOffline ? 'Connect' : <Send size={14} />}
           </button>
           <ComposerSelectors />
+          {composerText && composerDraftPersistence === 'unavailable' && (
+            <div role="status" data-composer-draft-storage="unavailable" className="border-t border-wg-danger/20 px-3 py-2 text-[11px] text-wg-danger">
+              Secure draft recovery is unavailable. Keep this window open until you send or copy the draft.
+            </div>
+          )}
         </div>
       </div>
     </div>

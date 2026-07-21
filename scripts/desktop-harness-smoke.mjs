@@ -87,6 +87,7 @@ const state = {
   retryConfirmationListRequests: 0,
   activeTaskSnapshotFlowConfirmationListRequests: 0,
   sessionPreferenceConfirmationListRequests: 0,
+  sessionDraftConfirmationListRequests: 0,
   rendererReloads: 0,
   toolPublicViewRequests: [],
   cancelRequests: 0,
@@ -1569,6 +1570,76 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       throw new Error(`Session preference switching caused confirmation refresh fanout. requests=${state.sessionPreferenceConfirmationListRequests}`);
     }
   });
+  await runUserFlowStep(['FE-SES-20', 'FE-SEC-10'], 'Recover encrypted drafts independently for each Session', async () => {
+    const confirmationRequestsBefore = state.confirmationListRequests;
+    const foregroundHref = await call(`return location.href;`);
+    const firstDraft = 'Draft A stays with the current approval Session';
+    const secondDraft = 'Draft B stays with the independent model Session';
+    await call(`
+      await h.setTextarea(${JSON.stringify('Draft A stays with the current approval Session')});
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      document.querySelector('button[data-session-id="${preferenceSessionId}"]')?.click();
+      const openDeadline = Date.now() + 8000;
+      while (Date.now() < openDeadline && !location.href.includes('/session/${preferenceSessionId}')) await new Promise((resolve) => setTimeout(resolve, 50));
+      const emptyDeadline = Date.now() + 5000;
+      while (Date.now() < emptyDeadline && document.querySelector('textarea')?.value !== '') await new Promise((resolve) => setTimeout(resolve, 50));
+      if (document.querySelector('textarea')?.value !== '') throw new Error('Session A draft leaked into Session B');
+      await h.setTextarea(${JSON.stringify('Draft B stays with the independent model Session')});
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      document.querySelector('button[data-session-id="${state.currentSessionId}"]')?.click();
+      const returnDeadline = Date.now() + 8000;
+      while (Date.now() < returnDeadline && !location.href.includes('/session/${state.currentSessionId}')) await new Promise((resolve) => setTimeout(resolve, 50));
+      const restoreDeadline = Date.now() + 5000;
+      while (Date.now() < restoreDeadline && document.querySelector('textarea')?.value !== ${JSON.stringify('Draft A stays with the current approval Session')}) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (document.querySelector('textarea')?.value !== ${JSON.stringify('Draft A stays with the current approval Session')}) throw new Error('Session A draft did not restore after switching back');
+      const rendererStorage = JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } });
+      if (rendererStorage.includes(${JSON.stringify('Draft A stays with the current approval Session')}) || rendererStorage.includes(${JSON.stringify('Draft B stays with the independent model Session')})) throw new Error('Raw Composer draft entered renderer storage in Electron');
+      return true;
+    `);
+    await captureHarnessArtifact(cdp, 'fe-ses-20-session-draft-recovery', 'textarea');
+    state.rendererReloads += 1;
+    await call(`
+      location.reload();
+      await h.waitText('Control Plane connected', 20000);
+      const restoreDeadline = Date.now() + 8000;
+      while (Date.now() < restoreDeadline && document.querySelector('textarea')?.value !== ${JSON.stringify('Draft A stays with the current approval Session')}) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (document.querySelector('textarea')?.value !== ${JSON.stringify('Draft A stays with the current approval Session')}) throw new Error('Session A draft did not survive a full renderer reload');
+      return true;
+    `);
+    const draftStore = JSON.parse(await readFile(path.join(userDataDir, 'composer-drafts.json'), 'utf8'));
+    const serializedDraftStore = JSON.stringify(draftStore);
+    if (draftStore.version !== 1 || !Array.isArray(draftStore.drafts) || draftStore.drafts.length < 2) throw new Error('Encrypted Composer draft store is missing bounded Session entries.');
+    if (draftStore.drafts.some((entry) => typeof entry.key !== 'string' || !/^[a-f0-9]{64}$/.test(entry.key) || typeof entry.encryptedText !== 'string' || !entry.encryptedText.startsWith('safe:'))) throw new Error('Composer draft store contains a non-encrypted or unhashed entry.');
+    for (const forbidden of [firstDraft, secondDraft, state.currentSessionId, preferenceSessionId, baseUrl]) {
+      if (serializedDraftStore.includes(forbidden)) throw new Error(`Composer draft store leaked raw scope or content: ${forbidden}`);
+    }
+    await call(`
+      location.href = ${JSON.stringify(foregroundHref)};
+      const foregroundDeadline = Date.now() + 8000;
+      while (Date.now() < foregroundDeadline && (!location.href.includes('/session/${state.currentSessionId}') || !document.querySelector('textarea'))) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!document.querySelector('textarea')) throw new Error('Original Session Composer was unavailable during draft cleanup');
+      await h.setTextarea('');
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      document.querySelector('button[data-session-id="${preferenceSessionId}"]')?.click();
+      const openDeadline = Date.now() + 8000;
+      while (Date.now() < openDeadline && !location.href.includes('/session/${preferenceSessionId}')) await new Promise((resolve) => setTimeout(resolve, 50));
+      const restoreDeadline = Date.now() + 5000;
+      while (Date.now() < restoreDeadline && document.querySelector('textarea')?.value !== ${JSON.stringify('Draft B stays with the independent model Session')}) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (document.querySelector('textarea')?.value !== ${JSON.stringify('Draft B stays with the independent model Session')}) throw new Error('Session B draft did not independently survive renderer reload');
+      await h.setTextarea('');
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      location.href = ${JSON.stringify(foregroundHref)};
+      const finalDeadline = Date.now() + 8000;
+      while (Date.now() < finalDeadline && location.href !== ${JSON.stringify(foregroundHref)}) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (location.href !== ${JSON.stringify(foregroundHref)}) throw new Error('Draft recovery test did not restore the exact foreground Run route');
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return true;
+    `);
+    state.sessionDraftConfirmationListRequests = state.confirmationListRequests - confirmationRequestsBefore;
+    if (state.sessionDraftConfirmationListRequests > 12) {
+      throw new Error(`Session draft switching caused confirmation refresh fanout. requests=${state.sessionDraftConfirmationListRequests}`);
+    }
+  });
   await runUserFlowStep(['FE-ATTN-01', 'FE-A11Y-01'], 'Recover and open background task outcomes from one attention queue', async () => {
     const confirmationRequestsBefore = state.confirmationListRequests;
     await call(`
@@ -2633,7 +2704,8 @@ async function main() {
       - state.notificationFlowConfirmationListRequests
       - state.crossProjectFlowConfirmationListRequests
       - state.activeTaskSnapshotFlowConfirmationListRequests
-      - state.sessionPreferenceConfirmationListRequests;
+      - state.sessionPreferenceConfirmationListRequests
+      - state.sessionDraftConfirmationListRequests;
     if (baselineConfirmationListRequests > confirmationRefreshBudget) throw new Error(`Expected replay-safe confirmation refresh coalescing. baselineRequests=${baselineConfirmationListRequests} retryRequests=${state.retryConfirmationListRequests} reloads=${state.rendererReloads} budget=${confirmationRefreshBudget}`);
     if (runRequest?.contextPatch?.fileReferences?.[0]?.path !== changedPath || runRequest.contextPatch.fileReferences[0].source !== 'waggle_desktop_project_files') {
       throw new Error(`Expected structured governed contextPatch file reference. request=${JSON.stringify(runRequest).slice(0, 1200)}`);

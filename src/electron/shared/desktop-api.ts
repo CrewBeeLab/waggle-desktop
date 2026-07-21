@@ -70,6 +70,19 @@ export interface DesktopExitRequest {
   activeTaskCount: number;
 }
 
+export interface ComposerDraftScope {
+  authority: string;
+  projectId: string;
+  sessionId: string;
+}
+
+export const maxComposerDraftLength = 100_000;
+
+export interface ComposerDraftLoadResult {
+  status: 'encrypted_device' | 'unavailable';
+  text?: string;
+}
+
 export interface WaggleDesktopAPI {
   app: {
     getInfo(): Promise<DesktopAppInfo>;
@@ -87,6 +100,11 @@ export interface WaggleDesktopAPI {
     get(profileId: string): Promise<string | undefined>;
     has(profileId: string): Promise<boolean>;
     clear(profileId: string): Promise<void>;
+  };
+  composerDrafts: {
+    load(scope: ComposerDraftScope): Promise<ComposerDraftLoadResult>;
+    save(scope: ComposerDraftScope, text: string): Promise<'encrypted_device' | 'unavailable'>;
+    clear(scope: ComposerDraftScope): Promise<'encrypted_device' | 'unavailable'>;
   };
   waggleConfig: {
     load(): Promise<WaggleModelConfigState>;

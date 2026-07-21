@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, LoaderCircle, MessageSquarePlus } from 'lucide-react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
@@ -9,6 +9,7 @@ import { createComposerRunOptions, resolveComposerModel } from '@/features/runs/
 import { describeComposerSendError, type RunErrorNotice } from '@/features/runs/run-error-view-model';
 import { latestSessionForProject } from '@/shared/waggle/runtime-projections';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
+import { useComposerDraft } from '@/features/runs/use-composer-draft';
 
 const quickPrompts = [
   'Explain this project and identify the key entry points.',
@@ -31,12 +32,12 @@ export function EmptyWorkbenchPage() {
   const setConnectProviderOpen = useUIStore((state) => state.setConnectProviderOpen);
   const setConnectControlPlaneOpen = useUIStore((state) => state.setConnectControlPlaneOpen);
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
+  const composerAuthority = useUIStore((state) => state.composerAuthority);
   const server = useWaggleRuntimeStore((state) => state.server);
   const projects = useWaggleRuntimeStore((state) => state.projects);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
   const createWorkbenchRun = useWaggleRuntimeStore((state) => state.createWorkbenchRun);
   const refreshProjectSessions = useWaggleRuntimeStore((state) => state.refreshProjectSessions);
-  const [text, setText] = useState('');
   const [creatingRun, setCreatingRun] = useState(false);
   const [error, setError] = useState<RunErrorNotice | string | null>(null);
   const composerContainerRef = useRef<HTMLDivElement>(null);
@@ -46,6 +47,18 @@ export function EmptyWorkbenchPage() {
   const routeRunId = new URLSearchParams(location.search).get('runId') ?? undefined;
   const draftMode = new URLSearchParams(location.search).get('draft') === '1';
   const sessionId = draftMode ? undefined : routeSessionId ?? (selectedObject.type === 'session' && selectedObject.projectId === projectId ? selectedObject.sessionId : undefined);
+  const composerDraftScope = useMemo(() => projectId ? {
+    authority: composerAuthority,
+    projectId,
+    sessionId: sessionId ?? '__new__',
+  } : undefined, [composerAuthority, projectId, sessionId]);
+  const {
+    text,
+    setText,
+    clear: clearComposerDraft,
+    persistence: composerDraftPersistence,
+    maxLength: composerDraftMaxLength,
+  } = useComposerDraft(composerDraftScope);
   const actorRef = sessions.find((session) => session.id === sessionId)?.actorRef ?? 'desktop:user';
   const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel, projectId, actorRef);
   const isOffline = server.mode !== 'live' || server.status !== 'connected';
@@ -137,6 +150,7 @@ export function EmptyWorkbenchPage() {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
       const runId = await createWorkbenchRun(projectId, createComposerRunOptions({ selectedAgent, selectedModel, currentProvider, reasoningEffort, sessionId, task: text }));
       const nextSessionId = runId.sessionId ?? sessionId ?? 'sdk';
+      await clearComposerDraft();
       setRunId(runId.runId);
       setSelectedObject({ type: 'run', projectId, sessionId: nextSessionId, runId: runId.runId });
       runNavigationCommittedRef.current = true;
@@ -164,6 +178,7 @@ export function EmptyWorkbenchPage() {
             <WorkbenchComposerInput
               value={text}
               onValueChange={setText}
+              maxLength={composerDraftMaxLength}
               onSubmit={() => void startTask()}
               projectId={projectId}
               aria-label="New task message"
@@ -176,6 +191,11 @@ export function EmptyWorkbenchPage() {
               {isOffline ? 'Connect' : creatingRun ? <LoaderCircle size={14} className="animate-spin" /> : <ArrowRight size={14} />}
             </button>
             <ComposerSelectors />
+            {text && composerDraftPersistence === 'unavailable' && (
+              <div role="status" data-composer-draft-storage="unavailable" className="border-t border-wg-danger/20 px-3 py-2 text-[11px] text-wg-danger">
+                Secure draft recovery is unavailable. Keep this window open until you send or copy the draft.
+              </div>
+            )}
           </div>
 
           {creatingRun && (

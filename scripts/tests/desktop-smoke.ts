@@ -13,6 +13,7 @@ import { verifyAttentionFeed } from './smoke/attention-feed.test.ts';
 import { verifyBackgroundSessionTracking } from './smoke/background-session-tracking.test.ts';
 import { verifyActiveTaskSnapshot } from './smoke/active-task-snapshot.test.ts';
 import { verifyComposerPreferences } from './smoke/composer-preferences.test.ts';
+import { verifyComposerDraftStorage } from './smoke/composer-drafts.test.ts';
 
 await verifyBuildAndPackagingSmoke();
 await verifyFrontendFeatureMatrix();
@@ -21,6 +22,7 @@ await verifyRunWatchRegistry();
 verifyBackgroundSessionTracking();
 await verifyActiveTaskSnapshot();
 verifyComposerPreferences();
+verifyComposerDraftStorage();
 await verifyTaskNotifications();
 await verifyActiveTaskExit();
 await verifyAttentionFeed();

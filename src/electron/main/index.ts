@@ -4,7 +4,8 @@ import path from 'node:path';
 import { ServerProfileStore } from './server-profile-store';
 import { WaggleModelConfigStore } from './waggle-model-config-store';
 import { ActiveTaskExitCoordinator } from './active-task-exit';
-import type { DesktopNotificationRequest, ServerProfile } from '../shared/desktop-api';
+import { ComposerDraftStore } from './composer-draft-store';
+import type { ComposerDraftScope, DesktopNotificationRequest, ServerProfile } from '../shared/desktop-api';
 import { normalizeAllowedExternalUrl } from '../../shared/security/external-url';
 
 // The workbench does not need GPU acceleration, and software rendering avoids
@@ -16,6 +17,7 @@ const profileStore = new ServerProfileStore();
 const waggleModelConfigStore = new WaggleModelConfigStore();
 const activeNotifications = new Map<string, Notification>();
 const activeTaskExit = new ActiveTaskExitCoordinator();
+const composerDraftStore = new ComposerDraftStore();
 let mainWindow: BrowserWindow | undefined;
 
 const boundedNotificationText = (value: unknown, maxLength: number) => {
@@ -134,6 +136,23 @@ function registerIpc() {
   ipcMain.handle('secureToken:get', (_event, profileId: string) => profileStore.getToken(profileId));
   ipcMain.handle('secureToken:has', (_event, profileId: string) => profileStore.hasToken(profileId));
   ipcMain.handle('secureToken:clear', (_event, profileId: string) => profileStore.clearToken(profileId));
+
+  ipcMain.handle('composerDrafts:load', async (event, scope: ComposerDraftScope) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('composer_draft_sender_not_allowed');
+    if (!composerDraftStore.isAvailable()) return { status: 'unavailable' as const };
+    return { status: 'encrypted_device' as const, text: await composerDraftStore.load(scope) };
+  });
+  ipcMain.handle('composerDrafts:save', async (event, scope: ComposerDraftScope, text: string) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('composer_draft_sender_not_allowed');
+    if (!composerDraftStore.isAvailable() && text) return 'unavailable' as const;
+    await composerDraftStore.save(scope, text);
+    return composerDraftStore.isAvailable() ? 'encrypted_device' as const : 'unavailable' as const;
+  });
+  ipcMain.handle('composerDrafts:clear', async (event, scope: ComposerDraftScope) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('composer_draft_sender_not_allowed');
+    await composerDraftStore.clear(scope);
+    return composerDraftStore.isAvailable() ? 'encrypted_device' as const : 'unavailable' as const;
+  });
 
   ipcMain.handle('waggleConfig:load', () => waggleModelConfigStore.load());
   ipcMain.handle('waggleConfig:saveModelProvider', (_event, request) => waggleModelConfigStore.saveModelProvider(request));

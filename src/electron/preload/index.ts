@@ -19,6 +19,11 @@ const desktopApi: WaggleDesktopAPI = {
     has: (profileId) => ipcRenderer.invoke('secureToken:has', profileId),
     clear: (profileId) => ipcRenderer.invoke('secureToken:clear', profileId),
   },
+  composerDrafts: {
+    load: (scope) => ipcRenderer.invoke('composerDrafts:load', scope),
+    save: (scope, text) => ipcRenderer.invoke('composerDrafts:save', scope, text),
+    clear: (scope) => ipcRenderer.invoke('composerDrafts:clear', scope),
+  },
   waggleConfig: {
     load: () => ipcRenderer.invoke('waggleConfig:load'),
     saveModelProvider: (request) => ipcRenderer.invoke('waggleConfig:saveModelProvider', request),

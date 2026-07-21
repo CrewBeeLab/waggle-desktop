@@ -160,3 +160,13 @@ For the full current frontend feature projection and test-design matrix, see [`f
 6. Configure a Device Provider from Settings. Verify it explicitly becomes the default for new Sessions and the current Session, but does not rewrite other existing Session preferences.
 7. Start with a fresh live Desktop that has a device Provider but no explicit model preference. Verify Control Plane Default remains selected and the first Run omits `modelRequest`.
 8. Switch to another Control Plane with colliding Project/Session IDs. Verify preferences from the first authority are not reused.
+
+## TC-13: Encrypted Independent Session Drafts
+**Goal:** Verify unfinished work survives navigation and reload without leaking draft content across Sessions or into plaintext Desktop storage.
+1. Open Session A, type an unsent draft, wait for the bounded save debounce, then open Session B.
+2. Verify Session B starts with its own draft state. Type a different message, switch back to A, and verify A restores exactly its original draft.
+3. Reload the production Renderer and revisit both Sessions. Verify each exact draft restores without changing model policy, Run route, approval state, or Attention read state.
+4. Inspect renderer `localStorage` and `sessionStorage`: neither contains either draft in Electron. Inspect `composer-drafts.json`: entries use 64-character SHA-256 scope keys and `safe:` ciphertext, contain no authority/Project/Session identifiers or raw text, and are capped at 100 entries.
+5. Submit a draft successfully. Verify only that Session's draft clears after Run creation is accepted. Inject a transient creation failure and verify the draft remains editable and recoverable.
+6. Clear Session B and reload. Verify B stays empty while A remains unaffected.
+7. Simulate unavailable OS encryption. Verify the Composer explicitly warns that secure recovery is unavailable and does not write a plaintext fallback file.
