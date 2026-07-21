@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { ServerProfileStore } from './server-profile-store';
 import { WaggleModelConfigStore } from './waggle-model-config-store';
-import type { ServerProfile } from '../shared/desktop-api';
+import type { DesktopNotificationRequest, ServerProfile } from '../shared/desktop-api';
 import { normalizeAllowedExternalUrl } from '../../shared/security/external-url';
 
 // The workbench does not need GPU acceleration, and software rendering avoids
@@ -13,9 +13,24 @@ app.disableHardwareAcceleration();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const profileStore = new ServerProfileStore();
 const waggleModelConfigStore = new WaggleModelConfigStore();
+const activeNotifications = new Map<string, Notification>();
+let mainWindow: BrowserWindow | undefined;
+
+const boundedNotificationText = (value: unknown, maxLength: number) => {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLength);
+};
+
+const normalizeNotificationRequest = (request: DesktopNotificationRequest): DesktopNotificationRequest => {
+  const id = boundedNotificationText(request?.id, 200);
+  const title = boundedNotificationText(request?.title, 80);
+  const body = boundedNotificationText(request?.body, 240);
+  if (!id || !title || !body) throw new Error('invalid_desktop_notification');
+  return { id, title, body, suppressWhenFocused: request?.suppressWhenFocused === true };
+};
 
 function createWindow() {
-  const mainWindow = new BrowserWindow({
+  mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
     minWidth: 1040,
@@ -60,6 +75,10 @@ function createWindow() {
 
   mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
     console.log(`[renderer:${level}] ${message} (${sourceId}:${line})`);
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = undefined;
   });
 
   if (process.env.ELECTRON_RENDERER_URL) {
@@ -129,14 +148,32 @@ function registerIpc() {
     return shell.openExternal(externalUrl);
   });
   ipcMain.handle('shell:openPath', (_event, targetPath: string) => shell.openPath(targetPath));
-  ipcMain.handle('notification:show', (_event, title: string, body?: string) => {
-    if (Notification.isSupported()) {
-      new Notification({ title, body }).show();
-    }
+  ipcMain.handle('notification:isSupported', () => Notification.isSupported());
+  ipcMain.handle('notification:show', (_event, unsafeRequest: DesktopNotificationRequest) => {
+    const request = normalizeNotificationRequest(unsafeRequest);
+    if (!Notification.isSupported()) return { status: 'unsupported' as const };
+    if (request.suppressWhenFocused && mainWindow?.isFocused()) return { status: 'suppressed_focused' as const };
+
+    activeNotifications.get(request.id)?.close();
+    const notification = new Notification({ title: request.title, body: request.body });
+    activeNotifications.set(request.id, notification);
+    notification.once('click', () => {
+      activeNotifications.delete(request.id);
+      if (mainWindow?.isMinimized()) mainWindow.restore();
+      mainWindow?.show();
+      mainWindow?.focus();
+      mainWindow?.webContents.send('notification:activate', request.id);
+    });
+    notification.once('close', () => {
+      if (activeNotifications.get(request.id) === notification) activeNotifications.delete(request.id);
+    });
+    notification.show();
+    return { status: 'shown' as const };
   });
 }
 
 app.whenReady().then(() => {
+  app.setAppUserModelId('ai.waggle.desktop');
   registerIpc();
   createWindow();
 

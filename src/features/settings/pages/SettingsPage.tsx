@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Code2, Cpu, KeyRound, Plus, RefreshCw, Server, ShieldCheck, TriangleAlert, Wrench } from 'lucide-react';
+import { Bell, CheckCircle2, Code2, Cpu, KeyRound, Plus, RefreshCw, Server, ShieldCheck, TriangleAlert, Wrench } from 'lucide-react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
 import { ModelSelectorPopover, useSelectedModelLabel } from '@/features/models/components/ModelProviderControls';
@@ -8,6 +8,7 @@ import {
   ServerModelConnectionDialog,
   type ServerModelConnectionDialogTarget,
 } from '@/features/models/components/ServerModelConnectionDialog';
+import { persistTaskNotificationPreferences, readTaskNotificationPreferences, type TaskNotificationMode } from '@/features/notifications/task-notifications';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 interface DesktopDiagnosticsView {
@@ -47,10 +48,24 @@ export function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [clearingToken, setClearingToken] = useState(false);
   const [hasStoredToken, setHasStoredToken] = useState(false);
+  const [notificationSupported, setNotificationSupported] = useState<boolean | null>(null);
+  const [taskNotificationPreferences, setTaskNotificationPreferences] = useState(readTaskNotificationPreferences);
   const [message, setMessage] = useState<string | null>(null);
   const [serverConnectionTarget, setServerConnectionTarget] = useState<ServerModelConnectionDialogTarget | null>(null);
   const [serverConnectionMutationId, setServerConnectionMutationId] = useState<string | null>(null);
   const [serverConnectionMessage, setServerConnectionMessage] = useState<string | null>(null);
+
+  const setTaskNotificationMode = (mode: TaskNotificationMode) => {
+    const preferences = { ...taskNotificationPreferences, mode };
+    persistTaskNotificationPreferences(preferences);
+    setTaskNotificationPreferences(preferences);
+  };
+
+  const setTaskNotificationShowNames = (showNames: boolean) => {
+    const preferences = { ...taskNotificationPreferences, showNames };
+    persistTaskNotificationPreferences(preferences);
+    setTaskNotificationPreferences(preferences);
+  };
 
   useEffect(() => {
     setServerUrlDraft(server.url);
@@ -81,15 +96,17 @@ export function SettingsPage() {
     const loadDesktopState = async () => {
       if (!window.waggleDesktop) return;
 
-      const [desktopDiagnostics, activeProfile] = await Promise.all([
+      const [desktopDiagnostics, activeProfile, supportsNotifications] = await Promise.all([
         window.waggleDesktop.app.getDiagnostics(),
         window.waggleDesktop.serverProfiles.getActive(),
+        window.waggleDesktop.notification.isSupported(),
       ]);
       const storedToken = activeProfile ? await window.waggleDesktop.secureToken.has(activeProfile.id) : false;
 
       if (!cancelled) {
         setDiagnostics(desktopDiagnostics);
         setHasStoredToken(storedToken);
+        setNotificationSupported(supportsNotifications);
       }
     };
 
@@ -231,6 +248,51 @@ export function SettingsPage() {
             <button type="button" onClick={() => setEventPreference('auto')} aria-pressed={eventPreference === 'auto'} title="Prefer live streaming and recover automatically" className={eventPreference === 'auto' ? 'rounded px-3 py-1.5 text-xs font-medium text-wg-text-primary bg-wg-bg-elevated' : 'rounded px-3 py-1.5 text-xs text-wg-text-muted hover:text-wg-text-primary'}>Automatic</button>
             <button type="button" onClick={() => setEventPreference('polling')} aria-pressed={eventPreference === 'polling'} title="Use periodic updates for restrictive networks" className={eventPreference === 'polling' ? 'rounded px-3 py-1.5 text-xs font-medium text-wg-text-primary bg-wg-bg-elevated' : 'rounded px-3 py-1.5 text-xs text-wg-text-muted hover:text-wg-text-primary'}>Polling only</button>
           </div>
+        </section>
+
+        <section className="border-b border-wg-border-subtle py-6" aria-labelledby="settings-task-notifications-title" data-task-notification-settings>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="max-w-xl">
+              <h2 id="settings-task-notifications-title" className="flex items-center gap-2 text-sm font-medium text-wg-text-primary"><Bell size={15} /> Task notifications</h2>
+              <p className="mt-1 text-xs leading-relaxed text-wg-text-muted">Get a desktop alert when a background task needs approval, completes, fails, stops, or times out.</p>
+            </div>
+            <div className="inline-flex rounded-md border border-wg-border-default bg-wg-bg-surface p-0.5" role="group" aria-label="Task notification delivery">
+              {([
+                ['off', 'Off'],
+                ['background', 'When unfocused'],
+                ['always', 'Always'],
+              ] as const).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setTaskNotificationMode(mode)}
+                  aria-pressed={taskNotificationPreferences.mode === mode}
+                  disabled={notificationSupported !== true}
+                  className={taskNotificationPreferences.mode === mode ? 'rounded bg-wg-bg-elevated px-3 py-1.5 text-xs font-medium text-wg-text-primary' : 'rounded px-3 py-1.5 text-xs text-wg-text-muted hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50'}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-md border border-wg-border-subtle bg-wg-bg-surface/50 px-3 py-3">
+            <div>
+              <div className="text-xs font-medium text-wg-text-secondary">Show task names</div>
+              <p className="mt-0.5 text-[11px] text-wg-text-muted">Off by default because task names may contain private project details.</p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="Show task names in notifications"
+              aria-checked={taskNotificationPreferences.showNames}
+              disabled={taskNotificationPreferences.mode === 'off' || notificationSupported !== true}
+              onClick={() => setTaskNotificationShowNames(!taskNotificationPreferences.showNames)}
+              className={taskNotificationPreferences.showNames ? 'relative h-6 w-11 shrink-0 rounded-full border border-wg-honey bg-wg-honey/25 transition-colors disabled:cursor-not-allowed disabled:opacity-50' : 'relative h-6 w-11 shrink-0 rounded-full border border-wg-border-default bg-wg-bg-surface transition-colors disabled:cursor-not-allowed disabled:opacity-50'}
+            >
+              <span className={taskNotificationPreferences.showNames ? 'absolute left-[22px] top-[3px] h-4 w-4 rounded-full bg-wg-honey transition-[left]' : 'absolute left-[3px] top-[3px] h-4 w-4 rounded-full bg-wg-text-muted transition-[left]'} />
+            </button>
+          </div>
+          {(!window.waggleDesktop || notificationSupported === false) && <p role="status" className="mt-3 text-xs text-wg-text-muted">Desktop notifications are not available on this system.</p>}
         </section>
 
         <section className="border-b border-wg-border-subtle py-6" aria-labelledby="settings-models-title">

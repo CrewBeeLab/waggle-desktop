@@ -55,6 +55,17 @@ export interface SaveWaggleModelProviderRequest {
   setDefault?: boolean;
 }
 
+export interface DesktopNotificationRequest {
+  id: string;
+  title: string;
+  body: string;
+  suppressWhenFocused: boolean;
+}
+
+export interface DesktopNotificationResult {
+  status: 'shown' | 'suppressed_focused' | 'unsupported';
+}
+
 export interface WaggleDesktopAPI {
   app: {
     getInfo(): Promise<DesktopAppInfo>;
@@ -87,6 +98,8 @@ export interface WaggleDesktopAPI {
     openPath(path: string): Promise<void>;
   };
   notification: {
-    show(title: string, body?: string): Promise<void>;
+    isSupported(): Promise<boolean>;
+    show(request: DesktopNotificationRequest): Promise<DesktopNotificationResult>;
+    onActivate(listener: (notificationId: string) => void): () => void;
   };
 }

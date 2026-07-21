@@ -58,6 +58,7 @@ const state = {
   failedDiffFileRequests: 0,
   confirmationListRequests: 0,
   attentionFlowConfirmationListRequests: 0,
+  notificationFlowConfirmationListRequests: 0,
   retryConfirmationListRequests: 0,
   rendererReloads: 0,
   toolPublicViewRequests: [],
@@ -1164,6 +1165,46 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     await call(`const text = h.textOf(); const phrase = 'I will inspect the project and use the governed workspace tools'; const count = text.split(phrase).length - 1; if (count !== 1) throw new Error('Assistant streaming text repeated full partial content: ' + count + ' -- ' + text.slice(0, 2000)); return true;`);
     await call(`for (let i = 0; i < 12; i += 1) { const text = h.textOf(); if (text.includes('Composing')) throw new Error('Synthetic Composing bubble appeared in conversation: ' + text.slice(0, 2000)); const thinkingIndex = text.indexOf('Thinking'); const answerIndex = text.indexOf('I will inspect the project'); if (thinkingIndex >= 0 && answerIndex >= 0 && thinkingIndex > answerIndex) throw new Error('Thinking appeared after assistant answer: ' + text.slice(0, 2000)); await new Promise((resolve) => setTimeout(resolve, 100)); } return true;`);
   });
+  await runUserFlowStep(['FE-NOTIFY-01', 'FE-A11Y-01', 'FE-SEC-10'], 'Configure private desktop task notifications without losing the active task', async () => {
+    const confirmationRequestsBefore = state.confirmationListRequests;
+    await call(`
+      const currentHref = location.href;
+      const supported = await window.waggleDesktop?.notification.isSupported();
+      if (supported !== true) throw new Error('Harness platform does not support production desktop notifications');
+      location.hash = '#/settings';
+      await h.waitText('Task notifications', 12000);
+      const section = document.querySelector('[data-task-notification-settings]');
+      const delivery = section?.querySelector('[role="group"][aria-label="Task notification delivery"]');
+      const always = Array.from(delivery?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Always');
+      const names = section?.querySelector('[role="switch"][aria-label="Show task names in notifications"]');
+      if (!section || !always || !names || names.getAttribute('aria-checked') !== 'false') throw new Error('Privacy-safe notification controls are unavailable: ' + section?.textContent);
+      const supportDeadline = Date.now() + 5000;
+      while (Date.now() < supportDeadline && always.disabled) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (always.disabled) throw new Error('Notification controls did not become operable after capability detection');
+      always.click();
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      if (always.getAttribute('aria-pressed') !== 'true' || names.getAttribute('aria-checked') !== 'false') throw new Error('Always delivery did not preserve generic notification privacy');
+      const stored = JSON.parse(localStorage.getItem('waggle.desktop.taskNotifications') ?? '{}');
+      if (stored.mode !== 'always' || stored.showNames !== false) throw new Error('Notification preference did not persist without task content: ' + JSON.stringify(stored));
+      window.__waggleHarnessTaskHref = currentHref;
+      return true;
+    `);
+    await captureHarnessArtifact(cdp, 'fe-notify-01-task-notification-settings', '[data-task-notification-settings]');
+    await call(`
+      const currentHref = window.__waggleHarnessTaskHref;
+      history.back();
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline && location.href !== currentHref) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (location.href !== currentHref || !document.querySelector('textarea')) throw new Error('Returning from notification settings did not restore the exact active task: ' + location.href);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      delete window.__waggleHarnessTaskHref;
+      return true;
+    `);
+    state.notificationFlowConfirmationListRequests = state.confirmationListRequests - confirmationRequestsBefore;
+    if (state.notificationFlowConfirmationListRequests > 6) {
+      throw new Error(`Notification settings route caused confirmation refresh fanout. requests=${state.notificationFlowConfirmationListRequests}`);
+    }
+  });
   await runUserFlowStep(['FE-SES-15'], 'Keep a second Session Run live without leaving the current task', async () => {
     state.backgroundCompletionDelayMs = 15_000;
     state.backgroundRunCompleted = false;
@@ -1197,6 +1238,16 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       const deadline = Date.now() + 12000;
       while (Date.now() < deadline && background?.dataset.sessionStatusLabel !== 'Done') await new Promise((resolve) => setTimeout(resolve, 80));
       if (background?.dataset.sessionStatusLabel !== 'Done') throw new Error('Background Session did not converge from its own Run stream: ' + JSON.stringify(background?.dataset));
+      const notificationDeadline = Date.now() + 3000;
+      const notificationId = '${backgroundRunId}:completed';
+      let sent = [];
+      while (Date.now() < notificationDeadline) {
+        sent = JSON.parse(localStorage.getItem('waggle.desktop.taskNotificationSent') ?? '[]');
+        if (sent.includes(notificationId)) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!sent.includes(notificationId)) throw new Error('Background completion did not reach the production desktop notification bridge: ' + JSON.stringify(sent));
+      if ((localStorage.getItem('waggle.desktop.taskNotificationSent') ?? '').includes('Background harness task')) throw new Error('Generic desktop notification persistence leaked a task name');
       return true;
     `);
     state.backgroundCompletionDelayMs = 700;
@@ -2123,7 +2174,8 @@ async function main() {
     const confirmationRefreshBudget = 20 + state.rendererReloads;
     const baselineConfirmationListRequests = state.confirmationListRequests
       - state.retryConfirmationListRequests
-      - state.attentionFlowConfirmationListRequests;
+      - state.attentionFlowConfirmationListRequests
+      - state.notificationFlowConfirmationListRequests;
     if (baselineConfirmationListRequests > confirmationRefreshBudget) throw new Error(`Expected replay-safe confirmation refresh coalescing. baselineRequests=${baselineConfirmationListRequests} retryRequests=${state.retryConfirmationListRequests} reloads=${state.rendererReloads} budget=${confirmationRefreshBudget}`);
     if (runRequest?.contextPatch?.fileReferences?.[0]?.path !== changedPath || runRequest.contextPatch.fileReferences[0].source !== 'waggle_desktop_project_files') {
       throw new Error(`Expected structured governed contextPatch file reference. request=${JSON.stringify(runRequest).slice(0, 1200)}`);

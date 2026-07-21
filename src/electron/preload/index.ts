@@ -33,7 +33,13 @@ const desktopApi: WaggleDesktopAPI = {
     openPath: (targetPath) => ipcRenderer.invoke('shell:openPath', targetPath),
   },
   notification: {
-    show: (title, body) => ipcRenderer.invoke('notification:show', title, body),
+    isSupported: () => ipcRenderer.invoke('notification:isSupported'),
+    show: (request) => ipcRenderer.invoke('notification:show', request),
+    onActivate: (listener) => {
+      const handleActivation = (_event: Electron.IpcRendererEvent, notificationId: string) => listener(notificationId);
+      ipcRenderer.on('notification:activate', handleActivation);
+      return () => ipcRenderer.removeListener('notification:activate', handleActivation);
+    },
   },
 };
 

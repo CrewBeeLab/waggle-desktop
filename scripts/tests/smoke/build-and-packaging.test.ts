@@ -46,6 +46,9 @@ export const verifyBuildAndPackagingSmoke = async () => {
   const uiCaseRunner = await readProjectFile('.codex/skills/frontend-ui-interaction-testing/scripts/run-ui-cases.mjs');
   const uiProjectInitializer = await readProjectFile('.codex/skills/frontend-ui-interaction-testing/scripts/init-ui-test-project.mjs');
   const uiCases = await readProjectFile('tests/ui/waggle-desktop.cases.json');
+  const electronMain = await readProjectFile('src/electron/main/index.ts');
+  const electronPreload = await readProjectFile('src/electron/preload/index.ts');
+  const desktopApi = await readProjectFile('src/electron/shared/desktop-api.ts');
   assert.match(desktopBuildScript, /release\/local\/\$Channel/);
   assert.match(desktopBuildScript, /ai\.waggle\.desktop\.development/);
   assert.match(desktopBuildScript, /Waggle Desktop Development/);
@@ -107,6 +110,18 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(uiCases, /"FE-A11Y-07"/);
   assert.match(uiCases, /"FE-SES-03"/);
   assert.match(uiCases, /"FE-SES-04"/);
+  assert.match(desktopApi, /suppressWhenFocused: boolean/);
+  assert.match(desktopApi, /isSupported\(\): Promise<boolean>/);
+  assert.match(desktopApi, /onActivate\(listener:/);
+  assert.match(electronMain, /Notification\.isSupported\(\)/);
+  assert.match(electronMain, /mainWindow\?\.isFocused\(\)/);
+  assert.match(electronMain, /activeNotifications\.get\(request\.id\)\?\.close\(\)/);
+  assert.match(electronMain, /notification\.once\('click'/);
+  assert.match(electronMain, /webContents\.send\('notification:activate', request\.id\)/);
+  assert.match(electronMain, /app\.setAppUserModelId\('ai\.waggle\.desktop'\)/);
+  assert.doesNotMatch(electronMain, /console\.(?:log|info|warn).*request\.(?:body|id)/);
+  assert.match(electronPreload, /ipcRenderer\.on\('notification:activate'/);
+  assert.match(electronPreload, /removeListener\('notification:activate'/);
 
   const ciWorkflow = await readProjectFile('.github/workflows/ci.yml');
   const developmentWorkflow = await readProjectFile('.github/workflows/package-development.yml');
