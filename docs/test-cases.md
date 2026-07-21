@@ -116,3 +116,12 @@ For the full current frontend feature projection and test-design matrix, see [`f
 4. Complete Run B. Verify Session B changes from Running to Done without navigating away from Session A or moving Composer focus.
 5. Cancel Run A. Verify Session A changes to Stopped and Session B remains Done.
 6. Switch between both Sessions and confirm each Timeline replays only its own events with no duplicated text, confirmations, tool state, or transport warning.
+
+## TC-09: Incremental Resource Cost of a Second Active Run
+**Goal:** Verify background observation has a bounded marginal cost and does not retain unbounded state while events are idle.
+1. Build and run the production Electron Harness with one foreground Session Run active.
+2. Force renderer garbage collection, then record full Electron process-tree working set/private memory and renderer JS heap as the one-watcher baseline.
+3. Add a second active Session and keep its public SSE stream open for 15 seconds without changing the foreground route.
+4. After the watcher is connected, collect the same resources and verify incremental working set is at most 32 MB, private memory at most 24 MB, and renderer heap at most 2 MB.
+5. Keep both watchers active for another 8 seconds, collect again, and verify further working/private growth is at most 12 MB and renderer heap growth at most 4 MB.
+6. Inspect `.local/desktop-run-watch-performance-artifacts/latest.json`; it must contain only platform, watcher counts, durations, budgets, aggregate samples/deltas, and pass/fail state. The Harness must reject any known Project/Session/Run ID, path, prompt, or Token in the serialized report.

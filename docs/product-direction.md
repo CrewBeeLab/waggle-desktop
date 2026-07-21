@@ -166,7 +166,7 @@ Waggle Desktop 应让用户始终能回答六个问题：
 
 | 已有基础 | 对后续方向的价值 | 当前缺口 |
 | --- | --- | --- |
-| Electron + React 统一桌面渲染 | 跨平台一致性已经成立；生产门禁已覆盖冷启动、Session 恢复、进程树内存和 renderer heap | 尚缺每个 active Run 的增量内存和长时运行预算 |
+| Electron + React 统一桌面渲染 | 跨平台一致性已经成立；生产门禁已覆盖冷启动、Session 恢复、进程树内存、renderer heap 和第二个 active Run 的 watcher 边际成本 | 尚缺多小时、更高并发数和不同事件速率的长时运行预算 |
 | Renderer → SDK HTTP/SSE 边界 | 已具备瘦客户端和远程 Control Plane 基础 | 需要更完整的 capability/version 合同 |
 | Session-first 路由和持久消息 | 已有长期任务的正确主对象；同一 Project 内多个 active Run 已按 `runId` 独立观察并投影 Session 摘要 | Timeline、确认详情和未读注意力仍主要围绕当前 Session；跨 Project 恢复尚未闭环 |
 | SSE + 有序 polling fallback | 已有断线恢复基础 | 需要跨客户端 lease、通知和 resume 语义的产品化证明 |
@@ -257,7 +257,7 @@ Waggle Desktop 应让用户始终能回答六个问题：
 
 退出条件：当前单 Session 路径无回归；同一进程可在测试中独立维护至少两个 Run 的有序事件和取消状态；诊断可解释服务与客户端版本兼容性。
 
-当前证据（2026-07-22）：`BackgroundRunWatchRegistry` 已消除 transport 的全局 last-writer-wins 状态；行为测试同时维护两个 Run 的独立 cursor/terminal/cancel 状态，生产 Electron Harness 证明后台 Session 通过自己的公开事件流收敛到 Done 且不抢前台路由或焦点。诊断导出包含按 Run 分组的 transport 状态；冷启动/恢复/内存门禁已建立。Phase 0 尚未完整退出：每 active Run 增量内存、长时运行、隐私聚合事件以及 sidecar/orchestration/artifact ADR 仍需交付。
+当前证据（2026-07-22）：`BackgroundRunWatchRegistry` 已消除 transport 的全局 last-writer-wins 状态；行为测试同时维护两个 Run 的独立 cursor/terminal/cancel 状态，生产 Electron Harness 证明后台 Session 通过自己的公开事件流收敛到 Done 且不抢前台路由或焦点。诊断导出包含按 Run 分组的 transport 状态；冷启动/恢复/总内存门禁以及第二个 active Run 的 15 秒边际资源预算已建立。Phase 0 尚未完整退出：多小时/更高基数长时运行、隐私聚合事件以及 sidecar/orchestration/artifact ADR 仍需交付。
 
 ### Phase 1：多任务工作台
 

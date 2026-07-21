@@ -50,6 +50,7 @@ const state = {
   eventRequests: [],
   backgroundEventRequests: [],
   backgroundRunCompleted: false,
+  backgroundCompletionDelayMs: 700,
   eventReplayAttempts: 0,
   diffSummaryRequests: 0,
   diffFileRequests: [],
@@ -749,7 +750,7 @@ function createMockControlPlane() {
           connection: 'keep-alive',
           'content-type': 'text/event-stream; charset=utf-8',
         });
-        await new Promise((resolve) => setTimeout(resolve, 700));
+        await new Promise((resolve) => setTimeout(resolve, state.backgroundCompletionDelayMs));
         state.backgroundRunCompleted = true;
         state.sessions = state.sessions.map((session) => session.sessionId === backgroundSessionId ? backgroundSessionView() : session);
         const completed = backgroundRunEvents().at(-1);
@@ -1105,7 +1106,7 @@ async function runUserFlowStep(ids, name, action) {
   await action();
 }
 
-async function driveHarness(cdp, configHome, dataHome, userDataDir) {
+async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid) {
   await cdp.send('Runtime.enable');
   await cdp.send('Page.enable');
 
@@ -1163,7 +1164,9 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir) {
     await call(`for (let i = 0; i < 12; i += 1) { const text = h.textOf(); if (text.includes('Composing')) throw new Error('Synthetic Composing bubble appeared in conversation: ' + text.slice(0, 2000)); const thinkingIndex = text.indexOf('Thinking'); const answerIndex = text.indexOf('I will inspect the project'); if (thinkingIndex >= 0 && answerIndex >= 0 && thinkingIndex > answerIndex) throw new Error('Thinking appeared after assistant answer: ' + text.slice(0, 2000)); await new Promise((resolve) => setTimeout(resolve, 100)); } return true;`);
   });
   await runUserFlowStep(['FE-SES-15'], 'Keep a second Session Run live without leaving the current task', async () => {
+    state.backgroundCompletionDelayMs = 15_000;
     state.backgroundRunCompleted = false;
+    const baselineResources = await runWatchResourceSample(cdp, electronPid);
     state.sessions = [...state.sessions.filter((session) => session.sessionId !== backgroundSessionId), backgroundSessionView()];
     await call(`
       const currentHref = location.href;
@@ -1171,17 +1174,31 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir) {
       const backgroundSelector = 'button[data-session-id="${backgroundSessionId}"]';
       await h.waitSelector(backgroundSelector, 12000);
       const background = document.querySelector(backgroundSelector);
-      if (!['Working', 'Done'].includes(background?.dataset.sessionStatusLabel ?? '')) throw new Error('Background Session did not expose an independent active or terminal state: ' + JSON.stringify(background?.dataset));
-      const deadline = Date.now() + 12000;
-      while (Date.now() < deadline && background?.dataset.sessionStatusLabel !== 'Done') await new Promise((resolve) => setTimeout(resolve, 80));
-      if (background?.dataset.sessionStatusLabel !== 'Done') throw new Error('Background Session did not converge from its own Run stream: ' + JSON.stringify(background?.dataset));
+      if (background?.dataset.sessionStatusLabel !== 'Working') throw new Error('Background Session did not remain active for resource sampling: ' + JSON.stringify(background?.dataset));
       const selected = document.querySelector('[aria-current="page"]');
       if (!selected || selected.dataset.sessionId === '${backgroundSessionId}' || location.href !== currentHref) throw new Error('Background completion stole foreground Session focus: ' + JSON.stringify({ selected: selected?.dataset.sessionId, href: location.href, currentHref }));
       return true;
     `);
+    const streamDeadline = Date.now() + 5_000;
+    while (Date.now() < streamDeadline && !state.backgroundEventRequests.some((entry) => entry.pathname.includes('events:stream') || entry.pathname.includes('events/stream'))) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     if (!state.backgroundEventRequests.some((entry) => entry.pathname.includes('events:stream') || entry.pathname.includes('events/stream'))) {
       throw new Error(`Background Run never opened its independent event stream: ${JSON.stringify(state.backgroundEventRequests)}`);
     }
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    const concurrentResources = await runWatchResourceSample(cdp, electronPid);
+    await new Promise((resolve) => setTimeout(resolve, 8_000));
+    const steadyResources = await runWatchResourceSample(cdp, electronPid);
+    await writeRunWatchPerformanceReport({ baseline: baselineResources, concurrent: concurrentResources, steady: steadyResources });
+    await call(`
+      const background = document.querySelector('button[data-session-id="${backgroundSessionId}"]');
+      const deadline = Date.now() + 12000;
+      while (Date.now() < deadline && background?.dataset.sessionStatusLabel !== 'Done') await new Promise((resolve) => setTimeout(resolve, 80));
+      if (background?.dataset.sessionStatusLabel !== 'Done') throw new Error('Background Session did not converge from its own Run stream: ' + JSON.stringify(background?.dataset));
+      return true;
+    `);
+    state.backgroundCompletionDelayMs = 700;
     await captureHarnessArtifact(
       cdp,
       'fe-ses-15-background-run-complete',
@@ -1841,6 +1858,125 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir) {
   });
 }
 
+const runWatchPerformanceBudgets = {
+  secondWatcherWorkingSetMb: 32,
+  secondWatcherPrivateMemoryMb: 24,
+  secondWatcherRendererHeapMb: 2,
+  steadyWorkingSetGrowthMb: 12,
+  steadyPrivateMemoryGrowthMb: 12,
+  steadyRendererHeapGrowthMb: 4,
+};
+
+const roundMetric = (value) => Number(value.toFixed(1));
+
+async function electronProcessMemory(rootPid) {
+  if (process.platform !== 'win32') return undefined;
+  const command = [
+    '$items = Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize,PrivatePageCount',
+    '$items | ConvertTo-Json -Compress',
+  ].join('; ');
+  const output = await new Promise((resolve, reject) => {
+    const child = spawn('powershell.exe', ['-NoProfile', '-Command', command], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.once('error', reject);
+    child.once('exit', (code) => code === 0 ? resolve(stdout) : reject(new Error(`Unable to read Electron process memory: ${stderr.trim()}`)));
+  });
+  const parsed = JSON.parse(output);
+  const all = Array.isArray(parsed) ? parsed : [parsed];
+  const included = new Set([rootPid]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const item of all) {
+      if (included.has(Number(item.ParentProcessId)) && !included.has(Number(item.ProcessId))) {
+        included.add(Number(item.ProcessId));
+        changed = true;
+      }
+    }
+  }
+  const tree = all.filter((item) => included.has(Number(item.ProcessId)));
+  return {
+    processCount: tree.length,
+    workingSetMb: roundMetric(tree.reduce((total, item) => total + Number(item.WorkingSetSize ?? 0), 0) / 1024 / 1024),
+    privateMemoryMb: roundMetric(tree.reduce((total, item) => total + Number(item.PrivatePageCount ?? 0), 0) / 1024 / 1024),
+  };
+}
+
+async function rendererHeapMb(cdp) {
+  await cdp.send('HeapProfiler.collectGarbage');
+  await cdp.send('Performance.enable');
+  const response = await cdp.send('Performance.getMetrics');
+  const metrics = new Map(response.metrics.map((metric) => [metric.name, metric.value]));
+  return roundMetric(Number(metrics.get('JSHeapUsedSize') ?? 0) / 1024 / 1024);
+}
+
+async function runWatchResourceSample(cdp, rootPid) {
+  const heap = await rendererHeapMb(cdp);
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  const processMemory = await electronProcessMemory(rootPid);
+  return {
+    ...(processMemory ?? { processCount: null, workingSetMb: null, privateMemoryMb: null }),
+    rendererJsHeapMb: heap,
+  };
+}
+
+const metricDelta = (later, earlier, key) => (
+  typeof later[key] === 'number' && typeof earlier[key] === 'number'
+    ? roundMetric(later[key] - earlier[key])
+    : null
+);
+
+async function writeRunWatchPerformanceReport(samples) {
+  const secondWatcherDelta = {
+    workingSetMb: metricDelta(samples.concurrent, samples.baseline, 'workingSetMb'),
+    privateMemoryMb: metricDelta(samples.concurrent, samples.baseline, 'privateMemoryMb'),
+    rendererJsHeapMb: metricDelta(samples.concurrent, samples.baseline, 'rendererJsHeapMb'),
+  };
+  const steadyGrowth = {
+    workingSetMb: metricDelta(samples.steady, samples.concurrent, 'workingSetMb'),
+    privateMemoryMb: metricDelta(samples.steady, samples.concurrent, 'privateMemoryMb'),
+    rendererJsHeapMb: metricDelta(samples.steady, samples.concurrent, 'rendererJsHeapMb'),
+  };
+  const comparisons = [
+    ['secondWatcherWorkingSetMb', secondWatcherDelta.workingSetMb],
+    ['secondWatcherPrivateMemoryMb', secondWatcherDelta.privateMemoryMb],
+    ['secondWatcherRendererHeapMb', secondWatcherDelta.rendererJsHeapMb],
+    ['steadyWorkingSetGrowthMb', steadyGrowth.workingSetMb],
+    ['steadyPrivateMemoryGrowthMb', steadyGrowth.privateMemoryMb],
+    ['steadyRendererHeapGrowthMb', steadyGrowth.rendererJsHeapMb],
+  ];
+  const failures = comparisons.filter(([budgetName, value]) => (
+    typeof value === 'number' && value > runWatchPerformanceBudgets[budgetName]
+  ));
+  const report = {
+    schemaVersion: 1,
+    measuredAt: new Date().toISOString(),
+    platform: process.platform,
+    architecture: process.arch,
+    watcherCounts: { baseline: 1, concurrent: 2 },
+    steadyWindowMs: 8_000,
+    budgets: runWatchPerformanceBudgets,
+    samples,
+    secondWatcherDelta,
+    steadyGrowth,
+    passed: failures.length === 0,
+  };
+  const reportDir = path.join(root, '.local', 'desktop-run-watch-performance-artifacts');
+  const serialized = JSON.stringify(report);
+  for (const forbidden of [projectId, sessionId, runId, backgroundSessionId, backgroundRunId, changedPath, harnessBearerToken, 'Review @src/middleware/auth.ts']) {
+    if (serialized.includes(forbidden)) throw new Error(`Run watcher performance report leaked task data: ${forbidden}`);
+  }
+  await mkdir(reportDir, { recursive: true });
+  await writeFile(path.join(reportDir, 'latest.json'), `${JSON.stringify(report, null, 2)}\n`);
+  if (failures.length > 0) {
+    throw new Error(`Run watcher performance budget exceeded: ${failures.map(([name, value]) => `${name}=${value} budget=${runWatchPerformanceBudgets[name]}`).join(', ')}`);
+  }
+  console.log(`[harness:run-watch-performance] ${JSON.stringify({ secondWatcherDelta, steadyGrowth })}`);
+}
+
 async function main() {
   const server = await createMockControlPlane();
   const userDataDir = await mkdtemp(path.join(tmpdir(), 'waggle-desktop-harness-'));
@@ -1882,7 +2018,7 @@ async function main() {
     if (!page) throw new Error('No debuggable Electron page target found.');
 
     cdp = await CdpClient.connect(page.webSocketDebuggerUrl);
-    await driveHarness(cdp, configHome, dataHome, userDataDir);
+    await driveHarness(cdp, configHome, dataHome, userDataDir, electron.pid);
 
     if (!state.decisions.some((decision) => decision.decision === 'approve')) {
       throw new Error('Approval flow did not reach mock Control Plane.');

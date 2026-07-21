@@ -174,15 +174,16 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
   },
   {
     feature: 'Visual noise, accessibility, and performance risk checks',
-    caseIds: ['FE-VIS-01', 'FE-VIS-02', 'FE-VIS-03', 'FE-VIS-04', 'FE-VIS-05', 'FE-VIS-06', 'FE-VIS-07', 'FE-A11Y-01', 'FE-A11Y-02', 'FE-A11Y-03', 'FE-A11Y-04', 'FE-A11Y-05', 'FE-A11Y-06', 'FE-A11Y-07', 'FE-PERF-01', 'FE-PERF-02', 'FE-PERF-03', 'FE-PERF-04', 'FE-PERF-05'],
+    caseIds: ['FE-VIS-01', 'FE-VIS-02', 'FE-VIS-03', 'FE-VIS-04', 'FE-VIS-05', 'FE-VIS-06', 'FE-VIS-07', 'FE-A11Y-01', 'FE-A11Y-02', 'FE-A11Y-03', 'FE-A11Y-04', 'FE-A11Y-05', 'FE-A11Y-06', 'FE-A11Y-07', 'FE-PERF-01', 'FE-PERF-02', 'FE-PERF-03', 'FE-PERF-04', 'FE-PERF-05', 'FE-PERF-06'],
     layer: 'manual',
     command: 'npm run test:frontend:matrix',
     codeRefs: [
       'scripts/tests/smoke/frontend-feature-matrix.test.ts',
       'docs/frontend-feature-test-matrix.md',
       'scripts/tests/desktop-performance.mjs',
+      'scripts/desktop-harness-smoke.mjs',
     ],
-    notes: 'FE-PERF-01/02/03/04/05 have automated buffer, Electron Harness, build-output, and production startup/restore/resource budgets; visual and accessibility judgment retains explicit manual obligations.',
+    notes: 'FE-PERF-01/02/03/04/05/06 have automated buffer, Electron Harness, build-output, production startup/restore totals, and second-active-Run incremental resource budgets; visual and accessibility judgment retains explicit manual obligations.',
   },
 ];
 
@@ -215,10 +216,14 @@ export const verifyFrontendFeatureMatrix = async () => {
   assert.match(matrixDoc, /Expected user-visible result/);
   assert.match(matrixDoc, /FE-CHAT-09/);
   assert.match(matrixDoc, /FE-PERF-03/);
+  assert.match(matrixDoc, /FE-PERF-06/);
   assert.match(harnessSource, /runUserFlowStep/);
   assert.match(harnessSource, /\[harness:user-flow\]/);
   assert.match(harnessSource, /clickText/);
   assert.match(harnessSource, /setTextarea/);
+  assert.match(harnessSource, /secondWatcherWorkingSetMb: 32/);
+  assert.match(harnessSource, /steadyRendererHeapGrowthMb: 4/);
+  assert.match(harnessSource, /Run watcher performance report leaked task data/);
 
   const tokenValues = new Map(Array.from(tokenSource.matchAll(/--color-(wg-[\w-]+):\s*(#[0-9a-f]{6});/gi), (match) => [match[1], match[2]]));
   const brightestSurface = tokenValues.get('wg-bg-elevated');
