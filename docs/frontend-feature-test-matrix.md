@@ -121,6 +121,7 @@ Use it to decide what must be tested before claiming frontend readiness.
 | Code block rendering | Implemented | fenced code blocks render as horizontally scrollable `<pre>` blocks without raw HTML execution |
 | Low-noise tool timeline | Implemented | `ToolCallSegmentView` renders tool status/input/output inline by sequence |
 | Tool failure detail surfaced | Implemented | `toolFailureDetail`, run summary tests |
+| Run terminal failure detail surfaced | Implemented | `buildTimelineSegments` restores the bounded public `run.failed.payload.error` when the SDK error segment is generic; smoke coverage uses the live GLM provider `Connection error.` shape |
 | Stream failure notice | Implemented | `describeLiveRunError`, `RunErrorNoticePanel` |
 | Run setup failure notice | Implemented | `describeComposerSendError`, `RunErrorNoticePanel` |
 | Polling fallback explicit UI proof | Implemented | Runtime transport state reports SSE/polling/reconnecting; Harness closes SSE mid-run and verifies ordered replay plus visible fallback status |

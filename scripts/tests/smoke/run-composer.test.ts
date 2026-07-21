@@ -1217,6 +1217,25 @@ const verifyUserMessageCompletedIsNotAssistantSmoke = () => {
   assert.equal(messages.filter((message) => message.role === 'assistant' && message.content.includes('401 token expired')).length, 1);
 };
 
+const verifyRunFailureKeepsPublicDetailSmoke = () => {
+  const events = [{
+    kind: 'run_event',
+    id: 'event_provider_connection_failed',
+    runId: 'run_provider_connection_failed',
+    sequence: 18,
+    type: 'run.failed',
+    timestamp: '2026-07-21T08:09:07.569Z',
+    visibility: 'product',
+    payload: { error: 'Connection error.', runtimeStatus: 'failed' },
+  }] as unknown as RunViewState['events'];
+
+  const failure = buildTimelineSegments(events, [], false, false).find((segment) => segment.type === 'error');
+  assert.equal(failure?.type, 'error');
+  if (failure?.type !== 'error') return;
+  assert.equal(failure.title, 'Task failed');
+  assert.equal(failure.detail, 'Connection error.');
+};
+
 const verifyDurableAssistantFallbackSmoke = () => {
   const lifecycleOnly = [{
     kind: 'run_event',
@@ -1285,6 +1304,7 @@ export const verifyRunComposerSmoke = async () => {
   verifyZeroTextMessageLifecycleEventsDoNotRenderBubblesSmoke();
   verifyStreamBufferSmoke();
   verifyUserMessageCompletedIsNotAssistantSmoke();
+  verifyRunFailureKeepsPublicDetailSmoke();
   verifyDurableAssistantFallbackSmoke();
 
   const runConsole = await readProjectFile('src/features/runs/pages/RunConsolePage.tsx');

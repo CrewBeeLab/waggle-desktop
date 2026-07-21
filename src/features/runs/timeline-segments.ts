@@ -1124,6 +1124,7 @@ const applyToolCallRecords = (segments: TimelineSegment[], toolCalls: readonly T
 const mapSdkSegment = (
   segment: SdkTimelineSegment,
   sourceEventsByToolCallId: Map<string, NormalizedRunEvent>,
+  sourceEventsByRunSequence: Map<string, NormalizedRunEvent>,
   developerMode: boolean,
 ): TimelineSegment => {
   if (segment.kind === 'assistant_text') {
@@ -1201,6 +1202,8 @@ const mapSdkSegment = (
     };
   }
   if (segment.kind === 'error') {
+    const sourceEvent = sourceEventsByRunSequence.get(`${segment.runId}:${segment.sequence}`);
+    const publicFailureDetail = redactText(toolFailureDetail(record(sourceEvent?.payload)), sourceEvent?.type);
     return {
       id: segment.id,
       runId: segment.runId,
@@ -1208,7 +1211,7 @@ const mapSdkSegment = (
       createdAt: segment.timestamp ?? '',
       type: 'error',
       title: 'Task failed',
-      detail: segment.message,
+      detail: publicFailureDetail ?? segment.message,
       status: 'failed',
     };
   }
@@ -1243,6 +1246,7 @@ export const buildTimelineSegments = (events: readonly TimelineInputEvent[], mes
 
   const timelineEvents = reducerEvents.filter((event) => !isZeroTextMessageDelta(event) && !isNonAssistantMessageEvent(event));
   const sourceEventsByToolCallId = indexEventsByToolCall(timelineEvents);
+  const sourceEventsByRunSequence = new Map(timelineEvents.map((event) => [`${event.runId}:${event.sequence}`, event]));
   const hasAuthoritativeAssistantMessageForRun = (runId: string) => messages.some((message) => message.role === 'assistant' && !message.pending && (!message.runId || message.runId === runId));
   for (const event of reducerEvents) {
     const task = taskFromEvent(event);
@@ -1252,7 +1256,7 @@ export const buildTimelineSegments = (events: readonly TimelineInputEvent[], mes
   }
 
   const sdkSegments = buildSdkSegments(timelineEvents)
-    .map((segment) => mapSdkSegment(segment, sourceEventsByToolCallId, developerMode))
+    .map((segment) => mapSdkSegment(segment, sourceEventsByToolCallId, sourceEventsByRunSequence, developerMode))
     .filter((segment) => segment.type !== 'assistant_text' || segment.streamKind === 'thinking' || !hasAuthoritativeAssistantMessageForRun(segment.runId));
 
   const hasAnswerSegment = sdkSegments.some((segment) => segment.type === 'assistant_text' && segment.streamKind === 'answer' && segment.text.trim());
