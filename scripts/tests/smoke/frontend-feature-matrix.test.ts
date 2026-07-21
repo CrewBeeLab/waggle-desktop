@@ -88,7 +88,7 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
   },
   {
     feature: 'Composer, AgentPackage selection, model selection, and run creation',
-    caseIds: ['FE-RUN-01', 'FE-RUN-02', 'FE-RUN-03', 'FE-RUN-04', 'FE-RUN-05', 'FE-RUN-06', 'FE-RUN-07', 'FE-RUN-08', 'FE-RUN-09', 'FE-RUN-10', 'FE-RUN-11', 'FE-RUN-12', 'FE-RUN-13'],
+    caseIds: ['FE-RUN-01', 'FE-RUN-02', 'FE-RUN-03', 'FE-RUN-04', 'FE-RUN-05', 'FE-RUN-06', 'FE-RUN-07', 'FE-RUN-08', 'FE-RUN-09', 'FE-RUN-10', 'FE-RUN-11', 'FE-RUN-12', 'FE-RUN-13', 'FE-RUN-14'],
     layer: 'smoke',
     command: 'npm test',
     codeRefs: [
@@ -97,7 +97,7 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
       'scripts/tests/smoke/inspector-and-model-surfaces.test.ts',
       'scripts/desktop-harness-smoke.mjs',
     ],
-    notes: 'Covers session-scoped run creation, Enter handling, keyboard-accessible slash commands and governed file mentions, cancellation surfaces, package/model selectors, and run-scoped model credential safety.',
+    notes: 'Covers session-scoped run creation, Enter handling, keyboard-accessible slash commands and governed file mentions, cancellation surfaces, package/model selectors, run-scoped model credential safety, and SDK 0.8.15 category/retryability-driven model failure recovery.',
   },
   {
     feature: 'Streaming chat, low-noise activity, and error transparency',

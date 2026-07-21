@@ -129,6 +129,8 @@ export function RunConsolePage() {
   const [optimisticMessages, setOptimisticMessages] = useState<ChatMessage[]>([]);
   const [composerText, setComposerText] = useState('');
   const [creatingRun, setCreatingRun] = useState(false);
+  const [retryingRunId, setRetryingRunId] = useState<string | undefined>();
+  const runCreationInFlightRef = useRef(false);
   const [cancellingRun, setCancellingRun] = useState(false);
   const cancelRequestInFlightRef = useRef(false);
   const [runActionError, setRunActionError] = useState<RunErrorNotice | string | null>(null);
@@ -649,8 +651,8 @@ export function RunConsolePage() {
     );
   };
 
-  const createFollowUpRun = async () => {
-    if (!projectId || !composerText.trim() || creatingRun || runIsActive) return;
+  const submitTask = async (taskInput: string, retryOfRunId?: string) => {
+    if (!projectId || !taskInput.trim() || creatingRun || runCreationInFlightRef.current || runIsActive) return;
     if (routeSessionUnavailable) {
       setRunActionError('This session is archived or unavailable. Choose an active session or create a new one before sending.');
       return;
@@ -666,11 +668,14 @@ export function RunConsolePage() {
       return;
     }
 
+    runCreationInFlightRef.current = true;
     setCreatingRun(true);
+    setRetryingRunId(retryOfRunId);
     setRunActionError(null);
-    const task = composerText.trim();
+    const task = taskInput.trim();
+    const draftBeforeRetry = composerText;
     const pendingRunId = `pending:${Date.now()}:${pendingSubmissionSequenceRef.current++}`;
-    setComposerText('');
+    if (!retryOfRunId) setComposerText('');
     setOptimisticMessages((current) => [...current, { role: 'user', content: task, runId: pendingRunId, pending: true }]);
     try {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
@@ -692,12 +697,26 @@ export function RunConsolePage() {
       });
     } catch (error) {
       setOptimisticMessages((current) => current.filter((message) => message.runId !== pendingRunId));
-      setComposerText(task);
+      setComposerText(retryOfRunId ? draftBeforeRetry : task);
       setRunActionError(describeComposerSendError(error, 'follow-up'));
       focusWithPaintFallback(() => composerContainerRef.current?.querySelector('textarea'));
     } finally {
+      runCreationInFlightRef.current = false;
       setCreatingRun(false);
+      setRetryingRunId(undefined);
     }
+  };
+
+  const createFollowUpRun = async () => submitTask(composerText);
+
+  const retryFailedRun = async (failedRunId: string) => {
+    const originalTask = [...visibleMessages].reverse().find((message) => message.role === 'user' && message.runId === failedRunId)?.content.trim();
+    if (!originalTask) {
+      setRunActionError('The original task is unavailable for a safe retry. Copy or re-enter it in the composer.');
+      focusWithPaintFallback(() => composerContainerRef.current?.querySelector('textarea'));
+      return;
+    }
+    await submitTask(originalTask, failedRunId);
   };
 
   const handleComposerAction = () => {
@@ -805,6 +824,10 @@ export function RunConsolePage() {
                 canApproveConfirmation={canApproveConfirmation}
                 confirmationDecisionsInFlight={confirmationDecisionsInFlight}
                 resolvedConfirmationDecisions={effectiveResolvedConfirmationDecisions}
+                onRetryRun={retryFailedRun}
+                onOpenModelSettings={() => navigate('/settings?focus=models', { state: { returnTo: `${location.pathname}${location.search}` } })}
+                onOpenDiagnostics={() => setDiagnosticsOpen(true)}
+                retryingRunId={retryingRunId}
               />
             </div>
           ) : isFixture ? (

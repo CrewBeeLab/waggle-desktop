@@ -55,15 +55,16 @@ For the full current frontend feature projection and test-design matrix, see [`f
 6. Verify: the final stable Markdown response replaces only its matching live segment without duplication or a one-shot jump.
 
 ## TC-04: Model & Control Plane Error Handling
-**Goal:** Verify graceful degradation when setup or streaming fails.
-1. Disconnect the Control Plane (or configure an invalid API key).
-2. Send task `Test error`.
-3. Verify: UI catches the 500/401 error.
-4. Verify: A clear failure notice appears in the Chat or Composer.
-5. Verify: The exact raw error (for example `401`, `invalid_api_key`, or provider-specific text) remains visible and is not replaced with a fake success state.
-6. Verify: The notice is one `role="alert"`, explains impact, keeps the unsent draft, and offers Diagnostics with modal focus restoration.
-7. Verify: Automatic retries reuse one idempotency key and do not create duplicate notices or Conversations.
-8. User fixes the key/model configuration and sends again. Run succeeds.
+**Goal:** Verify graceful, safe recovery when setup, streaming, or the model provider fails.
+1. Disconnect the Control Plane and attempt to send task `Test error`.
+2. Verify: the setup notice exposes the bounded Control Plane error, explains that the message was not sent, keeps the draft, and offers Diagnostics with modal focus restoration.
+3. Replay one structured `run.failed` event for each public model category: authentication, quota, rate limit, connection, timeout, invalid response, and adapter failure.
+4. Verify: Chat uses the public normalized `message/reason`; raw Provider bodies, Headers, Tokens, credential-bearing URLs, and unbounded exception text never appear.
+5. Verify: recovery guidance is selected from `category`, not by parsing message text. Authentication opens model settings; Quota explains balance/plan/resource-package recovery; invalid response and adapter failures lead to Diagnostics.
+6. Verify: `Retry task` exists only when the server-owned `retryable` value is `true`. Authentication, Quota, invalid response, and adapter failures do not expose a blind Retry.
+7. Enter a Composer draft, then retry a retryable failed Run. Verify: the exact original failed task starts once, the draft remains unchanged, and rapid repeated activation cannot create concurrent Runs.
+8. Enable Developer Mode and verify only the public `code/category/retryable/upstreamStatus/providerCode` fields appear. Disable it and confirm those technical badges disappear.
+9. User fixes the credential/account/model configuration and returns from Settings to the same Session. A later Run succeeds without replacing or hiding the earlier failure.
 
 ## TC-05: Model Config and Credential Safety
 **Goal:** Verify Desktop uses Waggle config/auth fallback without leaking raw keys.

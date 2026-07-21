@@ -1614,11 +1614,11 @@ async function main() {
     if (runRequest?.contextPatch?.fileReferences?.[0]?.path !== changedPath || runRequest.contextPatch.fileReferences[0].source !== 'waggle_desktop_project_files') {
       throw new Error(`Expected structured governed contextPatch file reference. request=${JSON.stringify(runRequest).slice(0, 1200)}`);
     }
-    if (modelRequest?.providerId !== 'zai' || modelRequest?.providerKind !== 'openai-compatible' || modelRequest?.modelId !== 'glm-5.1') {
-      throw new Error(`Expected configured zai/glm-5.1 modelRequest. request=${JSON.stringify(state.sessionRunRequests[0]).slice(0, 1000)}`);
+    if (modelRequest !== undefined) {
+      throw new Error(`Expected a fresh live Desktop to omit modelRequest and use the Control Plane default. modelRequest=${JSON.stringify(modelRequest)}`);
     }
-    if (modelRequest?.credential?.type !== 'inline_api_key' || modelRequest.credential.persist !== false || modelRequest.credential.apiKey !== 'harness-zai-secret') {
-      throw new Error(`Expected run-scoped inline model credential with persist=false. modelRequest=${JSON.stringify(modelRequest)}`);
+    if (JSON.stringify(runRequest).includes('harness-zai-secret')) {
+      throw new Error('The unselected device-model credential leaked into the server-default Run request.');
     }
     const configText = await readFile(path.join(configHome, 'waggle', 'config.json'), 'utf8');
     if (configText.includes('harness-zai-secret')) {

@@ -480,6 +480,47 @@
         { "action": "assertExpression", "expression": "document.querySelector('button[aria-current=\\\"page\\\"][data-session-status-label]')?.dataset.sessionStatusLabel === document.querySelector('[data-run-header-status-label]')?.dataset.runHeaderStatusLabel", "message": "Restored Session and header status diverged.", "label": "Keep restored status surfaces aligned" },
         { "action": "screenshot", "name": "session-terminal-restore", "label": "Capture the stable terminal restore" }
       ]
+    },
+    {
+      "id": "FE-RUN-14",
+      "title": "Structured model failures offer only authoritative recovery actions",
+      "requirement": "A provider failure must use the public category and server-owned retryable flag: Quota guides the account/model recovery path, exposes Diagnostics, and never offers a blind Retry when retryable is false.",
+      "risk": "critical",
+      "tags": ["runs", "models", "failure", "recovery", "security"],
+      "steps": [
+        { "action": "click", "selector": "a[title=\"Open start window\"]", "label": "Open the Project picker" },
+        { "action": "waitForSelector", "selector": "button[aria-label^=\"Open project \"]", "label": "Wait for a Project" },
+        { "action": "click", "selector": "button[aria-label^=\"Open project \"]", "index": 0, "label": "Open the newest acceptance Project" },
+        { "action": "click", "selector": "nav[aria-label=\"Workbench activities\"] button[aria-label=\"Sessions\"]", "label": "Open Sessions" },
+        { "action": "waitForSelector", "selector": "button[data-session-status-label=\"Failed\"]", "label": "Find the failed provider Session" },
+        { "action": "click", "selector": "button[data-session-status-label=\"Failed\"]", "index": 0, "label": "Open the failed provider Run" },
+        { "action": "waitForSelector", "selector": "[data-run-failure-category=\"quota\"]", "label": "Project the structured Quota failure" },
+        { "action": "assertAttribute", "selector": "[data-run-failure-category=\"quota\"]", "name": "data-run-failure-retryable", "value": "false", "label": "Honor the server retry decision" },
+        { "action": "assertText", "selector": "[data-run-failure-category=\"quota\"]", "text": "Model provider quota or balance is unavailable. Check the provider account.", "label": "Show the normalized public reason" },
+        { "action": "assertText", "selector": "[data-run-failure-category=\"quota\"]", "text": "Check the provider balance, plan, or resource package", "label": "Explain the correct recovery path" },
+        { "action": "assertHidden", "selector": "[data-run-failure-action=\"retry\"]", "label": "Do not offer a blind Retry" },
+        { "action": "assertVisible", "selector": "[data-run-failure-action=\"model-settings\"]", "label": "Offer model recovery" },
+        { "action": "assertVisible", "selector": "[data-run-failure-action=\"diagnostics\"]", "label": "Keep diagnostics available" },
+        { "action": "assertHidden", "selector": "[data-run-failure-technical]", "label": "Keep technical codes out of ordinary mode" },
+        { "action": "assertNoHorizontalOverflow", "label": "Keep failure recovery bounded" },
+        { "action": "screenshot", "name": "structured-quota-recovery", "label": "Capture ordinary Quota recovery" },
+        { "action": "click", "selector": "[data-run-failure-action=\"model-settings\"]", "label": "Open model settings" },
+        { "action": "waitForSelector", "selector": "#settings-models-title", "label": "Reach the Models section" },
+        { "action": "assertFocus", "selector": "#settings-models-title", "label": "Focus the recovery destination" },
+        { "action": "assertVisible", "selector": "[data-settings-return-to-task]", "label": "Keep a return path to the failed task" },
+        { "action": "screenshot", "name": "model-failure-settings-recovery", "label": "Capture focused model recovery" },
+        { "action": "click", "selector": "[data-settings-return-to-task]", "label": "Return to the failed task" },
+        { "action": "waitForSelector", "selector": "[data-run-failure-category=\"quota\"]", "label": "Restore the failure context" },
+        { "action": "click", "selector": "button[aria-label=\"Developer Mode\"][aria-pressed=\"false\"]", "label": "Enable Developer Mode" },
+        { "action": "assertVisible", "selector": "[data-run-failure-technical]", "label": "Expose normalized technical fields only in Developer Mode" },
+        { "action": "assertText", "selector": "[data-run-failure-technical]", "text": "model_provider_quota_exhausted", "label": "Show the public failure code" },
+        { "action": "assertText", "selector": "[data-run-failure-technical]", "text": "HTTP 429", "label": "Show the public upstream status" },
+        { "action": "assertText", "selector": "[data-run-failure-technical]", "text": "Provider code 1113", "label": "Show the public provider code" },
+        { "action": "assertNoHorizontalOverflow", "label": "Keep technical details bounded" },
+        { "action": "screenshot", "name": "structured-quota-developer-details", "label": "Capture Developer Mode diagnostics" },
+        { "action": "click", "selector": "button[aria-label=\"Developer Mode\"][aria-pressed=\"true\"]", "label": "Restore ordinary mode" },
+        { "action": "assertHidden", "selector": "[data-run-failure-technical]", "label": "Hide technical details again" }
+      ]
     }
   ]
 }

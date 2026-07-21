@@ -1,6 +1,6 @@
 import { lazy, memo, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, FileText, GitPullRequest, ShieldQuestion, Terminal, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, FileText, GitPullRequest, RefreshCw, Settings2, ShieldQuestion, Terminal, X } from 'lucide-react';
 import type { ToolInspectorSnapshot } from '@/app/state/ui-store';
 import { cn } from '@/shared/lib/cn';
 import {
@@ -14,6 +14,7 @@ import {
   type ToolCallSegment,
 } from '@/features/runs/timeline-segments';
 import { confirmationId, confirmationPath, confirmationSummary, confirmationToolName } from '@/features/runs/run-view-model';
+import { describeRunFailureRecovery, formatRunFailureTechnicalDetails } from '@/features/runs/run-failure-recovery';
 
 type ChatStreamProps = {
   events: RunViewState['events'];
@@ -29,6 +30,10 @@ type ChatStreamProps = {
   canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean;
   confirmationDecisionsInFlight?: Readonly<Record<string, 'approve' | 'deny'>>;
   resolvedConfirmationDecisions?: Readonly<Record<string, 'approve' | 'deny'>>;
+  onRetryRun?: (runId: string) => void | Promise<void>;
+  onOpenModelSettings?: () => void;
+  onOpenDiagnostics?: () => void;
+  retryingRunId?: string;
 };
 
 export type ChatMessage = {
@@ -184,7 +189,7 @@ const useBufferedTimeline = (segments: TimelineSegment[]) => {
   return visibleText;
 };
 
-export function ChatStream({ events, messages = [], developerMode, streaming = false, toolCalls, pendingConfirmations = [], onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation, confirmationDecisionsInFlight = {}, resolvedConfirmationDecisions = {} }: ChatStreamProps) {
+export function ChatStream({ events, messages = [], developerMode, streaming = false, toolCalls, pendingConfirmations = [], onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation, confirmationDecisionsInFlight = {}, resolvedConfirmationDecisions = {}, onRetryRun, onOpenModelSettings, onOpenDiagnostics, retryingRunId }: ChatStreamProps) {
   const effectiveResolvedConfirmationDecisions = useMemo(() => ({
     ...resolvedConfirmationDecisionsFromEvents(events),
     ...resolvedConfirmationDecisions,
@@ -218,11 +223,15 @@ export function ChatStream({ events, messages = [], developerMode, streaming = f
       canApproveConfirmation={canApproveConfirmation}
       confirmationDecisionsInFlight={confirmationDecisionsInFlight}
       resolvedConfirmationDecisions={effectiveResolvedConfirmationDecisions}
+      onRetryRun={onRetryRun}
+      onOpenModelSettings={onOpenModelSettings}
+      onOpenDiagnostics={onOpenDiagnostics}
+      retryingRunId={retryingRunId}
     />
   );
 }
 
-function ConversationTimeline({ segments, visibleText, developerMode, pendingConfirmations, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation, confirmationDecisionsInFlight, resolvedConfirmationDecisions }: { segments: TimelineSegment[]; visibleText: Record<string, string>; developerMode: boolean; pendingConfirmations: readonly unknown[]; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string) => void; onApproveConfirmation?: (confirmationId: string) => void | Promise<void>; onDenyConfirmation?: (confirmationId: string) => void | Promise<void>; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean; confirmationDecisionsInFlight: Readonly<Record<string, 'approve' | 'deny'>>; resolvedConfirmationDecisions: Readonly<Record<string, 'approve' | 'deny'>> }) {
+function ConversationTimeline({ segments, visibleText, developerMode, pendingConfirmations, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation, confirmationDecisionsInFlight, resolvedConfirmationDecisions, onRetryRun, onOpenModelSettings, onOpenDiagnostics, retryingRunId }: { segments: TimelineSegment[]; visibleText: Record<string, string>; developerMode: boolean; pendingConfirmations: readonly unknown[]; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string) => void; onApproveConfirmation?: (confirmationId: string) => void | Promise<void>; onDenyConfirmation?: (confirmationId: string) => void | Promise<void>; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean; confirmationDecisionsInFlight: Readonly<Record<string, 'approve' | 'deny'>>; resolvedConfirmationDecisions: Readonly<Record<string, 'approve' | 'deny'>>; onRetryRun?: (runId: string) => void | Promise<void>; onOpenModelSettings?: () => void; onOpenDiagnostics?: () => void; retryingRunId?: string }) {
   const existingApprovals = new Set(segments.flatMap((segment) => segment.type === 'approval' ? [segment.confirmationId] : []));
   const inlinePendingConfirmations = pendingConfirmations
     .map((confirmation, index) => ({
@@ -248,6 +257,10 @@ function ConversationTimeline({ segments, visibleText, developerMode, pendingCon
           onDenyConfirmation={onDenyConfirmation}
           canApproveConfirmation={canApproveConfirmation}
           confirmationDecisionInFlight={segment.type === 'approval' ? confirmationDecisionsInFlight[segment.confirmationId] : undefined}
+          onRetryRun={onRetryRun}
+          onOpenModelSettings={onOpenModelSettings}
+          onOpenDiagnostics={onOpenDiagnostics}
+          retrying={retryingRunId === segment.runId}
         />
       ))}
       {inlinePendingConfirmations.map((confirmation) => (
@@ -285,7 +298,7 @@ function ConversationTimeline({ segments, visibleText, developerMode, pendingCon
   );
 }
 
-const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visibleText, developerMode, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation, confirmationDecisionInFlight }: { segment: TimelineSegment; visibleText?: string; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string) => void; onApproveConfirmation?: (confirmationId: string) => void | Promise<void>; onDenyConfirmation?: (confirmationId: string) => void | Promise<void>; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean; confirmationDecisionInFlight?: 'approve' | 'deny' }) {
+const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visibleText, developerMode, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation, confirmationDecisionInFlight, onRetryRun, onOpenModelSettings, onOpenDiagnostics, retrying = false }: { segment: TimelineSegment; visibleText?: string; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string) => void; onApproveConfirmation?: (confirmationId: string) => void | Promise<void>; onDenyConfirmation?: (confirmationId: string) => void | Promise<void>; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean; confirmationDecisionInFlight?: 'approve' | 'deny'; onRetryRun?: (runId: string) => void | Promise<void>; onOpenModelSettings?: () => void; onOpenDiagnostics?: () => void; retrying?: boolean }) {
   if (segment.type === 'user_message') return <ChatBubble role="user" text={segment.text} pending={segment.status === 'running' || segment.status === 'pending'} />;
   if (segment.type === 'assistant_text') {
     const displayText = segment.streaming ? visibleText ?? '' : segment.text;
@@ -319,13 +332,46 @@ const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visible
       />
     );
   }
-  return (
-    <div className="rounded-md border border-wg-danger/30 bg-wg-danger/5 p-3 text-[12px] text-wg-danger">
-      <div className="font-medium">{segment.title}</div>
-          <div className="mt-1 text-wg-danger">{segment.detail}</div>
-    </div>
-  );
+  return <RunFailureSegmentView segment={segment} developerMode={developerMode} onRetryRun={onRetryRun} onOpenModelSettings={onOpenModelSettings} onOpenDiagnostics={onOpenDiagnostics} retrying={retrying} />;
 });
+
+function RunFailureSegmentView({ segment, developerMode, onRetryRun, onOpenModelSettings, onOpenDiagnostics, retrying }: { segment: Extract<TimelineSegment, { type: 'error' }>; developerMode: boolean; onRetryRun?: (runId: string) => void | Promise<void>; onOpenModelSettings?: () => void; onOpenDiagnostics?: () => void; retrying: boolean }) {
+  const recovery = describeRunFailureRecovery(segment);
+  const technicalDetails = formatRunFailureTechnicalDetails(segment);
+  return (
+    <section
+      data-run-failure-category={segment.category ?? 'unknown'}
+      data-run-failure-retryable={String(segment.retryable === true)}
+      aria-label={recovery.title}
+      className="rounded-md border border-wg-danger/30 bg-wg-danger/5 p-3 text-[12px] text-wg-danger"
+    >
+      <div className="font-medium">{recovery.title}</div>
+      <div className="mt-1 leading-relaxed text-wg-danger">{segment.detail}</div>
+      <p className="mt-2 leading-relaxed text-wg-text-secondary">{recovery.guidance}</p>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {recovery.canRetry && onRetryRun && (
+          <button type="button" data-run-failure-action="retry" disabled={retrying} onClick={() => void onRetryRun(segment.runId)} className="inline-flex min-h-8 items-center gap-1.5 rounded border border-wg-danger/40 bg-wg-danger/10 px-2.5 py-1 font-medium text-wg-danger transition-colors hover:bg-wg-danger/15 disabled:cursor-wait disabled:opacity-60">
+            <RefreshCw size={12} className={retrying ? 'animate-spin' : undefined} />
+            {retrying ? 'Retrying…' : 'Retry task'}
+          </button>
+        )}
+        {recovery.showModelSettings && onOpenModelSettings && (
+          <button type="button" data-run-failure-action="model-settings" onClick={onOpenModelSettings} className="inline-flex min-h-8 items-center gap-1.5 rounded border border-wg-border-default bg-wg-bg-surface px-2.5 py-1 font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary">
+            <Settings2 size={12} /> Model settings
+          </button>
+        )}
+        {recovery.showDiagnostics && onOpenDiagnostics && (
+          <button type="button" data-run-failure-action="diagnostics" onClick={onOpenDiagnostics} className="min-h-8 rounded border border-wg-border-subtle px-2.5 py-1 text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">Diagnostics</button>
+        )}
+      </div>
+      {developerMode && technicalDetails.length > 0 && (
+        <div data-run-failure-technical className="mt-3 flex flex-wrap gap-1.5 border-t border-wg-danger/15 pt-2 font-mono text-[10px] text-wg-text-muted">
+          {technicalDetails.map((detail) => <span key={detail} className="rounded border border-wg-border-subtle bg-wg-bg-surface px-1.5 py-0.5">{detail}</span>)}
+        </div>
+      )}
+    </section>
+  );
+}
 
 function ResolvedApprovalSegmentView({ segment }: { segment: Extract<TimelineSegment, { type: 'approval' }> }) {
   const denied = segment.decision === 'denied' || segment.status === 'denied';

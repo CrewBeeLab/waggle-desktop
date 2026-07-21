@@ -100,6 +100,7 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.deepEqual(deviceRequest?.credential, { type: 'env_ref', envKey: 'ACME_DEVICE_KEY' });
 
   const runtimeStore = await readProjectFile('src/shared/waggle/runtime-store.ts');
+  const uiStore = await readProjectFile('src/app/state/ui-store.ts');
   const desktopApi = await readProjectFile('src/electron/shared/desktop-api.ts');
   const mainProcess = await readProjectFile('src/electron/main/index.ts');
   const preload = await readProjectFile('src/electron/preload/index.ts');
@@ -141,6 +142,9 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.doesNotMatch(runtimeArchitectureSource, /projects\.getSession\(projectId, sessionId\)\.catch/);
   assert.match(runtimeArchitectureSource, /createForSession/);
   assert.match(runtimeStore, /RuntimeCreateSessionRunRequest/);
+  assert.match(uiStore, /hasExplicitModelPreference\s*=\s*Boolean\(storedModelPreference\.selectedModel\)/);
+  assert.match(uiStore, /selectedModel:\s*hasExplicitModelPreference[\s\S]*control-plane-default[\s\S]*server-default/,
+    'a fresh live Desktop must retain the server-owned default instead of silently adopting a device model');
   assert.match(runtimeStore, /agentId: options\.agentId/);
   assert.match(runtimeStore, /archiveSession/);
   assert.doesNotMatch(runtimeStore, /closeSession/);

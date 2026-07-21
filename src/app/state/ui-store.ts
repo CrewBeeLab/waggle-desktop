@@ -244,6 +244,7 @@ const persistModelProviders = (_providers: ModelProviderViewModel[]) => {
 };
 
 const storedModelPreference = readModelPreference();
+let hasExplicitModelPreference = Boolean(storedModelPreference.selectedModel);
 const initialSelectedModel = storedModelPreference.selectedModel
   ?? { providerId: 'control-plane-default', modelId: 'server-default', source: 'global' as const };
 const initialReasoningEffort = storedModelPreference.reasoningEffort ?? 'auto';
@@ -361,6 +362,7 @@ export const useUIStore = create<UIState>((set) => ({
   setSelectedToolDetail: (selectedToolDetail) => set({ selectedToolDetail }),
   setSelectedAgent: (selectedAgent) => set({ selectedAgent }),
   setSelectedModel: (selectedModel) => set((state) => {
+    hasExplicitModelPreference = true;
     persistModelPreference(selectedModel, state.reasoningEffort);
     return { selectedModel };
   }),
@@ -436,6 +438,9 @@ export const useUIStore = create<UIState>((set) => ({
         serverModelCatalog: catalog,
         serverModelConnections: [...connections.modelConnections],
         modelProviders: mergeModelProviderSources(state.deviceModelProviders, catalog, connections.modelConnections),
+        selectedModel: hasExplicitModelPreference
+          ? state.selectedModel
+          : { providerId: 'control-plane-default', modelId: 'server-default', source: 'global' as const },
         modelDiscoveryStatus: 'ready',
         modelDiscoveryMessage: undefined,
       }));

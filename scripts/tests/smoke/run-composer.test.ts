@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { ClientRunEvent, RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { buildActivities, buildLiveMessages } from '../../../src/features/runs/components/ChatStream.tsx';
+import { buildActivities, buildLiveMessages, ChatStream } from '../../../src/features/runs/components/ChatStream.tsx';
 import { StableMarkdown } from '../../../src/features/runs/components/StableMarkdown.tsx';
 import { LiveRunEventBuffer, reduceRunViewStateWithoutHistory } from '../../../src/features/runs/live-run-event-buffer.ts';
 import {
@@ -13,6 +13,7 @@ import {
 } from '../../../src/features/runs/composer-file-references.ts';
 import { AssistantTextStreamBuffer, buildTimelineSegments } from '../../../src/features/runs/timeline-segments.ts';
 import { describeComposerSendError, describeLiveRunError } from '../../../src/features/runs/run-error-view-model.ts';
+import { describeRunFailureRecovery, formatRunFailureTechnicalDetails } from '../../../src/features/runs/run-failure-recovery.ts';
 import { createComposerRunOptions } from '../../../src/features/runs/composer-run-request.ts';
 import { deriveRunLoopSummary, hasAssistantMessageEvents, taskStatusLabel } from '../../../src/features/runs/run-view-model.ts';
 import { readProjectFile } from '../helpers/project.ts';
@@ -1218,7 +1219,7 @@ const verifyUserMessageCompletedIsNotAssistantSmoke = () => {
 };
 
 const verifyRunFailureKeepsPublicDetailSmoke = () => {
-  const events = [{
+  const legacyEvents = [{
     kind: 'run_event',
     id: 'event_provider_connection_failed',
     runId: 'run_provider_connection_failed',
@@ -1229,11 +1230,103 @@ const verifyRunFailureKeepsPublicDetailSmoke = () => {
     payload: { error: 'Connection error.', runtimeStatus: 'failed' },
   }] as unknown as RunViewState['events'];
 
+  const legacyFailure = buildTimelineSegments(legacyEvents, [], false, false).find((segment) => segment.type === 'error');
+  assert.equal(legacyFailure?.type, 'error');
+  if (legacyFailure?.type !== 'error') return;
+  assert.equal(legacyFailure.title, 'Task failed');
+  assert.equal(legacyFailure.detail, 'Connection error.');
+
+  const events = [{
+    kind: 'run_event',
+    id: 'event_provider_quota_failed',
+    runId: 'run_provider_quota_failed',
+    sequence: 19,
+    type: 'run.failed',
+    timestamp: '2026-07-22T00:00:00.000Z',
+    visibility: 'product',
+    payload: {
+      code: 'model_provider_quota_exhausted',
+      category: 'quota',
+      message: 'Model provider quota or balance is unavailable. Check the provider account.',
+      reason: 'Model provider quota or balance is unavailable. Check the provider account.',
+      retryable: false,
+      upstreamStatus: 429,
+      providerCode: '1113',
+    },
+  }] as unknown as RunViewState['events'];
   const failure = buildTimelineSegments(events, [], false, false).find((segment) => segment.type === 'error');
   assert.equal(failure?.type, 'error');
   if (failure?.type !== 'error') return;
-  assert.equal(failure.title, 'Task failed');
-  assert.equal(failure.detail, 'Connection error.');
+  assert.equal(failure.detail, 'Model provider quota or balance is unavailable. Check the provider account.');
+  assert.equal(failure.code, 'model_provider_quota_exhausted');
+  assert.equal(failure.category, 'quota');
+  assert.equal(failure.retryable, false);
+  assert.equal(failure.upstreamStatus, 429);
+  assert.equal(failure.providerCode, '1113');
+
+  const quota = describeRunFailureRecovery(failure);
+  assert.equal(quota.title, 'Model quota unavailable');
+  assert.equal(quota.canRetry, false);
+  assert.equal(quota.showModelSettings, true);
+  assert.equal(quota.showDiagnostics, true);
+  assert.deepEqual(formatRunFailureTechnicalDetails(failure), [
+    'Code model_provider_quota_exhausted',
+    'Category quota',
+    'HTTP 429',
+    'Provider code 1113',
+    'Retryable no',
+  ]);
+
+  const rateLimit = describeRunFailureRecovery({ category: 'rate_limit', retryable: true });
+  assert.equal(rateLimit.canRetry, true);
+  assert.equal(rateLimit.showModelSettings, false);
+  const authentication = describeRunFailureRecovery({ category: 'authentication', retryable: false });
+  assert.equal(authentication.canRetry, false);
+  assert.equal(authentication.showModelSettings, true);
+  const adapter = describeRunFailureRecovery({ category: 'adapter', retryable: false });
+  assert.equal(adapter.canRetry, false);
+  assert.equal(adapter.showDiagnostics, true);
+
+  const quotaHtml = renderToStaticMarkup(createElement(ChatStream, {
+    events,
+    developerMode: false,
+    onRetryRun: () => undefined,
+    onOpenModelSettings: () => undefined,
+    onOpenDiagnostics: () => undefined,
+  }));
+  assert.match(quotaHtml, /data-run-failure-category="quota"/);
+  assert.match(quotaHtml, /Model quota unavailable/);
+  assert.match(quotaHtml, /provider balance, plan, or resource package/);
+  assert.match(quotaHtml, /data-run-failure-action="model-settings"/);
+  assert.match(quotaHtml, /data-run-failure-action="diagnostics"/);
+  assert.doesNotMatch(quotaHtml, /data-run-failure-action="retry"/);
+  assert.doesNotMatch(quotaHtml, /data-run-failure-technical/);
+
+  const developerHtml = renderToStaticMarkup(createElement(ChatStream, {
+    events,
+    developerMode: true,
+    onOpenModelSettings: () => undefined,
+    onOpenDiagnostics: () => undefined,
+  }));
+  assert.match(developerHtml, /data-run-failure-technical/);
+  assert.match(developerHtml, /model_provider_quota_exhausted/);
+  assert.match(developerHtml, /HTTP 429/);
+
+  const retryableEvents = [{ ...events[0], id: 'event_provider_rate_limit', payload: {
+    code: 'model_provider_rate_limited',
+    category: 'rate_limit',
+    message: 'The model provider rate limit was reached. Try again shortly.',
+    retryable: true,
+    upstreamStatus: 429,
+  } }] as unknown as RunViewState['events'];
+  const retryableHtml = renderToStaticMarkup(createElement(ChatStream, {
+    events: retryableEvents,
+    developerMode: false,
+    onRetryRun: () => undefined,
+    onOpenDiagnostics: () => undefined,
+  }));
+  assert.match(retryableHtml, /data-run-failure-action="retry"/);
+  assert.match(retryableHtml, /Retry task/);
 };
 
 const verifyDurableAssistantFallbackSmoke = () => {
@@ -1400,7 +1493,7 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /useLiveRunSummary/);
   assert.match(runConsole, /activeSession\?\.status === 'running'/);
   assert.match(runConsole, /activeSession\?\.status === 'waiting_approval'/);
-  assert.match(runConsole, /creatingRun \|\| runIsActive/);
+  assert.match(runConsole, /creatingRun \|\| runCreationInFlightRef\.current \|\| runIsActive/);
   assert.match(runConsole, /submitBlocked=\{runIsActive\}/);
   assert.match(runConsole, /Current task is running\. Keep your next message as a draft\./);
   assert.match(workbenchComposerInput, /if \(submitBlocked\) return/);
@@ -1414,7 +1507,14 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /await new Promise<void>\(\(resolve\) => window\.setTimeout\(resolve, 0\)\)/);
   assert.match(runConsole, /message\.runId === pendingRunId[\s\S]*runId: nextRunId\.runId, pending: false/);
   assert.match(runConsole, /filter\(\(message\) => message\.runId !== pendingRunId\)/);
-  assert.match(runConsole, /setComposerText\(task\)/);
+  assert.match(runConsole, /setComposerText\(retryOfRunId \? draftBeforeRetry : task\)/);
+  assert.match(runConsole, /message\.role === 'user' && message\.runId === failedRunId/);
+  assert.match(runConsole, /submitTask\(originalTask, failedRunId\)/);
+  assert.match(runConsole, /onRetryRun=\{retryFailedRun\}/);
+  assert.match(runConsole, /\/settings\?focus=models/);
+  assert.match(runConsole, /runCreationInFlightRef\.current/);
+  assert.match(runConsole, /runCreationInFlightRef\.current = true/);
+  assert.match(runConsole, /runCreationInFlightRef\.current = false/);
   assert.match(runConsole, /Creating a governed task/);
   assert.match(runConsole, /title=\{routeSessionUnavailable \? 'Choose an active session' : creatingRun \? 'Starting task'/);
   assert.match(chatStream, /data-message-delivery-status/);
@@ -1422,6 +1522,9 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(chatStream, /data-message-kind=/);
   assert.match(chatStream, /data-message-streaming=/);
   assert.match(chatStream, /Sending…/);
+  assert.match(chatStream, /data-run-failure-retryable/);
+  assert.match(chatStream, /data-run-failure-action="retry"/);
+  assert.match(chatStream, /data-run-failure-technical/);
   assert.match(runConsole, /stableSessionMessages/);
   assert.match(runConsole, /liveRunHasAssistantEvents/);
   assert.match(runConsole, /hasAssistantMessageEvents\(displayEvents, runId\)/);

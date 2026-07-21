@@ -90,6 +90,10 @@ export const verifyNavigationAndGatewaySmoke = async () => {
   assert.match(settingsPage, /developerMode &&/);
   assert.match(settingsPage, /Selected local folders must be visible to the Control Plane process/);
   assert.match(settingsPage, /role="switch"[\s\S]*aria-label="Developer Mode"/);
+  assert.match(settingsPage, /requestedSection !== 'models'/);
+  assert.match(settingsPage, /settings-models-title/);
+  assert.match(settingsPage, /focus\(\{ preventScroll: true \}\)/);
+  assert.match(settingsPage, /data-settings-return-to-task/);
 
   const projectSettings = await readProjectFile('src/features/workbench/pages/ProjectSettingsPage.tsx');
   assert.match(projectSettings, /Project settings/);

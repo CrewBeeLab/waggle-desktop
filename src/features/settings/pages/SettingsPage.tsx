@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Code2, Cpu, KeyRound, Plus, RefreshCw, Server, ShieldCheck, TriangleAlert, Wrench } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
 import { ModelSelectorPopover, useSelectedModelLabel } from '@/features/models/components/ModelProviderControls';
 import {
@@ -20,6 +20,8 @@ interface DesktopDiagnosticsView {
 }
 
 export function SettingsPage() {
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const developerMode = useUIStore((state) => state.developerMode);
   const toggleDeveloperMode = useUIStore((state) => state.toggleDeveloperMode);
@@ -30,6 +32,9 @@ export function SettingsPage() {
   const modelDiscoveryMessage = useUIStore((state) => state.modelDiscoveryMessage);
   const refreshModelProvidersFromControlPlane = useUIStore((state) => state.refreshModelProvidersFromControlPlane);
   const modelLabel = useSelectedModelLabel();
+  const requestedSection = searchParams.get('focus');
+  const requestedReturnTo = (location.state as { returnTo?: unknown } | null)?.returnTo;
+  const returnTo = typeof requestedReturnTo === 'string' && requestedReturnTo.startsWith('/workbench/') ? requestedReturnTo : undefined;
   const server = useWaggleRuntimeStore((state) => state.server);
   const eventPreference = useWaggleRuntimeStore((state) => state.eventPreference);
   const setEventPreference = useWaggleRuntimeStore((state) => state.setEventPreference);
@@ -47,6 +52,25 @@ export function SettingsPage() {
   useEffect(() => {
     setServerUrlDraft(server.url);
   }, [server.url]);
+
+  useEffect(() => {
+    if (requestedSection !== 'models') return undefined;
+    let cancelled = false;
+    const focusModels = () => {
+      if (cancelled) return;
+      const heading = document.getElementById('settings-models-title');
+      heading?.scrollIntoView({ block: 'start' });
+      heading?.focus({ preventScroll: true });
+    };
+    window.queueMicrotask(focusModels);
+    const frame = window.requestAnimationFrame(focusModels);
+    const timer = window.setTimeout(focusModels, 100);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [requestedSection]);
 
   useEffect(() => {
     let cancelled = false;
@@ -110,9 +134,12 @@ export function SettingsPage() {
   return (
     <div className="h-full overflow-y-auto" data-settings-page>
       <div className="mx-auto max-w-5xl px-6 py-8 lg:px-8">
-        <header className="border-b border-wg-border-subtle pb-6">
-          <h1 className="text-xl font-semibold text-wg-text-primary">Desktop settings</h1>
-          <p className="mt-1 text-sm text-wg-text-muted">Manage your connection, live updates, and model.</p>
+        <header className="sticky top-0 z-10 -mx-2 flex flex-wrap items-start justify-between gap-4 border-b border-wg-border-subtle bg-wg-bg-base/95 px-2 pb-4 pt-1 backdrop-blur">
+          <div>
+            <h1 className="text-xl font-semibold text-wg-text-primary">Desktop settings</h1>
+            <p className="mt-1 text-sm text-wg-text-muted">Manage your connection, live updates, and model.</p>
+          </div>
+          {returnTo && <Link to={returnTo} data-settings-return-to-task className="rounded border border-wg-border-default px-3 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">Back to task</Link>}
         </header>
 
         <section className="border-b border-wg-border-subtle py-6" aria-labelledby="settings-connection-title">
@@ -178,7 +205,7 @@ export function SettingsPage() {
         <section className="border-b border-wg-border-subtle py-6" aria-labelledby="settings-models-title">
           <div className="mb-4 flex items-center justify-between gap-4">
             <div>
-              <h2 id="settings-models-title" className="flex items-center gap-2 text-sm font-medium text-wg-text-primary">
+              <h2 id="settings-models-title" tabIndex={-1} className="flex scroll-mt-24 items-center gap-2 text-sm font-medium text-wg-text-primary outline-none focus-visible:ring-2 focus-visible:ring-wg-honey/70">
                 <Cpu size={15} /> Models
               </h2>
               <p className="mt-1 text-xs text-wg-text-muted">Selected for new runs: <span className="text-wg-text-secondary">{modelLabel}</span></p>

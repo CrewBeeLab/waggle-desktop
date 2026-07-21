@@ -82,6 +82,11 @@ export interface ErrorSegment extends TimelineSegmentBase {
   type: 'error';
   title: string;
   detail: string;
+  code?: string;
+  category?: string;
+  retryable?: boolean;
+  upstreamStatus?: number;
+  providerCode?: string;
 }
 
 export interface DiffSummarySegment extends TimelineSegmentBase {
@@ -1212,6 +1217,11 @@ const mapSdkSegment = (
       type: 'error',
       title: 'Task failed',
       detail: publicFailureDetail ?? segment.message,
+      code: segment.code,
+      category: segment.category,
+      retryable: segment.retryable,
+      upstreamStatus: segment.upstreamStatus,
+      providerCode: segment.providerCode,
       status: 'failed',
     };
   }
