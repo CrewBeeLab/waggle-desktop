@@ -10,7 +10,12 @@ export const verifyWorkbenchShellSmoke = async () => {
   const sessionViewModel = await readProjectFile('src/features/workbench/session-view-model.ts');
   assert.match(projectFilesPane, /refreshProjectFiles/);
   assert.match(projectFilesPane, /refreshProjectChanges/);
-  assert.equal((projectFilesPane.match(/refreshProjectSessions\(projectId\)\.then/g) ?? []).length, 1);
+  assert.equal((projectFilesPane.match(/await refreshProjectSessions\(projectId\)/g) ?? []).length, 1);
+  assert.match(projectFilesPane, /refreshAgentPackages\(projectId\)/);
+  assert.match(projectFilesPane, /refreshModelProvidersFromControlPlane\(client\.sdk\.models\)/);
+  assert.match(projectFilesPane, /refreshPromiseRef/);
+  assert.match(projectFilesPane, /Project data and capabilities refreshed/);
+  assert.match(projectFilesPane, /data-workbench-refresh-status/);
   assert.match(projectFilesPane, /sidebarTabs/);
   assert.match(projectFilesPane, /Sessions/);
   assert.match(projectFilesPane, /Files/);
@@ -30,6 +35,8 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(projectOutputsPane, /Retry outputs/);
   assert.match(projectOutputsPane, /No outputs match/);
   assert.match(projectOutputsPane, /setActiveInspectorTab\('details'\)/);
+  assert.match(projectOutputsPane, /requestRef\.current\?\.client === client/);
+  assert.match(projectOutputsPane, /requestRef\.current\?\.promise === pendingRequest/);
   assert.doesNotMatch(projectOutputsPane, /toolCallId|contentHash/);
   assert.match(projectFilesPane, /aria-label=\{activeSidebarTab === 'sessions' \? 'Search sessions'/);
   assert.match(projectFilesPane, /aria-label="Clear search"/);

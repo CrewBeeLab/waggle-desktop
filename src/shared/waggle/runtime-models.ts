@@ -182,6 +182,7 @@ export interface CreateProjectOptions {
 export interface WaggleRuntimeState {
   client: WaggleDesktopRuntimeClient;
   server: RuntimeServer;
+  runtimeFailureRevision: number;
   bootstrap?: ClientBootstrapResponse;
   compatibility?: ClientCompatibilityResponse;
   doctor?: JsonObject;
@@ -204,6 +205,7 @@ export interface WaggleRuntimeState {
   setRunTransport: (runId: string, status?: RuntimeRunEventTransportStatus) => void;
   setRunEventCursor: (runId: string, sequence: number) => void;
   setEventPreference: (preference: RuntimeEventPreference) => void;
+  clearServerError: () => void;
   updateSessionRunState: (sessionId: string, update: { runId?: string; status: RuntimeSession['status']; pendingActions?: number; updatedAt?: string }) => void;
   forgetBackgroundSession: (sessionId: string) => void;
   applyActiveTaskSnapshot: (snapshot: { sessions: RuntimeSession[]; cursors: Record<string, number>; limitReached: boolean }) => void;

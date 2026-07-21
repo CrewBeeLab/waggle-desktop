@@ -204,6 +204,7 @@ function localFilesystemAccessError(error: unknown, rootPath?: string) {
 export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   client: initialClient,
   server: resetRuntimeConnectionState(initialApiBaseUrl),
+  runtimeFailureRevision: 0,
   projectsStatus: forceFixtureMode ? 'fixture' : 'idle',
   projects: forceFixtureMode ? fixtureProjects() : [],
   sessions: forceFixtureMode ? fixtureSessions() : [],
@@ -246,6 +247,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       client: createRuntimeClient(state.server.url, activeAuthToken, eventPreference),
     }));
   },
+  clearServerError: () => set((state) => ({ server: { ...state.server, lastError: undefined } })),
   updateSessionRunState: (sessionId, update) => set((state) => ({
     sessions: state.sessions.map((session) => session.id === sessionId ? mergeSessionRunState(session, update) : session),
     backgroundSessions: state.backgroundSessions.map((session) => session.id === sessionId ? mergeSessionRunState(session, update) : session),
@@ -277,6 +279,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       set((state) => ({
         projectsStatus: 'fixture',
         server: { ...state.server, status: 'degraded', mode: 'fixture', lastError: 'Demo mode forced by VITE_WAGGLE_FIXTURE_MODE=1.' },
+        runtimeFailureRevision: state.runtimeFailureRevision + 1,
       }));
       return;
     }
@@ -370,6 +373,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
           eventStream: 'unavailable',
           lastError: formatControlPlaneConnectionError(error, serverUrl),
         },
+        runtimeFailureRevision: get().runtimeFailureRevision + 1,
       });
     }
     })();
@@ -520,6 +524,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       set((state) => ({
         projectsStatus: 'error',
         server: { ...state.server, status: 'degraded', lastError: error instanceof Error ? error.message : 'Unable to refresh projects.' },
+        runtimeFailureRevision: state.runtimeFailureRevision + 1,
       }));
     }
   },
@@ -642,6 +647,9 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       try {
         const response = await get().client.sdk.projects.listSessions(projectId);
         const openSessions = response.sessions.filter(isOpenProjectSession);
+        const sessionIdsWithRunSummary = new Set(openSessions
+          .filter((session) => Boolean(session.latestRunSummary))
+          .map((session) => session.sessionId || session.id));
         const currentRunIds = new Map(get().sessions.map((session) => [session.id, session.runId]));
         const sessions = openSessions.map((session) => mapSession(
           session,
@@ -650,9 +658,9 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
         ));
         if (requestVersion !== projectSessionsRequestVersion) return;
         set((state) => {
-          const latestRunIds = new Map(
+          const latestSessions = new Map(
             state.sessionsProjectId === projectId
-              ? state.sessions.map((session) => [session.id, session.runId])
+              ? state.sessions.map((session) => [session.id, session])
               : [],
           );
           const retained = retainBackgroundSessions(state.backgroundSessions, [], projectId);
@@ -660,18 +668,40 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
             sessionsProjectId: projectId,
             backgroundSessions: retained.sessions,
             backgroundSessionWatchLimitReached: state.backgroundSessionWatchLimitReached || retained.limitReached,
-            sessions: sessions.map((session) => ({
-              ...session,
-              runId: session.runId ?? latestRunIds.get(session.id),
-            })),
+            sessions: sessions.map((session) => {
+              const latest = latestSessions.get(session.id);
+              const runId = session.runId ?? latest?.runId;
+              const latestTime = latest ? new Date(latest.updatedAt).getTime() : Number.NaN;
+              const serverTime = new Date(session.updatedAt).getTime();
+              const latestIsNewer = Boolean(
+                latest
+                && latest.runId === runId
+                && (
+                  !sessionIdsWithRunSummary.has(session.id)
+                  || latestTime > serverTime
+                  || (latestTime === serverTime && session.status === 'ready' && (latest.status !== 'ready' || latest.pendingActions > 0))
+                ),
+              );
+              return latestIsNewer
+                ? {
+                    ...session,
+                    runId,
+                    status: latest.status,
+                    pendingActions: latest.pendingActions,
+                    updatedAt: latest.updatedAt,
+                    lastMessagePreview: latest.lastMessagePreview ?? session.lastMessagePreview,
+                  }
+                : { ...session, runId };
+            }),
           };
         });
       } catch (error) {
         if (requestVersion !== projectSessionsRequestVersion) return;
         set((state) => ({
-          sessions: [],
+          sessions: state.sessionsProjectId === projectId ? state.sessions : [],
           sessionsProjectId: projectId,
           server: { ...state.server, lastError: error instanceof Error ? error.message : 'Unable to refresh sessions.' },
+          runtimeFailureRevision: state.runtimeFailureRevision + 1,
         }));
       }
     })();
@@ -847,8 +877,9 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
       set({ agentPackages });
     } catch (error) {
       set((state) => ({
-        agentPackages: [],
+        agentPackages: state.agentPackages,
         server: { ...state.server, lastError: error instanceof Error ? error.message : 'Unable to refresh AgentPackages.' },
+        runtimeFailureRevision: state.runtimeFailureRevision + 1,
       }));
     }
   },
@@ -880,6 +911,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     } catch (error) {
       set((state) => ({
         server: { ...state.server, status: 'degraded', lastError: error instanceof Error ? error.message : 'Unable to refresh diagnostics.' },
+        runtimeFailureRevision: state.runtimeFailureRevision + 1,
       }));
     }
   },

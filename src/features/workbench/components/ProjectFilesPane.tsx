@@ -81,6 +81,7 @@ export function ProjectFilesPane() {
   const toggleDeveloperMode = useUIStore((state) => state.toggleDeveloperMode);
   const setDeveloperMode = useUIStore((state) => state.setDeveloperMode);
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
+  const refreshModelProvidersFromControlPlane = useUIStore((state) => state.refreshModelProvidersFromControlPlane);
   const selectedSessionId = useUIStore((state) => state.selectedSessionId);
   const selectedRunId = useUIStore((state) => state.selectedRunId);
   const selectedObject = useUIStore((state) => state.selectedObject);
@@ -101,15 +102,22 @@ export function ProjectFilesPane() {
   const refreshProjectSessions = useWaggleRuntimeStore((state) => state.refreshProjectSessions);
   const refreshProjectFiles = useWaggleRuntimeStore((state) => state.refreshProjectFiles);
   const refreshProjectChanges = useWaggleRuntimeStore((state) => state.refreshProjectChanges);
+  const refreshAgentPackages = useWaggleRuntimeStore((state) => state.refreshAgentPackages);
   const refreshDiagnostics = useWaggleRuntimeStore((state) => state.refreshDiagnostics);
+  const clearServerError = useWaggleRuntimeStore((state) => state.clearServerError);
+  const client = useWaggleRuntimeStore((state) => state.client);
   const [query, setQuery] = useState('');
   const [changeFilter, setChangeFilter] = useState<ChangeFilter>('all');
   const [outputsRefreshRevision, setOutputsRefreshRevision] = useState(0);
   const [collapsedDirectories, setCollapsedDirectories] = useState<Set<string>>(() => new Set());
   const [sessionActionsMenu, setSessionActionsMenu] = useState<SessionActionsMenuState>();
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshNotice, setRefreshNotice] = useState<{ tone: 'success' | 'error'; message: string }>();
   const sidebarContentRef = useRef<HTMLDivElement>(null);
   const sessionActionsMenuRef = useRef<HTMLDivElement>(null);
   const sessionActionsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const refreshPromiseRef = useRef<Promise<void> | null>(null);
+  const refreshNoticeTimerRef = useRef<number | undefined>(undefined);
   const project = projects.find((item) => item.id === projectId);
 
   useEffect(() => {
@@ -131,6 +139,10 @@ export function ProjectFilesPane() {
     setQuery('');
     setSessionActionsMenu(undefined);
   }, [activeSidebarTab, projectId]);
+
+  useEffect(() => () => {
+    if (refreshNoticeTimerRef.current !== undefined) window.clearTimeout(refreshNoticeTimerRef.current);
+  }, []);
 
   useEffect(() => {
     if (!sessionActionsMenu) return undefined;
@@ -201,13 +213,50 @@ export function ProjectFilesPane() {
     if (sidebarContentRef.current) sidebarContentRef.current.scrollTop = 0;
   }, [activeSidebarTab, changeFilter, normalizedQuery]);
 
-  const refresh = () => {
-    void refreshProjectSessions(projectId).then(() => refreshProjectFiles(projectId, selectedRunId));
-    if (activeSidebarTab === 'artifacts') setOutputsRefreshRevision((current) => current + 1);
-    else void refreshProjectChanges(projectId, selectedRunId);
-    if (activeSidebarTab === 'doctor') {
-      void refreshDiagnostics();
-    }
+  const refresh = async () => {
+    if (refreshPromiseRef.current) return refreshPromiseRef.current;
+    const operation = (async () => {
+      if (refreshNoticeTimerRef.current !== undefined) window.clearTimeout(refreshNoticeTimerRef.current);
+      setRefreshing(true);
+      setRefreshNotice(undefined);
+      if (activeSidebarTab === 'artifacts') setOutputsRefreshRevision((current) => current + 1);
+      const previousFailureRevision = useWaggleRuntimeStore.getState().runtimeFailureRevision;
+      await refreshProjectSessions(projectId);
+      await Promise.all([
+        refreshProjectFiles(projectId, selectedRunId),
+        refreshAgentPackages(projectId),
+        refreshModelProvidersFromControlPlane(client.sdk.models),
+        activeSidebarTab === 'doctor'
+          ? refreshDiagnostics()
+          : activeSidebarTab === 'artifacts'
+            ? Promise.resolve()
+            : refreshProjectChanges(projectId, selectedRunId),
+      ]);
+      const runtime = useWaggleRuntimeStore.getState();
+      const ui = useUIStore.getState();
+      const refreshError = runtime.runtimeFailureRevision !== previousFailureRevision
+        ? runtime.server.lastError
+        : ui.modelDiscoveryStatus === 'error' || ui.modelDiscoveryStatus === 'stale'
+          ? ui.modelDiscoveryMessage
+          : runtime.projectFiles.status === 'error' || runtime.projectFiles.status === 'denied'
+            ? runtime.projectFiles.message
+            : activeSidebarTab !== 'artifacts' && runtime.projectChanges.status === 'error'
+              ? runtime.projectChanges.message
+          : undefined;
+      if (refreshError) {
+        setRefreshNotice({ tone: 'error', message: refreshError });
+        return;
+      }
+      clearServerError();
+      if (activeSidebarTab === 'artifacts') return;
+      setRefreshNotice({ tone: 'success', message: 'Project data and capabilities refreshed.' });
+      refreshNoticeTimerRef.current = window.setTimeout(() => setRefreshNotice(undefined), 3_000);
+    })().finally(() => {
+      refreshPromiseRef.current = null;
+      setRefreshing(false);
+    });
+    refreshPromiseRef.current = operation;
+    return operation;
   };
 
   const retryProjectFiles = () => {
@@ -378,12 +427,19 @@ export function ProjectFilesPane() {
                 <Wrench size={13} />
               </Link>
             )}
-            <button type="button" onClick={refresh} title="Refresh workbench" aria-label="Refresh workbench" className="flex h-7 w-7 items-center justify-center rounded-md text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
-              <RefreshCcw size={13} />
+            <button type="button" onClick={() => void refresh()} disabled={refreshing} aria-busy={refreshing} title="Refresh workbench" aria-label="Refresh workbench" className="flex h-7 w-7 items-center justify-center rounded-md text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary disabled:cursor-wait disabled:opacity-60">
+              <RefreshCcw size={13} className={refreshing ? 'animate-spin' : undefined} />
             </button>
           </div>
         </div>
       </div>
+
+      {refreshNotice && (
+        <div role={refreshNotice.tone === 'error' ? 'alert' : 'status'} data-workbench-refresh-status={refreshNotice.tone} className={cn('flex items-center gap-2 border-b px-3 py-2 text-[11px]', refreshNotice.tone === 'error' ? 'border-wg-danger/30 bg-wg-danger/5 text-wg-danger' : 'border-wg-border-subtle bg-wg-bg-surface text-wg-text-muted')}>
+          <span className="min-w-0 flex-1 break-words">{refreshNotice.message}</span>
+          {refreshNotice.tone === 'error' && <button type="button" onClick={() => setDiagnosticsOpen(true)} className="shrink-0 rounded px-1.5 py-1 font-medium text-wg-text-secondary hover:bg-wg-bg-elevated hover:text-wg-text-primary">Diagnostics</button>}
+        </div>
+      )}
 
       <div className="space-y-2 border-b border-wg-border-subtle p-3">
         {activeSidebarTab === 'sessions' && (

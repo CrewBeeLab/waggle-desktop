@@ -174,6 +174,13 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.match(runtimeArchitectureSource, /policy:\s*{/);
   assert.doesNotMatch(runtimeStore, /sdk\.runs\.create\(/);
   assert.match(runtimeArchitectureSource, /refreshProjectSessions/);
+  assert.match(runtimeStore, /sessions: state\.sessionsProjectId === projectId \? state\.sessions : \[\]/);
+  assert.match(runtimeStore, /agentPackages: state\.agentPackages/);
+  assert.match(runtimeStore, /runtimeFailureRevision: state\.runtimeFailureRevision \+ 1/);
+  assert.match(runtimeStore, /latest\.runId === runId/);
+  assert.match(runtimeStore, /latestTime > serverTime/);
+  assert.match(runtimeStore, /!sessionIdsWithRunSummary\.has\(session\.id\)/);
+  assert.match(runtimeStore, /latestTime === serverTime && session\.status === 'ready'/);
   assert.doesNotMatch(runtimeStore, /sdk\.sessions\.runs/);
   assert.match(runtimeArchitectureSource, /projectsStatus/);
   assert.match(runtimeArchitectureSource, /projectsStatus: 'loading'/);

@@ -1,5 +1,5 @@
 import { FileOutput, PackageOpen } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useUIStore } from '@/app/state/ui-store';
 import { cn } from '@/shared/lib/cn';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
@@ -28,6 +28,11 @@ export default function ProjectOutputsPane({ projectId, query, refreshRevision }
   const server = useWaggleRuntimeStore((state) => state.server);
   const [outputs, setOutputs] = useState<OutputsState>({ status: 'idle', artifacts: [] });
   const [retryRevision, setRetryRevision] = useState(0);
+  const requestRef = useRef<{
+    client: typeof client;
+    projectId: string;
+    promise: ReturnType<typeof client.sdk.projects.artifacts>;
+  } | null>(null);
   const selectedObject = useUIStore((state) => state.selectedObject);
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
   const setActiveInspectorTab = useUIStore((state) => state.setActiveInspectorTab);
@@ -55,7 +60,11 @@ export default function ProjectOutputsPane({ projectId, query, refreshRevision }
     }
     let cancelled = false;
     setOutputs({ status: 'loading', artifacts: [] });
-    void client.sdk.projects.artifacts(projectId).then((response) => {
+    const pendingRequest = requestRef.current?.client === client && requestRef.current.projectId === projectId
+      ? requestRef.current.promise
+      : client.sdk.projects.artifacts(projectId);
+    requestRef.current = { client, projectId, promise: pendingRequest };
+    void pendingRequest.then((response) => {
       if (cancelled) return;
       const artifacts = response.artifacts.map((artifact) => ({
         id: artifact.artifactId,
@@ -68,6 +77,8 @@ export default function ProjectOutputsPane({ projectId, query, refreshRevision }
         : { status: 'empty', artifacts: [], message: 'No outputs have been reported for this Project yet.' });
     }).catch((error) => {
       if (!cancelled) setOutputs({ status: 'error', artifacts: [], message: error instanceof Error ? error.message : 'Unable to load outputs.' });
+    }).finally(() => {
+      if (requestRef.current?.promise === pendingRequest) requestRef.current = null;
     });
     return () => { cancelled = true; };
   }, [client, projectId, refreshRevision, retryRevision, server.mode, server.status]);

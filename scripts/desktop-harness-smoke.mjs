@@ -88,6 +88,7 @@ const state = {
   activeTaskSnapshotFlowConfirmationListRequests: 0,
   sessionPreferenceConfirmationListRequests: 0,
   sessionDraftConfirmationListRequests: 0,
+  capabilityRefreshConfirmationListRequests: 0,
   rendererReloads: 0,
   toolPublicViewRequests: [],
   cancelRequests: 0,
@@ -110,6 +111,9 @@ const state = {
   unauthorizedBearerRequests: 0,
   modelCatalogRequests: 0,
   modelConnectionRequests: 0,
+  agentPackageRequests: 0,
+  capabilityRefreshDelayMs: 0,
+  denySessionRefresh: false,
   modelConnectionValidationFailures: 0,
   modelConnectionMutations: [],
   modelConnections: [
@@ -682,6 +686,7 @@ function createMockControlPlane() {
       }
       if (request.method === 'GET' && pathname === '/waggle/v1/model-catalog') {
         state.modelCatalogRequests += 1;
+        if (state.capabilityRefreshDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, state.capabilityRefreshDelayMs));
         return json(response, 200, {
           version: 'sha256:harness-model-catalog',
           generatedAt: now(),
@@ -700,6 +705,7 @@ function createMockControlPlane() {
       }
       if (request.method === 'GET' && pathname === '/waggle/v1/model-connections') {
         state.modelConnectionRequests += 1;
+        if (state.capabilityRefreshDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, state.capabilityRefreshDelayMs));
         return json(response, 200, { modelConnections: state.modelConnections });
       }
       if (request.method === 'POST' && pathname === '/waggle/v1/model-connections') {
@@ -781,6 +787,8 @@ function createMockControlPlane() {
         return json(response, 200, { projectId, artifacts: [{ artifactId: 'artifact_harness_auth', path: changedPath, runId, toolCallId: 'tool_harness_patch', packageRef: { id: 'pkg_harness_default', version: '1.0.0' }, contentHash: 'sha256:harness-auth', createdAt: now() }] });
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/agent-packages`) {
+        state.agentPackageRequests += 1;
+        if (state.capabilityRefreshDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, state.capabilityRefreshDelayMs));
         return json(response, 200, { packages: [{ packageId: 'pkg_harness_default', displayName: 'Harness Default AgentPackage', version: '1.0.0', status: 'available', defaultAgentId: 'default', agents: [{ agentId: 'default', runnable: { default: true, fromRunRequest: true } }], mission: 'Exercise OpenCode-style Agent Harness flow.' }] });
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${crossProjectId}/files`) {
@@ -794,6 +802,8 @@ function createMockControlPlane() {
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/sessions`) {
         state.projectSessionListRequests.push(pathname);
+        if (state.capabilityRefreshDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, state.capabilityRefreshDelayMs));
+        if (state.denySessionRefresh) return json(response, 503, { error: 'HARNESS_SESSION_REFRESH_UNAVAILABLE', message: 'Harness Session refresh is temporarily unavailable.' });
         return json(response, 200, { sessions: state.sessions });
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${crossProjectId}/sessions`) {
@@ -1653,6 +1663,66 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       throw new Error(`Session draft switching caused confirmation refresh fanout. requests=${state.sessionDraftConfirmationListRequests}`);
     }
   });
+  await runUserFlowStep(['FE-CAP-01', 'FE-A11Y-01'], 'Refresh Project data and runtime capabilities without losing usable state', async () => {
+    const confirmationRequestsBefore = state.confirmationListRequests;
+    const baseline = {
+      sessions: state.projectSessionListRequests.length,
+      catalog: state.modelCatalogRequests,
+      connections: state.modelConnectionRequests,
+      packages: state.agentPackageRequests,
+    };
+    state.capabilityRefreshDelayMs = 250;
+    await call(`
+      const refresh = document.querySelector('button[aria-label="Refresh workbench"]');
+      const selected = document.querySelector('button[data-session-id][aria-current="page"]');
+      if (!refresh || !selected) throw new Error('Capability refresh precondition is unavailable');
+      window.__waggleRefreshHarness = { href: location.href, sessionId: selected.dataset.sessionId, draft: document.querySelector('textarea')?.value ?? '' };
+      refresh.click();
+      refresh.click();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (!refresh.disabled || refresh.getAttribute('aria-busy') !== 'true' || !refresh.querySelector('.animate-spin')) throw new Error('Refresh did not expose one truthful in-flight state: ' + refresh.outerHTML);
+      if (!document.querySelector('button[data-session-id="' + window.__waggleRefreshHarness.sessionId + '"]')) throw new Error('Refresh removed usable Session state while requests were pending');
+      await h.waitText('Project data and capabilities refreshed.', 12000);
+      if (location.href !== window.__waggleRefreshHarness.href || document.querySelector('textarea')?.value !== window.__waggleRefreshHarness.draft) throw new Error('Successful capability refresh changed the active task or draft');
+      return true;
+    `);
+    state.capabilityRefreshDelayMs = 0;
+    const successfulDelta = {
+      sessions: state.projectSessionListRequests.length - baseline.sessions,
+      catalog: state.modelCatalogRequests - baseline.catalog,
+      connections: state.modelConnectionRequests - baseline.connections,
+      packages: state.agentPackageRequests - baseline.packages,
+    };
+    if (Object.values(successfulDelta).some((count) => count !== 1)) throw new Error(`One refresh fanned out or skipped a capability request: ${JSON.stringify(successfulDelta)}`);
+
+    const failedSessionBaseline = state.projectSessionListRequests.length;
+    state.denySessionRefresh = true;
+    await call(`
+      const refresh = document.querySelector('button[aria-label="Refresh workbench"]');
+      refresh.click();
+      await h.waitText('HARNESS_SESSION_REFRESH_UNAVAILABLE', 20000);
+      const snapshot = window.__waggleRefreshHarness;
+      const selected = document.querySelector('button[data-session-id="' + snapshot.sessionId + '"]');
+      const alert = document.querySelector('[role="alert"][data-workbench-refresh-status="error"]');
+      if (!selected || !alert?.textContent?.includes('Diagnostics')) throw new Error('Failed refresh did not preserve Sessions with actionable recovery: ' + alert?.textContent);
+      if (location.href !== snapshot.href || document.querySelector('textarea')?.value !== snapshot.draft) throw new Error('Failed capability refresh changed the active task or draft');
+      return true;
+    `);
+    const failedSessionRequests = state.projectSessionListRequests.length - failedSessionBaseline;
+    if (failedSessionRequests < 1 || failedSessionRequests > 4) throw new Error(`Failed Session refresh exceeded its bounded transport attempts: ${failedSessionRequests}`);
+    await captureHarnessArtifact(cdp, 'fe-cap-01-capability-refresh-recovery', '[data-workbench-refresh-status="error"]');
+
+    state.denySessionRefresh = false;
+    await call(`
+      const refresh = document.querySelector('button[aria-label="Refresh workbench"]');
+      refresh.click();
+      await h.waitText('Project data and capabilities refreshed.', 12000);
+      if (document.querySelector('[data-workbench-refresh-status="error"]')) throw new Error('Capability refresh error did not clear after recovery');
+      return true;
+    `);
+    state.capabilityRefreshConfirmationListRequests = state.confirmationListRequests - confirmationRequestsBefore;
+    if (state.capabilityRefreshConfirmationListRequests > 3) throw new Error(`Capability refresh caused confirmation fanout. requests=${state.capabilityRefreshConfirmationListRequests}`);
+  });
   await runUserFlowStep(['FE-SES-21', 'FE-ATTN-01', 'FE-A11Y-01'], 'Prioritize and recover background outcomes from the Session attention surface', async () => {
     const confirmationRequestsBefore = state.confirmationListRequests;
     await call(`
@@ -2391,6 +2461,8 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       const alert = document.querySelector('[role="alert"]');
       const dialog = document.querySelector('[role="dialog"][aria-labelledby="model-provider-dialog-title"]');
       const providerInput = dialog?.querySelector('input');
+      const focusDeadline = Date.now() + 3000;
+      while (Date.now() < focusDeadline && document.activeElement !== providerInput) await new Promise((resolve) => setTimeout(resolve, 25));
       if (!alert || !dialog || document.activeElement !== providerInput) throw new Error('Missing-model recovery did not expose an accessible alert and focused settings dialog');
       if (document.querySelector('textarea')?.value !== draft) throw new Error('Missing-model recovery discarded the user draft');
       dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -2776,7 +2848,8 @@ async function main() {
       - state.crossProjectFlowConfirmationListRequests
       - state.activeTaskSnapshotFlowConfirmationListRequests
       - state.sessionPreferenceConfirmationListRequests
-      - state.sessionDraftConfirmationListRequests;
+      - state.sessionDraftConfirmationListRequests
+      - state.capabilityRefreshConfirmationListRequests;
     if (baselineConfirmationListRequests > confirmationRefreshBudget) throw new Error(`Expected replay-safe confirmation refresh coalescing. baselineRequests=${baselineConfirmationListRequests} retryRequests=${state.retryConfirmationListRequests} reloads=${state.rendererReloads} budget=${confirmationRefreshBudget}`);
     if (runRequest?.contextPatch?.fileReferences?.[0]?.path !== changedPath || runRequest.contextPatch.fileReferences[0].source !== 'waggle_desktop_project_files') {
       throw new Error(`Expected structured governed contextPatch file reference. request=${JSON.stringify(runRequest).slice(0, 1200)}`);
