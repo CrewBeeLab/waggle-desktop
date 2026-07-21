@@ -8,13 +8,22 @@ export function StatusBar() {
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const developerMode = useUIStore((state) => state.developerMode);
   const selectedRunId = useUIStore((state) => state.selectedRunId);
+  const taskAttentionItems = useUIStore((state) => state.taskAttentionItems);
   const toggleDeveloperMode = useUIStore((state) => state.toggleDeveloperMode);
   const server = useWaggleRuntimeStore((state) => state.server);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
+  const sessions = useWaggleRuntimeStore((state) => state.sessions);
   const runTransports = useWaggleRuntimeStore((state) => state.runTransports);
   const eventPreference = useWaggleRuntimeStore((state) => state.eventPreference);
   const warningCount = server.mode === 'fixture' || server.lastError ? 1 : 0;
   const activeRunTransport = selectRunTransport(runTransports, selectedRunId);
+  const detailedApprovalRunIds = new Set(pendingActions.map((action) => action.runId));
+  const summarizedApprovalCount = sessions.reduce((total, session) => total + (
+    (session.pendingActions > 0 || session.status === 'waiting_approval') && !detailedApprovalRunIds.has(session.runId ?? '')
+      ? Math.max(1, session.pendingActions)
+      : 0
+  ), 0);
+  const attentionCount = taskAttentionItems.length + summarizedApprovalCount + pendingActions.length;
   const liveUpdates = liveUpdatePresentation({
     activeRunTransport,
     eventPreference,
@@ -36,10 +45,10 @@ export function StatusBar() {
       </div>
 
       <div className="flex items-center gap-4">
-        {pendingActions.length > 0 && (
-          <button type="button" onClick={() => setPendingActionsOpen(true)} className="flex h-6 cursor-pointer items-center gap-1.5 px-1 text-wg-honey transition-colors hover:text-wg-honey-soft" title="Open actions required">
+        {attentionCount > 0 && (
+          <button type="button" onClick={() => setPendingActionsOpen(true)} data-task-attention-count={attentionCount} className="flex h-6 cursor-pointer items-center gap-1.5 px-1 text-wg-honey transition-colors hover:text-wg-honey-soft" title="Open task activity">
             <ShieldQuestion size={12} />
-            <span>{pendingActions.length} action{pendingActions.length === 1 ? '' : 's'} required</span>
+            <span>{attentionCount} task update{attentionCount === 1 ? '' : 's'}</span>
           </button>
         )}
         {warningCount > 0 && (

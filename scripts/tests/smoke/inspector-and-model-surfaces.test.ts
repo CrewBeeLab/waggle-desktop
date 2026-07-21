@@ -78,9 +78,10 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.equal(countEvidenceItems(cyclicEvidence, ['contexts']), 1);
 
   const utilityDrawers = await readProjectFile('src/app/layout/UtilityDrawers.tsx');
+  const taskActivityDrawer = await readProjectFile('src/app/layout/TaskActivityDrawer.tsx');
   const controlPlaneConnectionDialog = await readProjectFile('src/features/projects/components/ControlPlaneConnectionDialog.tsx');
   assert.match(utilityDrawers, /ControlPlaneConnectionDialog/);
-  assert.match(utilityDrawers, /ActionsRequiredDrawer/);
+  assert.match(utilityDrawers, /LazyTaskActivityDrawer/);
   assert.match(utilityDrawers, /useModalFocus/);
   assert.match(utilityDrawers, /aria-modal="true"/);
   assert.doesNotMatch(utilityDrawers, /function PendingActionsDrawer/);
@@ -92,21 +93,25 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(controlPlaneConnectionDialog, /http:\/\/127\.0\.0\.1:8787/);
   assert.match(controlPlaneConnectionDialog, /Leave blank to keep the saved token/);
   assert.match(controlPlaneConnectionDialog, /replacementToken \? \{ authToken: replacementToken \} : undefined/);
-  assert.match(utilityDrawers, /Actions Required/);
-  assert.match(utilityDrawers, /decidePendingAction/);
-  assert.match(utilityDrawers, /evaluateConfirmationReview/);
-  assert.match(utilityDrawers, /!review\.ready/);
-  assert.match(utilityDrawers, /Demo actions are illustrative and cannot be submitted to a live Control Plane/);
-  assert.match(utilityDrawers, /developerMode && <div[^>]*>runId=\{action\.runId\} · boundary=\{action\.boundary\}/);
-  assert.match(utilityDrawers, /confirmationDecisionsInFlight/);
-  assert.doesNotMatch(utilityDrawers, /client\.decideConfirmation/);
+  assert.match(taskActivityDrawer, /Task activity/);
+  assert.match(taskActivityDrawer, /taskAttentionItems/);
+  assert.match(taskActivityDrawer, /data-task-attention-kind/);
+  assert.match(taskActivityDrawer, /Open task/);
+  assert.match(taskActivityDrawer, /decidePendingAction/);
+  assert.match(taskActivityDrawer, /evaluateConfirmationReview/);
+  assert.match(taskActivityDrawer, /!review\.ready/);
+  assert.match(taskActivityDrawer, /Demo actions are illustrative and cannot be submitted to a live Control Plane/);
+  assert.match(taskActivityDrawer, /developerMode && <div[^>]*>runId=\{action\.runId\} · boundary=\{action\.boundary\}/);
+  assert.match(taskActivityDrawer, /confirmationDecisionsInFlight/);
+  assert.doesNotMatch(taskActivityDrawer, /client\.decideConfirmation/);
   assert.doesNotMatch(utilityDrawers, /Pending Actions/);
   assert.doesNotMatch(utilityDrawers, /Fixture fallback/);
 
   const statusBar = await readProjectFile('src/app/layout/StatusBar.tsx');
   const liveUpdateViewModel = await readProjectFile('src/shared/waggle/live-update-view-model.ts');
-  assert.match(statusBar, /pendingActions\.length > 0/);
-  assert.match(statusBar, /Open actions required/);
+  assert.match(statusBar, /attentionCount > 0/);
+  assert.match(statusBar, /Open task activity/);
+  assert.match(statusBar, /data-task-attention-count/);
   assert.doesNotMatch(statusBar, /No action required/);
   assert.doesNotMatch(statusBar, /0 warnings/);
   assert.match(statusBar, /warningCount > 0/);

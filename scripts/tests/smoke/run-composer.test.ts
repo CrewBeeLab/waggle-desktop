@@ -1498,7 +1498,8 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /sessionReportsActiveRun/);
   assert.match(runConsole, /sessionReportsTerminalRun/);
   assert.match(runConsole, /replayingHistoricalTerminalRun/);
-  assert.match(runConsole, /!sessionReportsTerminalRun && \(sessionReportsActiveRun/);
+  assert.match(runConsole, /authoritativePendingActions\.length > 0/);
+  assert.match(runConsole, /needsApproval[\s\S]*\|\| \(!sessionReportsTerminalRun && \(sessionReportsActiveRun/);
   assert.match(runConsole, /useLiveRunSummary/);
   assert.match(runConsole, /activeSession\?\.status === 'running'/);
   assert.match(runConsole, /activeSession\?\.status === 'waiting_approval'/);

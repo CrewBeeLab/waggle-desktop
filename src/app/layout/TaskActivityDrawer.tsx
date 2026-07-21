@@ -1,0 +1,122 @@
+import { useEffect, useState } from 'react';
+import { ExternalLink, ShieldQuestion } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { DrawerShell } from '@/app/layout/DrawerShell';
+import { useUIStore } from '@/app/state/ui-store';
+import { evaluateConfirmationReview } from '@/features/runs/confirmation-review';
+import { cn } from '@/shared/lib/cn';
+import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
+
+export function TaskActivityDrawer() {
+  const navigate = useNavigate();
+  const open = useUIStore((state) => state.pendingActionsOpen);
+  const setOpen = useUIStore((state) => state.setPendingActionsOpen);
+  const selectedProjectId = useUIStore((state) => state.selectedProjectId);
+  const selectedSessionId = useUIStore((state) => state.selectedSessionId);
+  const selectedRunId = useUIStore((state) => state.selectedRunId);
+  const setSelectedObject = useUIStore((state) => state.setSelectedObject);
+  const taskAttentionItems = useUIStore((state) => state.taskAttentionItems);
+  const dismissTaskAttention = useUIStore((state) => state.dismissTaskAttention);
+  const developerMode = useUIStore((state) => state.developerMode);
+  const server = useWaggleRuntimeStore((state) => state.server);
+  const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
+  const sessions = useWaggleRuntimeStore((state) => state.sessions);
+  const projectChanges = useWaggleRuntimeStore((state) => state.projectChanges);
+  const confirmationDecisionsInFlight = useWaggleRuntimeStore((state) => state.confirmationDecisionsInFlight);
+  const refreshPendingActions = useWaggleRuntimeStore((state) => state.refreshPendingActions);
+  const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
+  const detailedApprovalRunIds = new Set(pendingActions.map((action) => action.runId));
+  const approvalSessions = sessions.filter((session) => session.pendingActions > 0 || session.status === 'waiting_approval');
+  const backgroundApprovalSessions = approvalSessions.filter((session) => !detailedApprovalRunIds.has(session.runId ?? ''));
+  const summarizedApprovalCount = backgroundApprovalSessions.reduce((total, session) => total + Math.max(1, session.pendingActions), 0);
+  const approvalCount = summarizedApprovalCount + pendingActions.length;
+  const attentionCount = approvalCount + taskAttentionItems.length;
+
+  useEffect(() => {
+    if (open) void refreshPendingActions(selectedRunId);
+  }, [open, refreshPendingActions, selectedRunId]);
+
+  const decide = async (runId: string, confirmationId: string, decision: 'approve' | 'deny') => {
+    if (server.mode !== 'live' || server.status !== 'connected') return;
+    setDecisionError(null);
+    try {
+      await decidePendingAction(runId, confirmationId, decision);
+    } catch (error) {
+      setDecisionError(error instanceof Error ? error.message : `Unable to ${decision} confirmation.`);
+    }
+  };
+
+  const openTask = (projectId: string, sessionId: string, runId?: string, attentionId?: string) => {
+    setSelectedObject(runId ? { type: 'run', projectId, sessionId, runId } : { type: 'session', projectId, sessionId });
+    if (attentionId) dismissTaskAttention(attentionId);
+    setOpen(false);
+    navigate(`/workbench/${projectId}/session/${sessionId}${runId ? `?runId=${encodeURIComponent(runId)}` : ''}`);
+  };
+
+  const viewEvidence = (confirmationId: string, runId: string) => {
+    const session = sessions.find((item) => item.runId === runId);
+    const projectId = session?.projectId ?? selectedProjectId;
+    const sessionId = session?.id ?? selectedSessionId;
+    if (!projectId || !sessionId) return;
+    setSelectedObject({ type: 'confirmation', projectId, sessionId, runId, confirmationId });
+    setOpen(false);
+    navigate(`/workbench/${projectId}/session/${sessionId}?runId=${encodeURIComponent(runId)}`);
+  };
+
+  const outcomeLabel = (kind: typeof taskAttentionItems[number]['kind']) => ({
+    completed: 'Completed', failed: 'Failed', stopped: 'Stopped', timed_out: 'Timed out',
+  })[kind];
+
+  return (
+    <DrawerShell title="Task activity" subtitle="Review requests and outcomes across your sessions." open={open} onClose={() => setOpen(false)}>
+      <div className="mb-4 flex items-center gap-2 rounded border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-secondary" role="status">
+        <ShieldQuestion size={14} className={attentionCount > 0 ? 'text-wg-honey' : 'text-wg-text-muted'} />
+        <span>{attentionCount > 0 ? `${attentionCount} item${attentionCount === 1 ? '' : 's'} need your attention` : 'You are caught up'}</span>
+      </div>
+      {decisionError && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs text-wg-danger" role="alert">{decisionError}</div>}
+      <div className="space-y-3">
+        {backgroundApprovalSessions.map((session) => (
+          <div key={`approval:${session.id}`} data-task-attention-kind="approval" className="rounded-xl border border-wg-honey/30 bg-wg-honey/5 p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0"><div className="truncate text-sm font-medium text-wg-text-primary">{session.title}</div><div className="mt-1 text-xs text-wg-text-muted">The agent is waiting for your review.</div></div>
+              <span className="shrink-0 rounded border border-wg-honey/30 bg-wg-honey/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-honey">Action required</span>
+            </div>
+            <div className="mt-4 flex justify-end"><button type="button" onClick={() => openTask(session.projectId, session.id, session.runId)} className="rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">Open task</button></div>
+          </div>
+        ))}
+        {pendingActions.map((action) => {
+          const decisionInFlight = confirmationDecisionsInFlight[action.id];
+          const review = evaluateConfirmationReview(action, projectChanges.changes);
+          return (
+            <div key={action.id} aria-busy={Boolean(decisionInFlight)} className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
+              <div className="mb-3 flex items-start justify-between gap-3"><div><div className="text-sm font-medium text-wg-text-primary">{action.title}</div><div className="mt-1 text-xs text-wg-text-muted">{action.sessionTitle}</div></div><span className="rounded border border-wg-honey/30 bg-wg-honey/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-honey">Action required</span></div>
+              <p className="text-sm leading-relaxed text-wg-text-secondary">{action.description}</p>
+              {action.target && action.target !== 'pending-change' && <div className="mt-3 rounded border border-wg-border-subtle bg-wg-bg-panel px-3 py-2 font-mono text-[11px] text-wg-text-muted">{action.target}</div>}
+              {developerMode && <div className="mt-2 font-mono text-[10px] text-wg-text-faint">runId={action.runId} · boundary={action.boundary} · requested={action.requestedAt}</div>}
+              {!review.ready && <div className="mt-3 rounded border border-wg-honey/25 bg-wg-honey/10 px-3 py-2 text-xs leading-relaxed text-wg-honey" role="status">{review.reason}</div>}
+              {action.origin === 'fixture' && <div className="mt-3 rounded border border-wg-border-subtle bg-wg-bg-panel px-3 py-2 text-xs leading-relaxed text-wg-text-muted">Demo actions are illustrative and cannot be submitted to a live Control Plane.</div>}
+              <div className="mt-4 flex items-center justify-end gap-2">
+                <button type="button" onClick={() => viewEvidence(action.id, action.runId)} disabled={!selectedProjectId} className="flex items-center gap-1.5 rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-60"><ExternalLink size={13} /> Review</button>
+                <button type="button" disabled={action.origin === 'fixture' || Boolean(decisionInFlight)} onClick={() => void decide(action.runId, action.id, 'deny')} className="rounded border border-wg-danger/30 px-3 py-1.5 text-xs font-medium text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-60">{decisionInFlight === 'deny' ? 'Denying…' : 'Deny'}</button>
+                <button type="button" disabled={action.origin === 'fixture' || Boolean(decisionInFlight) || !review.ready} onClick={() => void decide(action.runId, action.id, 'approve')} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-60">{decisionInFlight === 'approve' ? 'Approving…' : 'Approve Once'}</button>
+              </div>
+              {decisionInFlight && <div className="mt-2 text-[11px] text-wg-text-muted" role="status">Submitting decision to the Control Plane…</div>}
+            </div>
+          );
+        })}
+        {taskAttentionItems.map((item) => {
+          const failed = item.kind === 'failed' || item.kind === 'timed_out';
+          return (
+            <div key={item.id} data-task-attention-kind={item.kind} className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
+              <div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="truncate text-sm font-medium text-wg-text-primary">{item.sessionTitle}</div><div className="mt-1 text-xs text-wg-text-muted">{failed ? 'This background task needs review.' : 'This background task has a new outcome.'}</div></div><span className={cn('shrink-0 rounded border px-1.5 py-0.5 text-[10px] uppercase tracking-wider', failed ? 'border-wg-danger/30 bg-wg-danger/10 text-wg-danger' : 'border-wg-border-default bg-wg-bg-panel text-wg-text-secondary')}>{outcomeLabel(item.kind)}</span></div>
+              {developerMode && <div className="mt-2 font-mono text-[10px] text-wg-text-faint">runId={item.runId} · updated={item.updatedAt}</div>}
+              <div className="mt-4 flex items-center justify-end gap-2"><button type="button" onClick={() => dismissTaskAttention(item.id)} className="rounded px-3 py-1.5 text-xs text-wg-text-muted transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">Dismiss</button><button type="button" onClick={() => openTask(item.projectId, item.sessionId, item.runId, item.id)} className="rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">Open task</button></div>
+            </div>
+          );
+        })}
+        {attentionCount === 0 && <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4 text-sm text-wg-text-muted">No task updates need your attention.</div>}
+      </div>
+    </DrawerShell>
+  );
+}

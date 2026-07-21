@@ -58,6 +58,17 @@ export interface LastWorkbenchSelection {
   runId?: string;
 }
 
+export type TaskAttentionKind = 'completed' | 'failed' | 'stopped' | 'timed_out';
+export interface TaskAttentionItem {
+  id: string;
+  projectId: string;
+  sessionId: string;
+  runId: string;
+  sessionTitle: string;
+  kind: TaskAttentionKind;
+  updatedAt: string;
+}
+
 export interface ModelDiscoveryClient {
   catalog: () => Promise<ModelCatalog>;
   connections: () => Promise<ModelConnectionsResponse>;
@@ -91,6 +102,8 @@ interface UIState {
   selectedRunId?: string;
   selectedObject: SelectedObject;
   selectedToolDetail?: ToolInspectorSnapshot;
+  taskAttentionItems: TaskAttentionItem[];
+  taskAttentionReadIds: string[];
   modelProviders: ModelProviderViewModel[];
   deviceModelProviders: ModelProviderViewModel[];
   serverModelCatalog?: ModelCatalog;
@@ -118,6 +131,9 @@ interface UIState {
   setRunId: (id: string | undefined) => void;
   setSelectedObject: (obj: SelectedObject) => void;
   setSelectedToolDetail: (detail: ToolInspectorSnapshot | undefined) => void;
+  recordTaskAttention: (item: TaskAttentionItem) => void;
+  dismissTaskAttention: (id: string) => void;
+  markSessionAttentionRead: (sessionId: string) => void;
   setSelectedAgent: (agent: ComposerAgentSelection) => void;
   setSelectedModel: (model: ComposerModelSelection) => void;
   setReasoningEffort: (effort: ReasoningEffort) => void;
@@ -132,6 +148,10 @@ const sidebarCollapsedStorageKey = 'waggle.desktop.sidebarCollapsed';
 const modelPreferenceStorageKey = 'waggle.desktop.modelPreference';
 const modelProvidersStorageKey = 'waggle.desktop.modelProviders';
 const lastWorkbenchSelectionStorageKey = 'waggle.desktop.lastWorkbenchSelection';
+const taskAttentionStorageKey = 'waggle.desktop.taskAttention';
+const taskAttentionReadStorageKey = 'waggle.desktop.taskAttentionRead';
+const maxTaskAttentionItems = 50;
+const maxTaskAttentionReadIds = 100;
 
 const stringField = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
 
@@ -157,6 +177,46 @@ const persistLastWorkbenchSelection = (selection: LastWorkbenchSelection) => {
     globalThis.localStorage?.setItem(lastWorkbenchSelectionStorageKey, JSON.stringify(selection));
   } catch (error) {
     console.debug('Unable to persist last workbench selection.', error);
+  }
+};
+
+const readTaskAttentionItems = (): TaskAttentionItem[] => {
+  try {
+    const parsed = JSON.parse(globalThis.localStorage?.getItem(taskAttentionStorageKey) ?? '[]') as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is TaskAttentionItem => {
+      if (!item || typeof item !== 'object') return false;
+      const record = item as Record<string, unknown>;
+      return ['id', 'projectId', 'sessionId', 'runId', 'sessionTitle', 'kind', 'updatedAt'].every((key) => typeof record[key] === 'string')
+        && ['completed', 'failed', 'stopped', 'timed_out'].includes(String(record.kind));
+    }).slice(0, maxTaskAttentionItems);
+  } catch {
+    return [];
+  }
+};
+
+const persistTaskAttentionItems = (items: TaskAttentionItem[]) => {
+  try {
+    globalThis.localStorage?.setItem(taskAttentionStorageKey, JSON.stringify(items));
+  } catch {
+    // Bounded non-sensitive attention metadata remains best effort.
+  }
+};
+
+const readTaskAttentionReadIds = (): string[] => {
+  try {
+    const parsed = JSON.parse(globalThis.localStorage?.getItem(taskAttentionReadStorageKey) ?? '[]') as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string').slice(0, maxTaskAttentionReadIds) : [];
+  } catch {
+    return [];
+  }
+};
+
+const persistTaskAttentionReadIds = (ids: string[]) => {
+  try {
+    globalThis.localStorage?.setItem(taskAttentionReadStorageKey, JSON.stringify(ids));
+  } catch {
+    // Bounded non-sensitive read markers remain best effort.
   }
 };
 
@@ -282,6 +342,8 @@ export const useUIStore = create<UIState>((set) => ({
   selectedRunId: undefined,
   selectedObject: { type: 'none' },
   selectedToolDetail: undefined,
+  taskAttentionItems: readTaskAttentionItems(),
+  taskAttentionReadIds: readTaskAttentionReadIds(),
   modelProviders: readModelProviders(),
   deviceModelProviders: [],
   serverModelCatalog: undefined,
@@ -360,6 +422,30 @@ export const useUIStore = create<UIState>((set) => ({
     };
   }),
   setSelectedToolDetail: (selectedToolDetail) => set({ selectedToolDetail }),
+  recordTaskAttention: (item) => set((state) => {
+    if (state.taskAttentionReadIds.includes(item.id)) return state;
+    const taskAttentionItems = [item, ...state.taskAttentionItems.filter((existing) => existing.id !== item.id)]
+      .slice(0, maxTaskAttentionItems);
+    persistTaskAttentionItems(taskAttentionItems);
+    return { taskAttentionItems };
+  }),
+  dismissTaskAttention: (id) => set((state) => {
+    const taskAttentionItems = state.taskAttentionItems.filter((item) => item.id !== id);
+    const taskAttentionReadIds = [id, ...state.taskAttentionReadIds.filter((existing) => existing !== id)].slice(0, maxTaskAttentionReadIds);
+    persistTaskAttentionItems(taskAttentionItems);
+    persistTaskAttentionReadIds(taskAttentionReadIds);
+    return { taskAttentionItems, taskAttentionReadIds };
+  }),
+  markSessionAttentionRead: (sessionId) => set((state) => {
+    const readItems = state.taskAttentionItems.filter((item) => item.sessionId === sessionId);
+    const taskAttentionItems = state.taskAttentionItems.filter((item) => item.sessionId !== sessionId);
+    if (taskAttentionItems.length === state.taskAttentionItems.length) return state;
+    const readIds = new Set(readItems.map((item) => item.id));
+    const taskAttentionReadIds = [...readIds, ...state.taskAttentionReadIds.filter((id) => !readIds.has(id))].slice(0, maxTaskAttentionReadIds);
+    persistTaskAttentionItems(taskAttentionItems);
+    persistTaskAttentionReadIds(taskAttentionReadIds);
+    return { taskAttentionItems, taskAttentionReadIds };
+  }),
   setSelectedAgent: (selectedAgent) => set({ selectedAgent }),
   setSelectedModel: (selectedModel) => set((state) => {
     hasExplicitModelPreference = true;

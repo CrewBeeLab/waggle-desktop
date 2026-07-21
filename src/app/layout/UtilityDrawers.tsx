@@ -1,12 +1,13 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Activity, AlertTriangle, Check, CheckCircle2, Copy, Cpu, ExternalLink, Server, ShieldQuestion, X } from 'lucide-react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Activity, AlertTriangle, Check, CheckCircle2, Copy, Cpu, Server, ShieldQuestion, X } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
 import { ControlPlaneConnectionDialog } from '@/features/projects/components/ControlPlaneConnectionDialog';
-import { evaluateConfirmationReview } from '@/features/runs/confirmation-review';
 import { cn } from '@/shared/lib/cn';
 import { useModalFocus } from '@/shared/hooks/use-modal-focus';
 import { buildSafeDiagnosticsReport } from '@/shared/security/diagnostics-report';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
+
+const LazyTaskActivityDrawer = lazy(() => import('@/app/layout/TaskActivityDrawer').then((module) => ({ default: module.TaskActivityDrawer })));
 
 function DrawerShell({ title, subtitle, open, onClose, children }: { title: string; subtitle: string; open: boolean; onClose: () => void; children: ReactNode }) {
   const titleId = `drawer-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
@@ -37,99 +38,6 @@ function DrawerShell({ title, subtitle, open, onClose, children }: { title: stri
         <div className="h-[calc(100%-56px)] overflow-y-auto p-5">{children}</div>
       </aside>
     </div>
-  );
-}
-
-function ActionsRequiredDrawer() {
-  const open = useUIStore((state) => state.pendingActionsOpen);
-  const setOpen = useUIStore((state) => state.setPendingActionsOpen);
-  const selectedProjectId = useUIStore((state) => state.selectedProjectId);
-  const selectedRunId = useUIStore((state) => state.selectedRunId);
-  const setSelectedObject = useUIStore((state) => state.setSelectedObject);
-  const developerMode = useUIStore((state) => state.developerMode);
-  const server = useWaggleRuntimeStore((state) => state.server);
-  const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
-  const projectChanges = useWaggleRuntimeStore((state) => state.projectChanges);
-  const confirmationDecisionsInFlight = useWaggleRuntimeStore((state) => state.confirmationDecisionsInFlight);
-  const refreshPendingActions = useWaggleRuntimeStore((state) => state.refreshPendingActions);
-  const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
-  const [decisionError, setDecisionError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (open) {
-      void refreshPendingActions(selectedRunId);
-    }
-  }, [open, refreshPendingActions, selectedRunId]);
-
-  const decide = async (runId: string, confirmationId: string, decision: 'approve' | 'deny') => {
-    if (server.mode !== 'live' || server.status !== 'connected') return;
-    setDecisionError(null);
-    try {
-      await decidePendingAction(runId, confirmationId, decision);
-    } catch (error) {
-      setDecisionError(error instanceof Error ? error.message : `Unable to ${decision} confirmation.`);
-    }
-  };
-
-  const viewEvidence = (confirmationId: string, runId: string) => {
-    if (!selectedProjectId) return;
-
-    setSelectedObject({
-      type: 'confirmation',
-      projectId: selectedProjectId,
-      sessionId: 'sdk',
-      runId,
-      confirmationId,
-    });
-    setOpen(false);
-  };
-
-  return (
-    <DrawerShell title="Actions Required" subtitle="Review requests that paused the current session." open={open} onClose={() => setOpen(false)}>
-      <div className="mb-4 flex items-center gap-2 rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs text-wg-honey">
-        <ShieldQuestion size={14} />
-        <span>{pendingActions.length} action{pendingActions.length === 1 ? '' : 's'} required in the current session</span>
-      </div>
-      {decisionError && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs text-wg-danger" role="alert">{decisionError}</div>}
-
-      <div className="space-y-3">
-        {pendingActions.map((action) => {
-          const decisionInFlight = confirmationDecisionsInFlight[action.id];
-          const review = evaluateConfirmationReview(action, projectChanges.changes);
-          return (
-          <div key={action.id} aria-busy={Boolean(decisionInFlight)} className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
-            <div className="mb-3 flex items-start justify-between gap-3">
-              <div>
-                <div className="text-sm font-medium text-wg-text-primary">{action.title}</div>
-                <div className="mt-1 text-xs text-wg-text-muted">{action.sessionTitle}</div>
-              </div>
-              <span className="rounded border border-wg-honey/30 bg-wg-honey/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-honey">Action required</span>
-            </div>
-
-            <p className="text-sm leading-relaxed text-wg-text-secondary">{action.description}</p>
-            {action.target && action.target !== 'pending-change' && <div className="mt-3 rounded border border-wg-border-subtle bg-wg-bg-panel px-3 py-2 font-mono text-[11px] text-wg-text-muted">{action.target}</div>}
-            {developerMode && <div className="mt-2 font-mono text-[10px] text-wg-text-faint">runId={action.runId} · boundary={action.boundary} · requested={action.requestedAt}</div>}
-            {!review.ready && <div className="mt-3 rounded border border-wg-honey/25 bg-wg-honey/10 px-3 py-2 text-xs leading-relaxed text-wg-honey" role="status">{review.reason}</div>}
-            {action.origin === 'fixture' && <div className="mt-3 rounded border border-wg-border-subtle bg-wg-bg-panel px-3 py-2 text-xs leading-relaxed text-wg-text-muted">Demo actions are illustrative and cannot be submitted to a live Control Plane.</div>}
-
-            <div className="mt-4 flex items-center justify-end gap-2">
-              <button type="button" onClick={() => viewEvidence(action.id, action.runId)} disabled={!selectedProjectId} className="flex items-center gap-1.5 rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-60">
-                <ExternalLink size={13} /> Review
-              </button>
-              <button type="button" disabled={action.origin === 'fixture' || Boolean(decisionInFlight)} onClick={() => void decide(action.runId, action.id, 'deny')} className="rounded border border-wg-danger/30 px-3 py-1.5 text-xs font-medium text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-60">{decisionInFlight === 'deny' ? 'Denying…' : 'Deny'}</button>
-              <button type="button" disabled={action.origin === 'fixture' || Boolean(decisionInFlight) || !review.ready} onClick={() => void decide(action.runId, action.id, 'approve')} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey transition-colors hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-60">{decisionInFlight === 'approve' ? 'Approving…' : 'Approve Once'}</button>
-            </div>
-            {decisionInFlight && <div className="mt-2 text-[11px] text-wg-text-muted" role="status">Submitting decision to the Control Plane…</div>}
-          </div>
-          );
-        })}
-        {pendingActions.length === 0 && (
-          <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4 text-sm text-wg-text-muted">
-            No action required for the current run.
-          </div>
-        )}
-      </div>
-    </DrawerShell>
   );
 }
 
@@ -348,9 +256,10 @@ function DiagnosticsDrawer() {
 }
 
 export function UtilityDrawers() {
+  const taskActivityOpen = useUIStore((state) => state.pendingActionsOpen);
   return (
     <>
-      <ActionsRequiredDrawer />
+      {taskActivityOpen && <Suspense fallback={null}><LazyTaskActivityDrawer /></Suspense>}
       <DiagnosticsDrawer />
       <ControlPlaneConnectionDialog />
     </>

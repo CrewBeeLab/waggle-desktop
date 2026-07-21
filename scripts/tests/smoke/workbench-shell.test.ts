@@ -249,6 +249,10 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(statusBar, /selectRunTransport\(runTransports, selectedRunId\)/);
   assert.match(runtimeProvider, /useUIStore\.getState\(\)\.selectedRunId !== runId/);
   assert.match(runtimeProvider, /session\.id !== selection\.selectedSessionId/);
+  assert.match(runtimeProvider, /recordTaskAttention/);
+  assert.match(runtimeProvider, /markSessionAttentionRead/);
+  assert.match(uiStore, /taskAttentionReadStorageKey/);
+  assert.match(uiStore, /state\.taskAttentionReadIds\.includes\(item\.id\)/);
   assert.match(runtimeProvider, /window\.setTimeout/);
   assert.match(runtimeProvider, /import\('@\/shared\/waggle\/run-watch-registry'\)/);
   assert.doesNotMatch(topCommandBar, /Command palette is coming soon/);

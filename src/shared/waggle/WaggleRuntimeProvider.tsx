@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef } from 'react';
-import { useUIStore } from '@/app/state/ui-store';
+import { useUIStore, type TaskAttentionKind } from '@/app/state/ui-store';
 import type { BackgroundRunWatchRegistry, BackgroundRunWatchTarget } from '@/shared/waggle/run-watch-registry';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
@@ -15,6 +15,15 @@ const backgroundTargets = (): BackgroundRunWatchTarget[] => {
   ));
 };
 
+const terminalAttentionKind = (status: string): TaskAttentionKind | undefined => {
+  const normalized = status.toLowerCase();
+  if (normalized.includes('fail')) return 'failed';
+  if (normalized.includes('expire') || normalized.includes('timeout')) return 'timed_out';
+  if (normalized.includes('cancel')) return 'stopped';
+  if (normalized.includes('done') || normalized.includes('succeed') || normalized.includes('complete')) return 'completed';
+  return undefined;
+};
+
 export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
   const initialize = useWaggleRuntimeStore((state) => state.initialize);
   const client = useWaggleRuntimeStore((state) => state.client);
@@ -26,6 +35,8 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
   const updateSessionRunState = useWaggleRuntimeStore((state) => state.updateSessionRunState);
   const selectedSessionId = useUIStore((state) => state.selectedSessionId);
   const selectedRunId = useUIStore((state) => state.selectedRunId);
+  const recordTaskAttention = useUIStore((state) => state.recordTaskAttention);
+  const markSessionAttentionRead = useUIStore((state) => state.markSessionAttentionRead);
   const refreshModelProvidersFromWaggleConfig = useUIStore((state) => state.refreshModelProvidersFromWaggleConfig);
   const refreshModelProvidersFromControlPlane = useUIStore((state) => state.refreshModelProvidersFromControlPlane);
   const markServerModelProvidersStale = useUIStore((state) => state.markServerModelProvidersStale);
@@ -69,7 +80,23 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
           // entry so an aborting background watcher cannot erase a newer foreground state.
           if (useUIStore.getState().selectedRunId !== runId) setRunTransport(runId, status);
         },
-        onSessionUpdate: updateSessionRunState,
+        onSessionUpdate: (sessionId, update) => {
+          const session = useWaggleRuntimeStore.getState().sessions.find((item) => item.id === sessionId);
+          updateSessionRunState(sessionId, update);
+          const kind = terminalAttentionKind(update.status);
+          const selection = useUIStore.getState();
+          if (kind && session && session.status !== update.status && selection.selectedSessionId !== sessionId && selection.selectedRunId !== update.runId) {
+            recordTaskAttention({
+              id: `${update.runId}:${kind}`,
+              projectId: session.projectId,
+              sessionId,
+              runId: update.runId,
+              sessionTitle: session.title,
+              kind,
+              updatedAt: update.updatedAt ?? new Date().toISOString(),
+            });
+          }
+        },
       });
       backgroundRunWatchRegistryRef.current = registry;
       registry.reconcile(backgroundTargets());
@@ -79,7 +106,11 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
       backgroundRunWatchRegistryRef.current?.stopAll();
       backgroundRunWatchRegistryRef.current = undefined;
     };
-  }, [client, serverMode, serverStatus, setRunEventCursor, setRunTransport, updateSessionRunState]);
+  }, [client, recordTaskAttention, serverMode, serverStatus, setRunEventCursor, setRunTransport, updateSessionRunState]);
+
+  useEffect(() => {
+    if (selectedSessionId) markSessionAttentionRead(selectedSessionId);
+  }, [markSessionAttentionRead, selectedSessionId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

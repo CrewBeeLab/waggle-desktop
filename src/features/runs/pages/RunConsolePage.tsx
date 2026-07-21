@@ -159,15 +159,19 @@ export function RunConsolePage() {
     ...resolvedConfirmationDecisionsFromEvents(displayEvents),
     ...resolvedConfirmationDecisions,
   }), [displayEvents, resolvedConfirmationDecisions]);
+  const authoritativePendingActions = useMemo(
+    () => pendingActions.filter((action) => action.runId === runId),
+    [pendingActions, runId],
+  );
   const timelinePendingConfirmations = useMemo(() => {
     const reducerConfirmations = replayingHistoricalTerminalRun ? [] : liveRunState?.pendingConfirmations ?? [];
     const existingIds = new Set(reducerConfirmations.map((confirmation, index) => confirmationId(confirmation, index)));
-    const recoveredConfirmations = sessionReportsTerminalRun ? [] : pendingActions.filter((action) => action.runId === runId && !existingIds.has(action.id));
+    const recoveredConfirmations = authoritativePendingActions.filter((action) => !existingIds.has(action.id));
     return [...reducerConfirmations, ...recoveredConfirmations];
-  }, [liveRunState?.pendingConfirmations, pendingActions, replayingHistoricalTerminalRun, runId, sessionReportsTerminalRun]);
+  }, [authoritativePendingActions, liveRunState?.pendingConfirmations, replayingHistoricalTerminalRun]);
   const unresolvedConfirmationCount = timelinePendingConfirmations.filter((confirmation, index) => !effectiveResolvedConfirmationDecisions[confirmationId(confirmation, index)]).length;
-  const needsApproval = !replayingHistoricalTerminalRun && (unresolvedConfirmationCount > 0
-    || (Object.keys(effectiveResolvedConfirmationDecisions).length === 0 && String(liveRunState?.status ?? '').includes('confirmation')));
+  const needsApproval = authoritativePendingActions.length > 0 || (!replayingHistoricalTerminalRun && (unresolvedConfirmationCount > 0
+    || (Object.keys(effectiveResolvedConfirmationDecisions).length === 0 && String(liveRunState?.status ?? '').includes('confirmation'))));
   const routeSessionUnavailable = Boolean(sessionId && sessionId !== 'sdk' && sessions.length > 0 && !activeSession);
   const currentRunTransport = runId ? runTransports[runId] : undefined;
   const liveUpdates = liveUpdatePresentation({
@@ -179,7 +183,8 @@ export function RunConsolePage() {
 
   const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel, projectId, activeSession?.actorRef ?? 'desktop:user');
   const sessionReportsActiveRun = activeSession?.status === 'running' || activeSession?.status === 'waiting_approval';
-  const runIsActive = Boolean(server.mode === 'live' && !sessionReportsTerminalRun && (sessionReportsActiveRun || (liveRunState && !liveRunState.completed && !liveRunState.failed && !hasTerminalRunEvent)));
+  const runIsActive = Boolean(server.mode === 'live' && (needsApproval
+    || (!sessionReportsTerminalRun && (sessionReportsActiveRun || (liveRunState && !liveRunState.completed && !liveRunState.failed && !hasTerminalRunEvent)))));
   const canSubmitFollowUp = (isOffline || Boolean(composerText.trim())) && !creatingRun && !runIsActive;
   const runLoopSummary = deriveRunLoopSummary(liveRunState, { disconnected: isOffline, fixture: isFixture, streamError: Boolean(liveRunError) });
   const terminalRunEvent = [...(liveRunState?.events ?? [])].reverse().find((event) => event.kind === 'run_event' && event.type.startsWith('run.'));

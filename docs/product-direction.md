@@ -193,7 +193,7 @@ Waggle Desktop 应让用户始终能回答六个问题：
 
 - Runtime state 以 `runId/sessionId` 为键管理多个 watcher、游标、传输状态和 optimistic state。
 - Session 列表实时显示 running、waiting for approval、failed、completed 和 unread outcome。
-- 增加统一的 Attention Queue，聚合确认、失败和完成结果。
+- 统一 Attention Queue 的 Phase 0 已聚合确认与本 Desktop 观察到的失败/完成结果，并保留有界未读/已读去重；要覆盖 Desktop 关闭期间和跨设备结果，仍必须由 Control Plane 提供可续传的任务级 attention feed。
 - 每个 Session 独立选择模型、AgentPackage 和 reasoning effort；切换前台焦点不改变后台执行。
 - 并排视图和模型比较只能消费同一并发原语，不能建立第二套运行状态。
 
