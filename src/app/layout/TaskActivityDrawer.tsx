@@ -76,7 +76,7 @@ export function TaskActivityDrawer() {
     <DrawerShell title="Task activity" subtitle="Review requests and outcomes across your sessions." open={open} onClose={() => setOpen(false)}>
       <div className="mb-4 flex items-center gap-2 rounded border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-secondary" role="status">
         <ShieldQuestion size={14} className={attentionCount > 0 ? 'text-wg-honey' : 'text-wg-text-muted'} />
-        <span>{attentionCount > 0 ? `${attentionCount} item${attentionCount === 1 ? '' : 's'} need your attention` : 'You are caught up'}</span>
+        <span>{attentionCount > 0 ? attentionCount === 1 ? '1 item needs your attention' : `${attentionCount} items need your attention` : 'You are caught up'}</span>
       </div>
       {decisionError && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs text-wg-danger" role="alert">{decisionError}</div>}
       <div className="space-y-3">

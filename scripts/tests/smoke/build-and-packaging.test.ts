@@ -8,6 +8,7 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.equal(packageJson.scripts?.test, 'tsx scripts/tests/desktop-smoke.ts');
   assert.equal(packageJson.scripts?.ci, 'npm run typecheck && npm test && npm run test:ui-toolkit && npm run build && npm run build:web && npm run test:bundle');
   assert.equal(packageJson.scripts?.['test:bundle'], 'node scripts/tests/bundle-budget.mjs');
+  assert.equal(packageJson.scripts?.['test:desktop:attention-recovery'], 'npm run build && node scripts/tests/desktop-attention-recovery.mjs');
   assert.match(packageJson.scripts?.['test:ui-toolkit'] ?? '', /frontend-ui-interaction-testing\/scripts\/test-toolkit\.mjs/);
   assert.match(packageJson.scripts?.['test:desktop:ui-cases'] ?? '', /run-ui-cases\.mjs --cases tests\/ui\/waggle-desktop\.cases\.json/);
   assert.match(packageJson.scripts?.['test:desktop:project-picker'] ?? '', /run-ui-cases\.mjs .*--case FE-PRJ-04/);
