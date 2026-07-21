@@ -83,6 +83,16 @@ async function startControlPlane() {
     if (request.method === 'GET' && pathname === '/waggle/v1/model-connections') return json(response, 200, { modelConnections: [] });
     if (request.method === 'GET' && pathname === '/waggle/v1/projects') return json(response, 200, { projects: [project()] });
     if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}`) return json(response, 200, { project: project() });
+    if (request.method === 'GET' && pathname === `/waggle/v1/projects/${recoveredProjectId}`) return json(response, 200, {
+      project: {
+        projectId: recoveredProjectId,
+        displayName: 'Recovered attention workspace',
+        status: 'active',
+        metadata: {},
+        createdAt: '2026-07-22T00:00:00.000Z',
+        updatedAt: '2026-07-22T00:01:00.000Z',
+      },
+    });
     if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/sessions`) return json(response, 200, { sessions: [] });
     if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/agent-packages`) return json(response, 200, { packages: [] });
     if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/files`) return json(response, 200, { projectId, path: '.', entries: [], truncated: false });

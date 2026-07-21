@@ -1351,6 +1351,9 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
         const cards = Array.from(activity?.querySelectorAll('[data-task-attention-kind]') ?? []).map((card) => ({ kind: card.dataset.taskAttentionKind, text: card.textContent }));
         throw new Error('Opening the outcome did not mark only that item read: ' + JSON.stringify({ count: remaining?.dataset.taskAttentionCount, cards, storage: localStorage.getItem('waggle.desktop.taskAttention'), read: localStorage.getItem('waggle.desktop.taskAttentionRead') }));
       }
+      // Include the RunConsole's bounded 250 ms confirmation refresh debounce in
+      // this route flow's own request budget instead of misattributing it later.
+      await new Promise((resolve) => setTimeout(resolve, 400));
       return true;
     `);
     state.attentionFlowConfirmationListRequests = state.confirmationListRequests - confirmationRequestsBefore;

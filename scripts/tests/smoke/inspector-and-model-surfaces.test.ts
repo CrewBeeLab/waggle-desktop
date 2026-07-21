@@ -97,6 +97,10 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(taskActivityDrawer, /taskAttentionItems/);
   assert.match(taskActivityDrawer, /data-task-attention-kind/);
   assert.match(taskActivityDrawer, /Open task/);
+  assert.match(taskActivityDrawer, /validateAttentionTargetAccess/);
+  assert.match(taskActivityDrawer, /The saved update is not an access grant/);
+  assert.match(taskActivityDrawer, /This task is no longer available/);
+  assert.match(taskActivityDrawer, /attentionOpenInFlight/);
   assert.match(taskActivityDrawer, /decidePendingAction/);
   assert.match(taskActivityDrawer, /evaluateConfirmationReview/);
   assert.match(taskActivityDrawer, /!review\.ready/);

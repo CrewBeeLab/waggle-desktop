@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { TaskAttentionFeedResponse, TaskAttentionItem } from '@crewbeelab/waggle-sdk/contracts';
-import { createAttentionFeedSync } from '../../../src/features/notifications/attention-feed.ts';
+import { createAttentionFeedSync, formatAttentionTargetAccessError, validateAttentionTargetAccess } from '../../../src/features/notifications/attention-feed.ts';
 
 const page = (nextCursor: string, items: TaskAttentionItem[] = [], hasMore = false): TaskAttentionFeedResponse => ({
   items,
@@ -51,4 +51,11 @@ export const verifyAttentionFeed = async () => {
   assert.equal(await sync(), 'rebaselined');
   assert.match(values.get('waggle.desktop.taskAttentionCursor') ?? '', /cursor-2/);
   assert.deepEqual(seen.map((entry) => entry.id), ['attn-1', 'attn-1']);
+
+  assert.equal(await validateAttentionTargetAccess({ projects: { get: async () => ({ project: { status: 'active' } }) } }, 'project-active'), true);
+  assert.equal(await validateAttentionTargetAccess({ projects: { get: async () => ({ project: { status: 'archived' } }) } }, 'project-archived'), false);
+  assert.equal(await validateAttentionTargetAccess({ projects: { get: async () => { throw Object.assign(new Error('gone'), { status: 404 }); } } }, 'project-missing'), false);
+  const authenticationError = Object.assign(new Error('authentication failed'), { status: 401 });
+  await assert.rejects(() => validateAttentionTargetAccess({ projects: { get: async () => { throw authenticationError; } } }, 'project-auth'), authenticationError);
+  assert.equal(formatAttentionTargetAccessError(authenticationError), 'Unable to verify this task with the Control Plane (401). Check the connection and try again.');
 };

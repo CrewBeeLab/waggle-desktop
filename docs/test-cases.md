@@ -125,3 +125,12 @@ For the full current frontend feature projection and test-design matrix, see [`f
 4. After the watcher is connected, collect the same resources and verify incremental working set is at most 32 MB, private memory at most 24 MB, and renderer heap at most 2 MB.
 5. Keep both watchers active for another 8 seconds, collect again, and verify further working/private growth is at most 12 MB and renderer heap growth at most 4 MB.
 6. Inspect `.local/desktop-run-watch-performance-artifacts/latest.json`; it must contain only platform, watcher counts, durations, budgets, aggregate samples/deltas, and pass/fail state. The Harness must reject any known Project/Session/Run ID, path, prompt, or Token in the serialized report.
+
+## TC-10: Cached Attention Access Revalidation
+**Goal:** Verify a saved task update locates server-owned work but never becomes an offline authorization grant.
+1. Recover a terminal task into Task activity, then open it successfully while its Project is active.
+2. Archive that Project through the Control Plane while retaining a safe copy of the bounded local attention metadata.
+3. Restore the prior cache item from that copy, reload Desktop on a different active Project, and choose `Open task`.
+4. Verify Desktop re-reads the target Project before navigation, stays on the current route, removes the stale card, and explains that archive or changed access made the task unavailable without showing internal identifiers.
+5. Repeat the access classifier with 403, 404, and 410 responses; each fails closed. Repeat with offline, 401, and transient failures; the card remains available for retry and the real connection/status class remains visible.
+6. Inspect `.local/desktop-live-attention-recovery-artifacts/latest.json` and the FE-ATTN-04 screenshot; neither may contain Project, Session, Run, cursor, prompt, model output, path, or credential data.

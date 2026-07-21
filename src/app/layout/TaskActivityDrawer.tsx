@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { ExternalLink, ShieldQuestion } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { DrawerShell } from '@/app/layout/DrawerShell';
-import { hasReadTerminalTaskAttention, useUIStore } from '@/app/state/ui-store';
+import { hasReadTerminalTaskAttention, useUIStore, type TaskAttentionItem } from '@/app/state/ui-store';
+import { formatAttentionTargetAccessError, validateAttentionTargetAccess } from '@/features/notifications/attention-feed';
 import { evaluateConfirmationReview } from '@/features/runs/confirmation-review';
 import { cn } from '@/shared/lib/cn';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
@@ -19,14 +20,18 @@ export function TaskActivityDrawer() {
   const taskAttentionReadIds = useUIStore((state) => state.taskAttentionReadIds);
   const dismissTaskAttention = useUIStore((state) => state.dismissTaskAttention);
   const developerMode = useUIStore((state) => state.developerMode);
+  const client = useWaggleRuntimeStore((state) => state.client);
   const server = useWaggleRuntimeStore((state) => state.server);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
   const projectChanges = useWaggleRuntimeStore((state) => state.projectChanges);
   const confirmationDecisionsInFlight = useWaggleRuntimeStore((state) => state.confirmationDecisionsInFlight);
   const refreshPendingActions = useWaggleRuntimeStore((state) => state.refreshPendingActions);
+  const refreshProjects = useWaggleRuntimeStore((state) => state.refreshProjects);
   const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
   const [decisionError, setDecisionError] = useState<string | null>(null);
+  const [attentionOpenError, setAttentionOpenError] = useState<string | null>(null);
+  const [attentionOpenInFlight, setAttentionOpenInFlight] = useState<string | null>(null);
   const detailedApprovalRunIds = new Set(pendingActions.map((action) => action.runId));
   const approvalSessions = sessions.filter((session) => (
     (session.pendingActions > 0 || session.status === 'waiting_approval')
@@ -38,7 +43,10 @@ export function TaskActivityDrawer() {
   const attentionCount = approvalCount + taskAttentionItems.length;
 
   useEffect(() => {
-    if (open) void refreshPendingActions(selectedRunId);
+    if (!open) return;
+    setDecisionError(null);
+    setAttentionOpenError(null);
+    void refreshPendingActions(selectedRunId);
   }, [open, refreshPendingActions, selectedRunId]);
 
   const decide = async (runId: string, confirmationId: string, decision: 'approve' | 'deny') => {
@@ -56,6 +64,29 @@ export function TaskActivityDrawer() {
     if (attentionId) dismissTaskAttention(attentionId);
     setOpen(false);
     navigate(`/workbench/${projectId}/session/${sessionId}${runId ? `?runId=${encodeURIComponent(runId)}` : ''}`);
+  };
+
+  const openAttentionTask = async (item: TaskAttentionItem) => {
+    setAttentionOpenError(null);
+    if (server.mode !== 'live' || server.status !== 'connected') {
+      setAttentionOpenError('Reconnect to the Control Plane before opening this task. The saved update is not an access grant.');
+      return;
+    }
+    setAttentionOpenInFlight(item.id);
+    try {
+      const accessible = await validateAttentionTargetAccess(client.sdk, item.projectId);
+      if (!accessible) {
+        dismissTaskAttention(item.id);
+        setAttentionOpenError('This task is no longer available. Its Project may have been archived or your access may have changed.');
+        void refreshProjects();
+        return;
+      }
+      openTask(item.projectId, item.sessionId, item.runId, item.id);
+    } catch (error) {
+      setAttentionOpenError(formatAttentionTargetAccessError(error));
+    } finally {
+      setAttentionOpenInFlight(null);
+    }
   };
 
   const viewEvidence = (confirmationId: string, runId: string) => {
@@ -79,6 +110,7 @@ export function TaskActivityDrawer() {
         <span>{attentionCount > 0 ? attentionCount === 1 ? '1 item needs your attention' : `${attentionCount} items need your attention` : 'You are caught up'}</span>
       </div>
       {decisionError && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs text-wg-danger" role="alert">{decisionError}</div>}
+      {attentionOpenError && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs text-wg-danger" role="alert">{attentionOpenError}</div>}
       <div className="space-y-3">
         {backgroundApprovalSessions.map((session) => (
           <div key={`approval:${session.id}`} data-task-attention-kind="approval" className="rounded-xl border border-wg-honey/30 bg-wg-honey/5 p-4">
@@ -116,7 +148,7 @@ export function TaskActivityDrawer() {
             <div key={item.id} data-task-attention-kind={item.kind} className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
               <div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="truncate text-sm font-medium text-wg-text-primary">{item.sessionTitle}</div><div className="mt-1 text-xs text-wg-text-muted">{approval ? 'This background task is waiting for your review.' : failed ? 'This background task needs review.' : 'This background task has a new outcome.'}</div></div><span className={cn('shrink-0 rounded border px-1.5 py-0.5 text-[10px] uppercase tracking-wider', failed ? 'border-wg-danger/30 bg-wg-danger/10 text-wg-danger' : 'border-wg-border-default bg-wg-bg-panel text-wg-text-secondary')}>{outcomeLabel(item.kind)}</span></div>
               {developerMode && <div className="mt-2 font-mono text-[10px] text-wg-text-faint">runId={item.runId} · updated={item.updatedAt}</div>}
-              <div className="mt-4 flex items-center justify-end gap-2"><button type="button" onClick={() => dismissTaskAttention(item.id)} className="rounded px-3 py-1.5 text-xs text-wg-text-muted transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">Dismiss</button><button type="button" onClick={() => openTask(item.projectId, item.sessionId, item.runId, item.id)} className="rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">Open task</button></div>
+              <div className="mt-4 flex items-center justify-end gap-2"><button type="button" onClick={() => dismissTaskAttention(item.id)} disabled={attentionOpenInFlight === item.id} className="rounded px-3 py-1.5 text-xs text-wg-text-muted transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-60">Dismiss</button><button type="button" aria-busy={attentionOpenInFlight === item.id} disabled={attentionOpenInFlight !== null} onClick={() => void openAttentionTask(item)} className="rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-60">{attentionOpenInFlight === item.id ? 'Checking…' : 'Open task'}</button></div>
             </div>
           );
         })}

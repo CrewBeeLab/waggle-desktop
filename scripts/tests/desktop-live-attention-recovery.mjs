@@ -86,6 +86,8 @@ async function main() {
   let task;
   let project;
   let projectArchived = false;
+  let neutralProject;
+  let neutralProjectArchived = false;
   try {
     project = await createTestProject(sdk);
     await writeServerProfile(userDataDir, baseUrl, 'live-attention-gate', 'Live attention gate');
@@ -126,6 +128,12 @@ async function main() {
       if (recovered.text.includes(internalId)) throw new Error('Live task recovery leaked an internal identifier in ordinary mode.');
     }
 
+    const cachedAttentionItem = await restored.cdp.eval(`(() => {
+      const items = JSON.parse(localStorage.getItem('waggle.desktop.taskAttention') || '[]');
+      return items.find((item) => item.runId === ${JSON.stringify(task.runId)});
+    })()`);
+    if (!cachedAttentionItem) throw new Error('The live task cache item was unavailable for archive invalidation acceptance.');
+
     await restored.cdp.send('Page.enable');
     const screenshot = await captureScreenshotWithRetry(() => restored.cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true }));
     await mkdir(artifactDir, { recursive: true });
@@ -148,6 +156,57 @@ async function main() {
 
     await sdk.projects.archive(task.projectId);
     projectArchived = true;
+    const archivedProject = await sdk.projects.get(task.projectId);
+    if (archivedProject.project.status !== 'archived') throw new Error('The deployed Control Plane did not make the archived Project status authoritative.');
+    neutralProject = await createTestProject(sdk);
+
+    await restored.cdp.eval(`(() => {
+      const item = ${JSON.stringify(cachedAttentionItem)};
+      const readIds = JSON.parse(localStorage.getItem('waggle.desktop.taskAttentionRead') || '[]').filter((id) => id !== item.id);
+      localStorage.setItem('waggle.desktop.taskAttention', JSON.stringify([item]));
+      localStorage.setItem('waggle.desktop.taskAttentionRead', JSON.stringify(readIds));
+      localStorage.setItem('waggle.desktop.lastWorkbenchSelection', JSON.stringify({ projectId: ${JSON.stringify(neutralProject.projectId)} }));
+      location.hash = ${JSON.stringify(`#/workbench/${neutralProject.projectId}`)};
+      location.reload();
+      return true;
+    })()`);
+    await waitForCondition(restored.cdp, `document.body?.innerText.includes('Control Plane connected')`, 'reloaded deployed Control Plane connection', 30_000);
+    await waitForCondition(restored.cdp, `location.hash.includes(${JSON.stringify(`/workbench/${neutralProject.projectId}`)})`, 'neutral Project route before archived cache validation', 15_000);
+    await waitForCondition(restored.cdp, `(() => { try { return JSON.parse(localStorage.getItem('waggle.desktop.taskAttention') || '[]').some((item) => item.runId === ${JSON.stringify(task.runId)}); } catch { return false; } })()`, 'replayed archived Project cache item', 15_000);
+
+    const archivedCacheResult = await restored.cdp.eval(`(async () => {
+      document.querySelector('button[title="Open task activity"]')?.click();
+      const drawerDeadline = Date.now() + 5000;
+      while (Date.now() < drawerDeadline && !document.querySelector('[role="dialog"][aria-labelledby="drawer-task-activity"]')) await new Promise((resolve) => setTimeout(resolve, 50));
+      const drawer = document.querySelector('[role="dialog"][aria-labelledby="drawer-task-activity"]');
+      const openTask = Array.from(drawer?.querySelectorAll('button') || []).find((button) => button.textContent?.trim() === 'Open task');
+      if (!openTask) return { text: drawer?.textContent || '', route: location.hash, staleItemPresent: true, openTaskPresent: false };
+      openTask?.click();
+      const resultDeadline = Date.now() + 10000;
+      while (Date.now() < resultDeadline && !drawer?.textContent?.includes('This task is no longer available.')) await new Promise((resolve) => setTimeout(resolve, 50));
+      const items = JSON.parse(localStorage.getItem('waggle.desktop.taskAttention') || '[]');
+      return {
+        text: drawer?.textContent || '',
+        route: location.hash,
+        staleItemPresent: items.some((item) => item.runId === ${JSON.stringify(task.runId)}),
+        openTaskPresent: true,
+      };
+    })()`);
+    if (!archivedCacheResult.openTaskPresent || !archivedCacheResult.text.includes('This task is no longer available.') || archivedCacheResult.staleItemPresent) {
+      throw new Error(`The archived Project cache item did not fail closed: ${JSON.stringify(archivedCacheResult)}`);
+    }
+    if (archivedCacheResult.route.includes(`/workbench/${task.projectId}`)) {
+      throw new Error('The archived Project cache item navigated using stale local authority.');
+    }
+    for (const internalId of [task.projectId, task.sessionId, task.runId]) {
+      if (archivedCacheResult.text.includes(internalId)) throw new Error('Archived cache invalidation leaked an internal identifier in ordinary mode.');
+    }
+
+    const archivedScreenshot = await captureScreenshotWithRetry(() => restored.cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true }));
+    const archivedScreenshotPath = path.join(artifactDir, 'fe-attn-04-archived-project-cache-invalidated.png');
+    await writeFile(archivedScreenshotPath, Buffer.from(archivedScreenshot.data, 'base64'));
+    await sdk.projects.archive(neutralProject.projectId);
+    neutralProjectArchived = true;
 
     const report = {
       schemaVersion: 1,
@@ -160,14 +219,20 @@ async function main() {
       exactRouteOpened: true,
       ordinaryModeIdentifiersHidden: true,
       projectArchivedAfterVerification: projectArchived,
+      archivedProjectStatusVerified: true,
+      archivedCacheRejected: true,
+      archivedCacheRouteBlocked: true,
+      archivedCacheItemDismissed: true,
+      neutralProjectArchivedAfterVerification: neutralProjectArchived,
       passed: true,
     };
     await writeFile(path.join(artifactDir, 'latest.json'), `${JSON.stringify(report, null, 2)}\n`);
-    console.log(`[desktop-live-attention-recovery] passed; status=${task.status}; artifact=${screenshotPath}`);
+    console.log(`[desktop-live-attention-recovery] passed; status=${task.status}; artifacts=${screenshotPath},${archivedScreenshotPath}`);
   } finally {
     if (first) await stop(first);
     if (restored) await stop(restored);
     if (!projectArchived && project?.projectId) await sdk.projects.archive(project.projectId).catch(() => undefined);
+    if (!neutralProjectArchived && neutralProject?.projectId) await sdk.projects.archive(neutralProject.projectId).catch(() => undefined);
     await rm(userDataDir, { recursive: true, force: true });
   }
 }
