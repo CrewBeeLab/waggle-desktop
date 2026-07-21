@@ -3,11 +3,17 @@ import type { ModelCatalog, ModelConnection } from '@crewbeelab/waggle-sdk/contr
 import { demoProviderAvailability, demoRunModelSurface, demoRunProviderSurface } from '../../../src/shared/fixtures/demo-workspace.ts';
 import { evaluateConfirmationReview } from '../../../src/features/runs/confirmation-review.ts';
 import { createComposerRunOptions, createRunModelRequest, resolveComposerModel } from '../../../src/features/runs/composer-run-request.ts';
-import { mergeModelProviderSources, type ModelProviderViewModel } from '../../../src/features/models/model-provider-catalog.ts';
+import { isModelProviderInScope, mergeModelProviderSources, type ModelProviderViewModel } from '../../../src/features/models/model-provider-catalog.ts';
+import { validateModelConnectionBaseURL } from '../../../src/features/models/components/ServerModelConnectionDialog.tsx';
 import { collectDiffReferences, collectPathCandidates, extractLatestRunStatus, extractLatestRunUpdatedAt, extractPackageList, mapConfirmation, mapConfirmationToChange, mapProject, mapRunDiffFile, mapSession, mergeSessionRunState, resolveAgentPackageIdForSession, titleFromFirstUserMessage } from '../../../src/shared/waggle/runtime-projections.ts';
 import { readProjectFile } from '../helpers/project.ts';
 
 export const verifyRuntimeControlPlaneSmoke = async () => {
+  assert.equal(validateModelConnectionBaseURL('https://api.example.test/v1'), undefined);
+  assert.equal(validateModelConnectionBaseURL('http://127.0.0.1:11434/v1'), undefined);
+  assert.match(validateModelConnectionBaseURL('http://remote.example.test/v1') ?? '', /HTTPS/);
+  assert.match(validateModelConnectionBaseURL('https://api.example.test/v1?token=unsafe') ?? '', /query parameters/);
+  assert.match(validateModelConnectionBaseURL('http://169.254.169.254/latest/meta-data') ?? '', /HTTPS|Metadata/);
   assert.equal(demoProviderAvailability[0]?.scope.type, 'project');
   assert.ok(demoProviderAvailability[0]?.allowedCapabilities?.includes('workspace.patch'));
   assert.equal(demoRunProviderSurface.runId, 'run_8A9B1');
@@ -56,6 +62,15 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.equal(mergedModels.filter((provider) => provider.providerId === 'acme').length, 4, 'same-provider device, connections, and catalog rows must remain distinct');
   assert.equal(mergedModels.find((provider) => provider.id === 'catalog:acme')?.models[0]?.disabled, true);
   assert.equal(mergedModels.find((provider) => provider.id === 'connection:acme-gateway')?.status, 'disabled');
+  const userScopedProvider: ModelProviderViewModel = {
+    ...deviceProvider,
+    id: 'connection:user-acme',
+    source: 'server-connection',
+    scope: { type: 'user', userId: 'desktop:user' },
+  };
+  assert.equal(isModelProviderInScope(userScopedProvider, 'project-a', 'desktop:user'), true);
+  assert.equal(isModelProviderInScope(userScopedProvider, 'project-a', 'another-user'), false, 'another user must not select a user-scoped Connection');
+  assert.equal(resolveComposerModel([userScopedProvider], { providerId: userScopedProvider.id, modelId: 'acme-code', source: 'global' }, 'project-a', 'another-user').modelNeedsConnection, true);
   assert.equal(resolveComposerModel(mergedModels, { providerId: 'catalog:acme', modelId: 'acme-code', source: 'global' }).modelNeedsConnection, true);
   assert.equal(resolveComposerModel(mergedModels, { providerId: 'connection:missing', modelId: 'acme-code', source: 'global' }).modelNeedsConnection, true);
 

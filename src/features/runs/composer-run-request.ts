@@ -1,17 +1,17 @@
 import type { RunModelRequest } from '@crewbeelab/waggle-sdk/contracts';
 import type { ComposerAgentSelection, ReasoningEffort } from '@/app/state/ui-store';
-import { isModelProviderInProjectScope, type ComposerModelSelection, type ModelProviderViewModel } from '@/features/models/model-provider-catalog';
+import { isModelProviderInScope, type ComposerModelSelection, type ModelProviderViewModel } from '@/features/models/model-provider-catalog';
 import type { CreateWorkbenchRunOptions } from '@/shared/waggle/runtime-store';
 import { toRunModelReasoningEffort } from '@/shared/waggle/runtime-projections';
 
-export const resolveComposerModel = (modelProviders: ModelProviderViewModel[], selectedModel: ComposerModelSelection, projectId?: string) => {
+export const resolveComposerModel = (modelProviders: ModelProviderViewModel[], selectedModel: ComposerModelSelection, projectId?: string, userId?: string) => {
   const currentProvider = modelProviders.find((provider) => provider.id === selectedModel.providerId);
   const currentModel = currentProvider?.models.find((model) => model.modelId === selectedModel.modelId);
   const modelNeedsConnection = !currentProvider
     || !currentModel
     || currentModel.disabled
     || currentProvider.source === 'server-catalog'
-    || !isModelProviderInProjectScope(currentProvider, projectId)
+    || !isModelProviderInScope(currentProvider, projectId, userId)
     || currentProvider.status === 'missing_key'
     || currentProvider.status === 'invalid_key'
     || currentProvider.status === 'disabled'

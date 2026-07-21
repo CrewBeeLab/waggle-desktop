@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Plus, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
-import { formatSelectedModelLabel, isModelProviderInProjectScope, modelProviderKindLabels, type ModelProviderKind } from '@/features/models/model-provider-catalog';
+import { formatSelectedModelLabel, isModelProviderInScope, modelProviderKindLabels, type ModelProviderKind } from '@/features/models/model-provider-catalog';
 import { cn } from '@/shared/lib/cn';
 import { useModalFocus } from '@/shared/hooks/use-modal-focus';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
@@ -22,11 +22,13 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
   const setConnectProviderOpen = useUIStore((state) => state.setConnectProviderOpen);
   const setModelSettingsOpen = useUIStore((state) => state.setModelSettingsOpen);
   const selectedProjectId = useUIStore((state) => state.selectedProjectId);
+  const selectedSessionId = useUIStore((state) => state.selectedSessionId);
   const modelDiscoveryStatus = useUIStore((state) => state.modelDiscoveryStatus);
   const modelDiscoveryMessage = useUIStore((state) => state.modelDiscoveryMessage);
   const refreshModelProvidersFromControlPlane = useUIStore((state) => state.refreshModelProvidersFromControlPlane);
   const runtimeClient = useWaggleRuntimeStore((state) => state.client);
   const server = useWaggleRuntimeStore((state) => state.server);
+  const sessions = useWaggleRuntimeStore((state) => state.sessions);
   const label = useSelectedModelLabel();
   const [open, setOpen] = useState(false);
   const [openAbove, setOpenAbove] = useState(compact);
@@ -35,6 +37,7 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
   const popoverRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const normalizedQuery = query.trim().toLowerCase();
+  const actorRef = sessions.find((session) => session.id === selectedSessionId)?.actorRef ?? 'desktop:user';
   const filteredProviders = normalizedQuery
     ? modelProviders.map((provider) => ({
       ...provider,
@@ -219,15 +222,17 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
                 <div className="space-y-1">
                   {provider.models.map((model) => {
                     const selected = selectedModel.providerId === provider.id && selectedModel.modelId === model.modelId;
-                    const outsideProjectScope = !isModelProviderInProjectScope(provider, selectedProjectId);
-                    const disabled = model.disabled || outsideProjectScope || provider.status === 'missing_key' || provider.status === 'invalid_key' || provider.status === 'disabled';
+                    const outsideScope = !isModelProviderInScope(provider, selectedProjectId, actorRef);
+                    const disabled = model.disabled || outsideScope || provider.status === 'missing_key' || provider.status === 'invalid_key' || provider.status === 'disabled';
                     return (
                       <button
                         key={`${provider.id}:${model.modelId}`}
                         type="button"
                         data-model-option
                         disabled={disabled}
-                        title={disabled ? outsideProjectScope ? 'This connection belongs to another project.' : model.disabledReason ?? 'Connect provider before using this model.' : `Use ${model.displayName}`}
+                        title={disabled ? outsideScope
+                          ? provider.scope?.type === 'user' ? 'This connection belongs to another user.' : 'This connection belongs to another project.'
+                          : model.disabledReason ?? 'Connect provider before using this model.' : `Use ${model.displayName}`}
                         onClick={() => {
                           setSelectedModel({ providerId: provider.id, modelId: model.modelId, source: 'session' });
                           closePopover(true);

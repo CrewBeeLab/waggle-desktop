@@ -4,6 +4,19 @@ This document projects the current frontend implementation into a concise featur
 
 Use it to decide what must be tested before claiming frontend readiness.
 
+## Product maturity benchmark
+
+Waggle Desktop uses the current combined ChatGPT/Codex experience and OpenCode as interaction benchmarks, without copying either product's visual language. A feature is not mature merely because its API path exists; it must also satisfy these product outcomes:
+
+- **Task continuity:** Sessions remain the durable unit of work, preserve composer input during recoverable failures, and expose clear next actions instead of silently switching context or models. This follows the Codex emphasis on explicit goals, constraints, plans, testing, and review.
+- **Progressive disclosure:** The ordinary path stays low-noise while advanced identifiers, endpoint details, and diagnostics remain discoverable. Stable capabilities should feel dependable; experimental or blocked capabilities must be labelled truthfully.
+- **Keyboard and command access:** Important navigation and task actions are searchable through the Command Palette and have predictable focus restoration, escape behavior, and compact-window behavior.
+- **Provider and model clarity:** Authentication/provider setup, executable Connections, and selectable models remain separate concepts. A Catalog entry is discovery-only until a valid Connection makes it runnable, matching OpenCode's separation of provider connection and model selection.
+- **Transparent authority and recovery:** Scope, permissions, credentials, network state, and backend failures are visible at the point of action. Known errors focus the field or control that can resolve them; no model fallback or credential leakage is permitted.
+- **Evidence before readiness:** Production claims require the smallest appropriate combination of unit/request tests, SDK/mock harness coverage, live packaged interaction cases, network-causality assertions, and inspected screenshots.
+
+Reference baselines: [Codex feature maturity](https://learn.chatgpt.com/docs/feature-maturity.md), [Codex best practices](https://learn.chatgpt.com/guides/best-practices.md), [OpenCode providers](https://opencode.ai/docs/providers), [OpenCode models](https://opencode.ai/docs/models), and [OpenCode TUI](https://opencode.ai/docs/tui/).
+
 ## Source alignment
 
 - Product baseline: `Waggle Desktop MVP PRD v0.4` (`Workbench-first / Low-noise / Reference Client / Direct Mode`).
@@ -378,7 +391,7 @@ npm run test:frontend:matrix
 | FE-SET-07 | Product integration reference | Harness | Ordinary Settings contains no provider/boundary implementation terms; Developer Mode reveals compact business-confirmation guidance without implying Desktop owns product confirmation. |
 | FE-SET-08 | Sidecar boundary | Harness | Ordinary Settings exposes no unfinished Sidecar card or lifecycle controls; Developer Mode truthfully reports the local sidecar as unavailable. |
 | FE-SET-09 | Bounded Settings navigation | Live CDP interaction + visual | At the minimum supported viewport, connection, live updates, models, Developer Mode, and troubleshooting remain in one scrollable surface; the generic `scroll` action reaches recovery controls without horizontal overflow. Execute `npm run test:desktop:settings` and inspect both screenshots. |
-| FE-SET-10 | Discover and manage server models without treating Catalog as access | Mapper/request smoke + Electron Harness + live CDP network/visual | A live connection issues one Catalog and one Connection request in parallel, keeps Device rows independent, preserves multiple same-provider Connections, and renders Catalog-only models disabled with an explicit connection path. The reference-only server form exposes no raw-key field; Harness creates, same-ID edits, disables, and refreshes a Connection. Server Connection Run mapping contains no provider/base URL/credential fields. A `404` preserves the default/device path; transient failure preserves stale rows and offers Retry. |
+| FE-SET-10 | Discover and manage server models without treating Catalog as access | Mapper/request smoke + Electron Harness + live CDP network/visual | A live connection issues one Catalog and one Connection request in parallel, keeps Device rows independent, preserves multiple same-provider Connections, and renders Catalog-only models disabled with an explicit connection path. The reference-only server form exposes no raw-key field; its searchable allowlist supports multiple models and an explicit default, System/Project/User scope stays fail-closed, known validation failures preserve and focus the affected field, and same-ID editing retains every model. Harness creates, validates, edits, disables, and refreshes a Connection. Server Connection Run mapping contains no provider/base URL/credential fields. A `404` preserves the default/device path; transient failure preserves stale rows and offers Retry. |
 
 ### 3.9 Renderer, Electron, and security boundaries
 

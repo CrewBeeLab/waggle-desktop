@@ -164,9 +164,11 @@ export const mergeModelProviderSources = (
   ...(catalog ? mapServerModelCatalog(catalog) : []),
 ];
 
-export const isModelProviderInProjectScope = (provider: ModelProviderViewModel, projectId?: string) => (
-  provider.scope?.type !== 'project' || Boolean(projectId && provider.scope.projectId === projectId)
-);
+export const isModelProviderInScope = (provider: ModelProviderViewModel, projectId?: string, userId?: string) => {
+  if (provider.scope?.type === 'project') return Boolean(projectId && provider.scope.projectId === projectId);
+  if (provider.scope?.type === 'user') return Boolean(userId && provider.scope.userId === userId);
+  return true;
+};
 
 export const maskCredentialFingerprint = (value: string) => {
   const trimmed = value.trim();

@@ -174,7 +174,7 @@ export function RunConsolePage() {
     developerMode,
   });
 
-  const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel, projectId);
+  const { currentProvider, modelNeedsConnection } = resolveComposerModel(modelProviders, selectedModel, projectId, activeSession?.actorRef ?? 'desktop:user');
   const sessionReportsActiveRun = activeSession?.status === 'running' || activeSession?.status === 'waiting_approval';
   const runIsActive = Boolean(server.mode === 'live' && !sessionReportsTerminalRun && (sessionReportsActiveRun || (liveRunState && !liveRunState.completed && !liveRunState.failed && !hasTerminalRunEvent)));
   const canSubmitFollowUp = (isOffline || Boolean(composerText.trim())) && !creatingRun && !runIsActive;

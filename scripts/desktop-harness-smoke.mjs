@@ -64,11 +64,15 @@ const state = {
   bootstrapFailureRequests: 0,
   modelCatalogRequests: 0,
   modelConnectionRequests: 0,
+  modelConnectionValidationFailures: 0,
   modelConnectionMutations: [],
   modelConnections: [
     {
       id: 'harness-team', displayName: 'Harness Team', providerId: 'harness-provider', providerKind: 'openai-responses',
-      scope: { type: 'system' }, models: { 'harness-model': { name: 'Harness team model' } }, defaultModelId: 'harness-model',
+      scope: { type: 'system' }, models: {
+        'harness-model': { name: 'Harness team model' },
+        'harness-fast': { name: 'Harness fast model' },
+      }, defaultModelId: 'harness-model',
       credential: { type: 'env_ref', envKey: 'HARNESS_TEAM_KEY' }, status: 'active', source: 'catalog',
       catalogVersion: 'sha256:harness-model-catalog', createdAt: now(), updatedAt: now(),
     },
@@ -472,7 +476,10 @@ function createMockControlPlane() {
             displayName: 'Harness catalog provider',
             kind: 'openai-responses',
             credentialEnvKeys: ['HARNESS_PROVIDER_API_KEY'],
-            models: { 'harness-model': { name: 'Harness catalog model', supportsReasoning: true, supportsToolCalling: true } },
+            models: {
+              'harness-model': { name: 'Harness catalog model', supportsReasoning: true, supportsToolCalling: true },
+              'harness-fast': { name: 'Harness fast model', supportsReasoning: false, supportsToolCalling: true },
+            },
           }],
         });
       }
@@ -482,6 +489,10 @@ function createMockControlPlane() {
       }
       if (request.method === 'POST' && pathname === '/waggle/v1/model-connections') {
         const body = await readJson(request);
+        if (body.baseURL === 'https://blocked.example.test/v1') {
+          state.modelConnectionValidationFailures += 1;
+          return json(response, 400, { error: 'unsafe_model_base_url', message: 'Harness rejected the unsafe model endpoint.' });
+        }
         const existingIndex = body.id ? state.modelConnections.findIndex((connection) => connection.id === body.id) : -1;
         const existing = existingIndex >= 0 ? state.modelConnections[existingIndex] : undefined;
         const connection = {
@@ -1229,12 +1240,32 @@ async function driveHarness(cdp, configHome, dataHome) {
       let serverConnectionDialog = document.querySelector('[role="dialog"][aria-labelledby="server-model-connection-title"]');
       if (!serverConnectionDialog || serverConnectionDialog.querySelector('input[type="password"]')) throw new Error('Server Connection form is missing or accepts a raw key');
       await h.setInput('input[aria-label="Server connection name"]', 'Harness Created');
+      const scope = serverConnectionDialog.querySelector('select[aria-label="Server connection scope"]');
+      const scopeSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+      if (!scope || !scopeSetter) throw new Error('Server Connection scope selector is unavailable');
+      scopeSetter.call(scope, 'user');
+      scope.dispatchEvent(new Event('change', { bubbles: true }));
+      await h.waitSelector('input[aria-label="Server connection user ID"]');
+      const scopedUser = serverConnectionDialog.querySelector('input[aria-label="Server connection user ID"]');
+      if (scopedUser?.value !== 'desktop:user') throw new Error('User-scoped Connection did not start from the current Desktop actor');
+      const fastModel = serverConnectionDialog.querySelector('input[aria-label="Include Harness fast model"]');
+      if (!fastModel || fastModel.checked) throw new Error('Server Connection form did not expose an independent second Catalog model');
+      fastModel.click();
+      await h.setInput('input[aria-label="Server connection Base URL"]', 'https://blocked.example.test/v1');
       let saveServerConnection = Array.from(serverConnectionDialog.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Save connection');
       if (!saveServerConnection) throw new Error('Server Connection save action is unavailable');
+      saveServerConnection.click();
+      await h.waitText('Use HTTPS, or HTTP only for a local endpoint.', 12000);
+      const baseURLInput = serverConnectionDialog.querySelector('input[aria-label="Server connection Base URL"]');
+      if (!baseURLInput || document.activeElement !== baseURLInput || baseURLInput.getAttribute('aria-invalid') !== 'true' || baseURLInput.value !== 'https://blocked.example.test/v1') {
+        throw new Error('Unsafe server Connection error did not preserve and focus the Base URL field');
+      }
+      await h.setInput('input[aria-label="Server connection Base URL"]', 'https://gateway.example.test/v1');
       saveServerConnection.click();
       await h.waitText('Harness Created', 12000);
       let createdRow = Array.from(settings.querySelectorAll('[data-model-provider-source="server-connection"]')).find((row) => row.textContent?.includes('Harness Created'));
       if (!createdRow) throw new Error('Created server Connection did not refresh into Settings');
+      if (!createdRow.textContent?.includes('Harness catalog model') || !createdRow.textContent?.includes('Harness fast model')) throw new Error('Created server Connection did not retain both selected models');
       const editCreated = Array.from(createdRow.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Edit');
       if (!editCreated) throw new Error('Server Connection edit action is unavailable');
       editCreated.click();
@@ -1246,6 +1277,7 @@ async function driveHarness(cdp, configHome, dataHome) {
       saveServerConnection.click();
       await h.waitText('Harness Edited', 12000);
       createdRow = Array.from(settings.querySelectorAll('[data-model-provider-source="server-connection"]')).find((row) => row.textContent?.includes('Harness Edited'));
+      if (!createdRow?.textContent?.includes('Harness catalog model') || !createdRow.textContent?.includes('Harness fast model')) throw new Error('Editing a server Connection discarded a non-default model');
       const disableCreated = Array.from(createdRow?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Disable');
       if (!disableCreated) throw new Error('Server Connection disable action is unavailable');
       disableCreated.click();
@@ -1600,6 +1632,9 @@ async function main() {
     }
     const connectionCreates = state.modelConnectionMutations.filter((mutation) => mutation.method === 'POST');
     const connectionStatusChanges = state.modelConnectionMutations.filter((mutation) => mutation.method === 'PATCH');
+    if (state.modelConnectionValidationFailures !== 1) {
+      throw new Error(`Expected one recoverable server Connection validation failure. failures=${state.modelConnectionValidationFailures}`);
+    }
     if (connectionCreates.length !== 2 || connectionStatusChanges.length !== 1) {
       throw new Error(`Expected create/edit/disable server Connection mutations. mutations=${JSON.stringify(state.modelConnectionMutations)}`);
     }
@@ -1608,6 +1643,12 @@ async function main() {
     }
     if (!connectionCreates[1]?.body?.id || connectionStatusChanges[0]?.body?.status !== 'disabled') {
       throw new Error(`Server Connection edit/status authority was incorrect. mutations=${JSON.stringify(state.modelConnectionMutations)}`);
+    }
+    if (connectionCreates.some((mutation) => Object.keys(mutation.body?.models ?? {}).sort().join(',') !== 'harness-fast,harness-model')) {
+      throw new Error(`Server Connection create/edit did not preserve the multi-model allowlist. mutations=${JSON.stringify(state.modelConnectionMutations)}`);
+    }
+    if (connectionCreates.some((mutation) => mutation.body?.scope?.type !== 'user' || mutation.body.scope.userId !== 'desktop:user')) {
+      throw new Error(`Server Connection create/edit did not preserve the user scope. mutations=${JSON.stringify(state.modelConnectionMutations)}`);
     }
     if (/Electron Security Warning \(Insecure Content-Security-Policy\)|violates the following Content Security Policy directive/i.test(electronDiagnostics)) {
       throw new Error(`Electron renderer reported an insecure or violated Content Security Policy: ${electronDiagnostics.slice(-2000)}`);

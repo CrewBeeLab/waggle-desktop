@@ -149,7 +149,7 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
   },
   {
     feature: 'Diagnostics, task-oriented settings, model config, and developer reference',
-    caseIds: ['FE-SET-01', 'FE-SET-02', 'FE-SET-03', 'FE-SET-04', 'FE-SET-05', 'FE-SET-06', 'FE-SET-07', 'FE-SET-08', 'FE-SET-09'],
+    caseIds: ['FE-SET-01', 'FE-SET-02', 'FE-SET-03', 'FE-SET-04', 'FE-SET-05', 'FE-SET-06', 'FE-SET-07', 'FE-SET-08', 'FE-SET-09', 'FE-SET-10'],
     layer: 'harness',
     command: 'npm run test:desktop:harness && npm run test:desktop:settings',
     codeRefs: [
@@ -158,7 +158,7 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
       'scripts/desktop-harness-smoke.mjs',
       'tests/ui/waggle-desktop.cases.json',
     ],
-    notes: 'Covers diagnostics, model provider UI, config/auth safety, low-noise ordinary Settings, Developer Mode disclosure, unavailable sidecar truthfulness, product-reference boundaries, and bounded scrolling at the minimum viewport.',
+    notes: 'Covers diagnostics, model provider UI, multi-model server Connection preservation, field-focused validation recovery, System/Project/User scope safety, config/auth safety, low-noise ordinary Settings, Developer Mode disclosure, unavailable sidecar truthfulness, product-reference boundaries, and bounded scrolling at the minimum viewport.',
   },
   {
     feature: 'Renderer, Electron bridge, and credential security boundaries',
