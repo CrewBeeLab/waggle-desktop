@@ -122,6 +122,7 @@ export function WorkbenchComposerInput({ value, onValueChange, onSubmit, submitB
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (menuOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault();
       const direction = event.key === 'ArrowDown' ? 1 : -1;
@@ -139,7 +140,7 @@ export function WorkbenchComposerInput({ value, onValueChange, onSubmit, submitB
       setDismissedMenuKey(currentMenuKey);
       return;
     }
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    if (event.key !== 'Enter' || event.shiftKey) return;
     event.preventDefault();
     if (submitBlocked) return;
     onSubmit();

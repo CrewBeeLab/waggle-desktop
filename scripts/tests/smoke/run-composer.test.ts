@@ -1684,6 +1684,7 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(workbenchComposerInput, /event\.key === 'ArrowDown'/);
   assert.match(workbenchComposerInput, /event\.key === 'Tab'/);
   assert.match(workbenchComposerInput, /event\.nativeEvent\.isComposing/);
+  assert.match(workbenchComposerInput, /event\.nativeEvent\.keyCode === 229/);
   assert.match(workbenchComposerInput, /bottom-\[calc\(100%\+8px\)\]/);
   assert.match(workbenchComposerInput, /Governed Project view/);
   assert.match(workbenchComposerInput, /projectFiles\.projectId === projectId/);

@@ -21,6 +21,8 @@ For the full current frontend feature projection and test-design matrix, see [`f
 3. Verify: Agent execution steps (tool calls) are grouped under the Assistant's turn.
 4. Verify: Raw events (`run.context_packed`, `run.worker_scheduled`) are hidden or collapsed by default.
 5. Verify: The final Assistant message is readable, does not duplicate streamed partial text, and renders GFM tables, lists, inline Markdown, and fenced code blocks without raw HTML injection.
+6. Open a Composer `/` or `@` suggestion menu, then use a Chinese/Japanese/Korean IME to navigate and confirm a candidate with Arrow/Enter.
+7. Verify: composition keys remain owned by the IME; Waggle does not move or execute its suggestion, submit a Run, dismiss the menu, or cancel the active task. After composition ends, normal Enter and Shift+Enter resume their documented behavior.
 
 ## TC-03: Governance Approval (Direct Mode)
 **Goal:** Verify Tool Proxy boundaries pause runs and require human confirmation.
