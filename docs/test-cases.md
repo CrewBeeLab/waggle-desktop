@@ -137,3 +137,12 @@ For the full current frontend feature projection and test-design matrix, see [`f
 5. Repeat the access classifier with 403, 404, and 410 responses; each fails closed. Repeat with offline, 401, and transient failures; the card remains available for retry and the real connection/status class remains visible.
 6. Repeat steps 3–5 by activating a previously delivered native desktop notification. Verify Main only restores/focuses the window and forwards its bounded ID; Renderer performs the same Project check before changing route. If the local locator was evicted, Task activity explains that the update is no longer available instead of silently doing nothing.
 7. Inspect `.local/desktop-live-attention-recovery-artifacts/latest.json` and the FE-ATTN-04 screenshot; neither may contain Project, Session, Run, cursor, prompt, model output, path, or credential data.
+
+## TC-11: Strict Live Model Completion Recovery
+**Goal:** Distinguish a working Desktop recovery path from a genuinely usable default model connection.
+1. Verify the deployed Control Plane is healthy and its selected default Connection resolves to `zai/glm-5.2` without exposing the credential value.
+2. Run `npm run test:desktop:live-attention-recovery:success`.
+3. Verify Desktop is closed before the persistent Session/Run is created and executed, then restarts with the same isolated Profile and recovers the target terminal task. A shared deployment may contain unrelated outcomes; the gate must locate and open only its own Run without dismissing the others.
+4. Require terminal status `succeeded`; a truthful `failed`, `cancelled`, or `expired` outcome must fail this strict command even when all recovery and routing assertions pass.
+5. On failure, inspect `latest.json`: it may retain only the public bounded `code/category/retryable/upstreamStatus/providerCode` classification. It must not retain the failure reason/message, entity IDs, cursor, prompt, output, URL, path, or credential.
+6. Archive both disposable Projects before exiting and verify the strict report separately records recovery-gate success and model-completion success.

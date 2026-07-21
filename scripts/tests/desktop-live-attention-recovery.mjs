@@ -11,6 +11,7 @@ const baseUrl = process.env.WAGGLE_DESKTOP_LIVE_BASE_URL ?? 'http://127.0.0.1:87
 const debugPort = Number(process.env.WAGGLE_DESKTOP_LIVE_ATTENTION_DEBUG_PORT ?? 19228);
 const artifactDir = path.join(root, '.local', 'desktop-live-attention-recovery-artifacts');
 const terminalStatuses = new Set(['succeeded', 'failed', 'cancelled', 'expired']);
+const requireSucceeded = process.argv.includes('--require-success') || process.env.WAGGLE_DESKTOP_LIVE_REQUIRE_SUCCEEDED === '1';
 
 async function within(promise, timeoutMs, label) {
   let timer;
@@ -28,7 +29,7 @@ async function waitForTerminal(sdk, runId, timeoutMs = 90_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const run = await sdk.runs.get(runId);
-    if (terminalStatuses.has(run.status)) return run.status;
+    if (terminalStatuses.has(run.status)) return run;
     await delay(250);
   }
   throw new Error('The deployed Control Plane Run did not reach a terminal state within the acceptance window.');
@@ -70,8 +71,15 @@ async function createTerminalTask(sdk, projectId, nonce) {
     const current = await sdk.runs.get(runId).catch(() => undefined);
     if (!current || !terminalStatuses.has(current.status)) throw error;
   }
-  const status = await waitForTerminal(sdk, runId);
-  return { projectId, sessionId, runId, status };
+  const terminalRun = await waitForTerminal(sdk, runId);
+  const failure = terminalRun.failure ? {
+    code: terminalRun.failure.code,
+    category: terminalRun.failure.category,
+    retryable: terminalRun.failure.retryable,
+    ...(typeof terminalRun.failure.upstreamStatus === 'number' ? { upstreamStatus: terminalRun.failure.upstreamStatus } : {}),
+    ...(terminalRun.failure.providerCode ? { providerCode: terminalRun.failure.providerCode } : {}),
+  } : undefined;
+  return { projectId, sessionId, runId, status: terminalRun.status, failure };
 }
 
 async function main() {
@@ -85,6 +93,7 @@ async function main() {
   let restored;
   let task;
   let project;
+  let baselineProjectArchived = false;
   let projectArchived = false;
   let neutralProject;
   let neutralProjectArchived = false;
@@ -109,7 +118,8 @@ async function main() {
     await stop(first);
     first = undefined;
 
-    task = await createTerminalTask(sdk, project.projectId, project.nonce);
+    const taskProject = await createTestProject(sdk);
+    task = await createTerminalTask(sdk, taskProject.projectId, taskProject.nonce);
     restored = await launch(userDataDir, baseUrl, debugPort);
     await waitForCondition(restored.cdp, `(() => { try { const items = JSON.parse(localStorage.getItem('waggle.desktop.taskAttention') || '[]'); return items.some((item) => item.runId === ${JSON.stringify(task.runId)}); } catch { return false; } })()`, 'deployed terminal task recovery', 45_000);
 
@@ -119,9 +129,14 @@ async function main() {
       const deadline = Date.now() + 5000;
       while (Date.now() < deadline && !document.querySelector('[role="dialog"][aria-labelledby="drawer-task-activity"]')) await new Promise((resolve) => setTimeout(resolve, 50));
       const dialog = document.querySelector('[role="dialog"][aria-labelledby="drawer-task-activity"]');
-      return { text: dialog?.textContent || '', openCount: Array.from(dialog?.querySelectorAll('button') || []).filter((button) => button.textContent?.trim() === 'Open task').length };
+      const items = JSON.parse(localStorage.getItem('waggle.desktop.taskAttention') || '[]');
+      return {
+        text: dialog?.textContent || '',
+        openCount: Array.from(dialog?.querySelectorAll('button') || []).filter((button) => button.textContent?.trim() === 'Open task').length,
+        targetIndex: items.findIndex((item) => item.runId === ${JSON.stringify(task.runId)}),
+      };
     })()`);
-    if (recovered.openCount !== 1 || !recovered.text.includes('1 item needs your attention') || !recovered.text.includes('Task activity') || !recovered.text.includes('Background task')) {
+    if (recovered.openCount < 1 || recovered.targetIndex < 0 || !recovered.text.includes('needs your attention') || !recovered.text.includes('Task activity') || !recovered.text.includes('Background task')) {
       throw new Error(`The recovered live task was not understandable or actionable: ${JSON.stringify(recovered)}`);
     }
     for (const internalId of [task.projectId, task.sessionId, task.runId]) {
@@ -142,18 +157,20 @@ async function main() {
 
     const exactRouteOpened = await restored.cdp.eval(`(async () => {
       const expected = ${JSON.stringify(`/workbench/${task.projectId}/session/${task.sessionId}`)};
-      const buttons = Array.from(document.querySelectorAll('[role="dialog"][aria-labelledby="drawer-task-activity"] button')).filter((button) => button.textContent?.trim() === 'Open task');
-      for (const button of buttons) {
-        button.click();
-        await new Promise((resolve) => setTimeout(resolve, 150));
-        if (location.hash.includes(expected) && location.hash.includes(${JSON.stringify(`runId=${task.runId}`)})) return true;
-        document.querySelector('button[title="Open task activity"]')?.click();
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      return false;
+      const items = JSON.parse(localStorage.getItem('waggle.desktop.taskAttention') || '[]');
+      const targetIndex = items.findIndex((item) => item.runId === ${JSON.stringify(task.runId)});
+      const cards = Array.from(document.querySelectorAll('[role="dialog"][aria-labelledby="drawer-task-activity"] [data-task-attention-kind]'));
+      const button = Array.from(cards[targetIndex]?.querySelectorAll('button') || []).find((candidate) => candidate.textContent?.trim() === 'Open task');
+      if (!button) return false;
+      button.click();
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline && !(location.hash.includes(expected) && location.hash.includes(${JSON.stringify(`runId=${task.runId}`)}))) await new Promise((resolve) => setTimeout(resolve, 50));
+      return location.hash.includes(expected) && location.hash.includes(${JSON.stringify(`runId=${task.runId}`)});
     })()`);
     if (!exactRouteOpened) throw new Error('The recovered live task did not open its exact public route.');
 
+    await sdk.projects.archive(project.projectId);
+    baselineProjectArchived = true;
     await sdk.projects.archive(task.projectId);
     projectArchived = true;
     const archivedProject = await sdk.projects.get(task.projectId);
@@ -208,30 +225,40 @@ async function main() {
     await sdk.projects.archive(neutralProject.projectId);
     neutralProjectArchived = true;
 
+    const modelCompletionRequirementMet = task.status === 'succeeded';
     const report = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       measuredAt: new Date().toISOString(),
       source: 'deployed-control-plane',
       initialBaselineEstablished: true,
       desktopClosedBeforeRunCreation: true,
       terminalStatusObserved: task.status,
+      ...(task.failure ? { terminalFailure: task.failure } : {}),
+      modelCompletionRequired: requireSucceeded,
+      modelCompletionRequirementMet,
       resumedAfterDesktopClose: true,
       exactRouteOpened: true,
       ordinaryModeIdentifiersHidden: true,
       projectArchivedAfterVerification: projectArchived,
+      baselineProjectArchivedAfterVerification: baselineProjectArchived,
       archivedProjectStatusVerified: true,
       archivedCacheRejected: true,
       archivedCacheRouteBlocked: true,
       archivedCacheItemDismissed: true,
       neutralProjectArchivedAfterVerification: neutralProjectArchived,
-      passed: true,
+      recoveryGatePassed: true,
+      passed: !requireSucceeded || modelCompletionRequirementMet,
     };
     await writeFile(path.join(artifactDir, 'latest.json'), `${JSON.stringify(report, null, 2)}\n`);
+    if (!report.passed) {
+      throw new Error(`The live model completion requirement was not met: status=${task.status}, category=${task.failure?.category ?? 'none'}, code=${task.failure?.code ?? 'none'}.`);
+    }
     console.log(`[desktop-live-attention-recovery] passed; status=${task.status}; artifacts=${screenshotPath},${archivedScreenshotPath}`);
   } finally {
     if (first) await stop(first);
     if (restored) await stop(restored);
-    if (!projectArchived && project?.projectId) await sdk.projects.archive(project.projectId).catch(() => undefined);
+    if (!baselineProjectArchived && project?.projectId) await sdk.projects.archive(project.projectId).catch(() => undefined);
+    if (!projectArchived && task?.projectId) await sdk.projects.archive(task.projectId).catch(() => undefined);
     if (!neutralProjectArchived && neutralProject?.projectId) await sdk.projects.archive(neutralProject.projectId).catch(() => undefined);
     await rm(userDataDir, { recursive: true, force: true });
   }
