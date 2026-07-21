@@ -290,7 +290,22 @@ stderr preview is actually visible. It never infers status from stderr text.
 
 Known boundary: if a backend tool returns `run_workspace_view_required` or a tool output schema failure, Desktop should display it. Tool success requires the Waggle runtime/Control Plane to provide the required workspace view and valid tool output.
 
-## 6. Which layer should I run?
+## 6. Production Desktop performance gate
+
+Build the current production renderer, keep a live Control Plane available with at least one active Project and Session, then run:
+
+```powershell
+npm run build
+npm run test:desktop:performance
+```
+
+The gate starts three isolated Electron instances for cold startup and three matching restarts with the same temporary user data. It measures spawn-to-CDP, spawn-to-connected interactive shell, automatic Session restoration, the whole Electron process-tree working set/private memory, and renderer JS heap. Project IDs and Session IDs are used only in memory to seed restoration; the report contains only aggregate measurements, platform metadata, budgets, and pass/fail state at `.local/desktop-performance-artifacts/latest.json`.
+
+The Windows release budgets are: CDP ready within 1 s, cold interactive within 2 s, restored Session interactive within 4 s, process-tree working set at most 525 MB, private memory at most 250 MB, and renderer JS heap at most 64 MB. The July 22, 2026 three-sample baseline on the current development machine measured 0.29 s cold interactive, 1.82 s restored interactive, 460.4 MB maximum working set, 164.1 MB maximum private memory, and 6.7 MB maximum renderer heap. These thresholds are regression budgets, not universal hardware claims.
+
+Use `WAGGLE_DESKTOP_PERF_SAMPLES` to change repetition, `WAGGLE_CONTROL_PLANE_URL` for a different server, and `WAGGLE_DESKTOP_PERF_COLLECT_ONLY=1` only when establishing a new documented hardware baseline. The performance gate stays outside ordinary `npm run ci` because it requires Windows Electron and a live service.
+
+## 7. Which layer should I run?
 
 | Change | Minimum useful checks |
 | --- | --- |
@@ -300,5 +315,6 @@ Known boundary: if a backend tool returns `run_workspace_view_required` or a too
 | Electron main/preload/IPC | `npm run typecheck` + `npm test` + `npm run build` + `npm run test:desktop:harness` |
 | Model config/credential handling | Full local checks + `npm run test:desktop:harness`; add live model acceptance with a valid provider key. |
 | Packaging/install scripts | `npm run ci` + `npm run desktop:build-install` |
+| Startup, restore, or resource-footprint release work | `npm run build` + `npm run test:desktop:performance` on the release Windows baseline. |
 
 Do not mark live model/tool integration as fixed if the evidence shows backend/provider failures. Report the real failure and the responsible boundary.

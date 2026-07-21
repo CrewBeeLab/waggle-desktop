@@ -174,14 +174,15 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
   },
   {
     feature: 'Visual noise, accessibility, and performance risk checks',
-    caseIds: ['FE-VIS-01', 'FE-VIS-02', 'FE-VIS-03', 'FE-VIS-04', 'FE-VIS-05', 'FE-VIS-06', 'FE-VIS-07', 'FE-A11Y-01', 'FE-A11Y-02', 'FE-A11Y-03', 'FE-A11Y-04', 'FE-A11Y-05', 'FE-A11Y-06', 'FE-A11Y-07', 'FE-PERF-01', 'FE-PERF-02', 'FE-PERF-03', 'FE-PERF-04'],
+    caseIds: ['FE-VIS-01', 'FE-VIS-02', 'FE-VIS-03', 'FE-VIS-04', 'FE-VIS-05', 'FE-VIS-06', 'FE-VIS-07', 'FE-A11Y-01', 'FE-A11Y-02', 'FE-A11Y-03', 'FE-A11Y-04', 'FE-A11Y-05', 'FE-A11Y-06', 'FE-A11Y-07', 'FE-PERF-01', 'FE-PERF-02', 'FE-PERF-03', 'FE-PERF-04', 'FE-PERF-05'],
     layer: 'manual',
     command: 'npm run test:frontend:matrix',
     codeRefs: [
       'scripts/tests/smoke/frontend-feature-matrix.test.ts',
       'docs/frontend-feature-test-matrix.md',
+      'scripts/tests/desktop-performance.mjs',
     ],
-    notes: 'FE-PERF-01/02/03/04 have automated buffer, Electron Harness, and build-output budgets; visual and accessibility judgment retains explicit manual obligations.',
+    notes: 'FE-PERF-01/02/03/04/05 have automated buffer, Electron Harness, build-output, and production startup/restore/resource budgets; visual and accessibility judgment retains explicit manual obligations.',
   },
 ];
 
@@ -207,6 +208,7 @@ export const verifyFrontendFeatureMatrix = async () => {
   assert.match(testCasesDoc, /frontend-feature-test-matrix\.md/);
   assert.equal(packageJson.scripts?.['test:frontend:matrix'], 'tsx scripts/tests/frontend-feature-matrix.ts');
   assert.equal(packageJson.scripts?.['test:frontend:user-flows'], 'node scripts/desktop-harness-smoke.mjs');
+  assert.equal(packageJson.scripts?.['test:desktop:performance'], 'node scripts/tests/desktop-performance.mjs');
   assert.match(packageJson.scripts?.['test:desktop:project-picker'] ?? '', /--case FE-PRJ-04,FE-PRJ-05/);
   assert.match(matrixDoc, /test:frontend:user-flows/);
   assert.match(matrixDoc, /AI\/manual user-operation runbook/);

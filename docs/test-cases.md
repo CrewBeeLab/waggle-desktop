@@ -98,3 +98,12 @@ For the full current frontend feature projection and test-design matrix, see [`f
 5. For `shell.exec`, verify the compact row and expanded details are built only from `ToolCallPublicView` / `ToolPreview` and never raw Trace, persistence list output, or Developer routes.
 6. Verify a successful Direct Mode call shows its governed command/cwd and bounded stdout/stderr preview when supplied, plus exit code and truncation state; missing preview data is stated honestly rather than inferred from the assistant response.
 7. Verify Product Mode continues to hide tool/command internals and secret-like values are redacted in every mode.
+
+## TC-07: Production Startup and Session Restore Budget
+**Goal:** Verify the production Desktop becomes usable and restores durable work without unacceptable resource growth.
+1. Build with `npm run build` and keep a live Control Plane available with at least one active Project and Session.
+2. Run `npm run test:desktop:performance` on the Windows release baseline.
+3. Verify three isolated cold launches become connected and interactive within 2 seconds.
+4. Verify restarting each matching temporary profile automatically restores its last Session and composer within 4 seconds.
+5. Verify the full Electron process tree stays within 525 MB working set and 250 MB private memory, while renderer JS heap stays within 64 MB.
+6. Inspect `.local/desktop-performance-artifacts/latest.json` and verify it contains only aggregate performance values, budgets, platform metadata, and pass/fail state—never Project/Session identifiers, paths, prompts, or credentials.
