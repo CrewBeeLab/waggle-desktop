@@ -51,6 +51,8 @@ Both paths must honor the same runtime configuration contract:
 | `npm run desktop:start:current:preserve` | Same current-build launch, preserving local Desktop state. |
 | `npm run test:desktop:harness` | Builds Electron, starts a mock Control Plane, drives the real renderer via CDP. |
 | `npm run test:desktop:performance` | Measures production Electron cold start, restored-Session readiness, full process-tree memory, and renderer heap against the Windows release budgets. Requires a live Control Plane with an active Session. |
+| `npm run test:desktop:attention-recovery` | Starts production Electron twice against a deterministic Control Plane and proves opaque-cursor recovery across Desktop downtime. |
+| `npm run test:desktop:live-attention-recovery` | Repeats the close/terminal/reopen contract against the deployed Control Plane, then archives its disposable test Project. |
 | `npm run test:frontend:user-flows` | Same Electron/CDP user-operation functional flow, named from the frontend feature matrix. |
 | `npm run test:frontend:matrix` | Verifies every FE-* frontend test case is documented and mapped to executable code or manual/live steps. |
 | `npm run test:ui-toolkit` | Self-tests the reusable project-local UI interaction skill and validates Waggle Desktop's declarative cases. |

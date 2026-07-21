@@ -14,7 +14,7 @@ const recoveredProjectId = 'project_attention_recovered';
 const recoveredSessionId = 'session_attention_recovered';
 const recoveredRunId = 'run_attention_recovered';
 const artifactDir = path.join(root, '.local', 'desktop-attention-recovery-artifacts');
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const state = { released: false, attentionRequests: [], cancelRequests: 0 };
 
@@ -102,12 +102,12 @@ async function startControlPlane() {
   return { server, baseUrl: `http://127.0.0.1:${address.port}` };
 }
 
-async function writeServerProfile(userDataDir, baseUrl) {
+export async function writeServerProfile(userDataDir, baseUrl, profileId = 'attention-gate', label = 'Attention gate') {
   const timestamp = new Date().toISOString();
   await mkdir(userDataDir, { recursive: true });
   await writeFile(path.join(userDataDir, 'server-profiles.json'), JSON.stringify({
-    activeProfileId: 'attention-gate',
-    profiles: [{ id: 'attention-gate', label: 'Attention gate', baseUrl, createdAt: timestamp, updatedAt: timestamp }],
+    activeProfileId: profileId,
+    profiles: [{ id: profileId, label, baseUrl, createdAt: timestamp, updatedAt: timestamp }],
     tokens: {},
   }));
 }
@@ -124,7 +124,7 @@ async function waitForJson(url, timeoutMs = 20_000) {
   throw new Error(`Timed out waiting for ${url}.`);
 }
 
-class CdpClient {
+export class CdpClient {
   constructor(socket) {
     this.socket = socket;
     this.nextId = 1;
@@ -167,7 +167,7 @@ class CdpClient {
   close() { this.socket.close(); }
 }
 
-async function waitForCondition(cdp, expression, label, timeoutMs = 20_000) {
+export async function waitForCondition(cdp, expression, label, timeoutMs = 20_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (await cdp.eval(expression)) return;
@@ -176,27 +176,31 @@ async function waitForCondition(cdp, expression, label, timeoutMs = 20_000) {
   throw new Error(`Timed out waiting for ${label}.`);
 }
 
-async function launch(userDataDir, baseUrl) {
+export async function launch(userDataDir, baseUrl, port = debugPort) {
   const child = spawn(electronPath, [
-    `--remote-debugging-port=${debugPort}`,
+    `--remote-debugging-port=${port}`,
     `--user-data-dir=${userDataDir}`,
     path.join(root, 'dist-electron/main/index.js'),
   ], { cwd: root, env: { ...process.env, VITE_WAGGLE_CONTROL_PLANE_URL: baseUrl }, stdio: ['ignore', 'pipe', 'pipe'] });
   let diagnostics = '';
   child.stdout.on('data', (chunk) => { diagnostics += chunk.toString(); });
   child.stderr.on('data', (chunk) => { diagnostics += chunk.toString(); });
-  const targets = await waitForJson(`http://127.0.0.1:${debugPort}/json/list`);
+  const targets = await waitForJson(`http://127.0.0.1:${port}/json/list`);
   const page = targets.find((target) => target.type === 'page' && target.webSocketDebuggerUrl);
   if (!page) throw new Error('No Electron page target was available.');
   const cdp = await CdpClient.connect(page.webSocketDebuggerUrl);
   return { child, cdp, diagnostics: () => diagnostics };
 }
 
-async function stop(instance) {
+export async function stop(instance) {
   const exited = new Promise((resolve) => instance.child.exitCode !== null ? resolve() : instance.child.once('exit', resolve));
   try { await instance.cdp.send('Browser.close', {}, 5_000); } catch { instance.child.kill(); }
   instance.cdp.close();
-  await Promise.race([exited, delay(5_000).then(() => instance.child.kill())]);
+  const closed = await Promise.race([exited.then(() => true), delay(5_000).then(() => false)]);
+  if (!closed) {
+    instance.child.kill();
+    await Promise.race([exited, delay(5_000)]);
+  }
 }
 
 async function main() {
@@ -272,4 +276,4 @@ async function main() {
   }
 }
 
-await main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

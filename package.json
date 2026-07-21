@@ -46,6 +46,7 @@
     "test:desktop:harness": "node scripts/desktop-harness-smoke.mjs",
     "test:desktop:performance": "node scripts/tests/desktop-performance.mjs",
     "test:desktop:attention-recovery": "npm run build && node scripts/tests/desktop-attention-recovery.mjs",
+    "test:desktop:live-attention-recovery": "npm run build && node scripts/tests/desktop-live-attention-recovery.mjs",
     "test:ui-toolkit": "node .codex/skills/frontend-ui-interaction-testing/scripts/test-toolkit.mjs && node .codex/skills/frontend-ui-interaction-testing/scripts/validate-ui-cases.mjs tests/ui/waggle-desktop.cases.json",
     "test:desktop:live-audit": "node .codex/skills/frontend-ui-interaction-testing/scripts/run-ui-cases.mjs --cases tests/ui/waggle-desktop.cases.json --case FE-A11Y-07",
     "test:desktop:project-picker": "node .codex/skills/frontend-ui-interaction-testing/scripts/run-ui-cases.mjs --cases tests/ui/waggle-desktop.cases.json --case FE-PRJ-04,FE-PRJ-05",
