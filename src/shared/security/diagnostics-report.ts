@@ -93,6 +93,7 @@ export interface DiagnosticsReportInput {
   server: unknown;
   selection?: unknown;
   activeRunTransport?: unknown;
+  runTransports?: unknown;
   eventPreference?: unknown;
   capabilities?: unknown;
   bootstrap?: unknown;
@@ -109,6 +110,7 @@ export const buildSafeDiagnosticsReport = (input: DiagnosticsReportInput): SafeD
     url: sanitizeDiagnosticsUrl(input.serverUrl),
   },
   activeRunTransport: input.activeRunTransport,
+  runTransports: input.runTransports,
   eventPreference: input.eventPreference,
   capabilities: input.capabilities,
   bootstrap: input.bootstrap,

@@ -18,6 +18,8 @@ const historicalRunActivityAt = new Date(Date.now() - 2 * 60 * 60 * 1_000).toISO
 const projectId = 'project_harness_1';
 const sessionId = 'desktop_session_harness_1';
 const runId = 'run_harness_1';
+const backgroundSessionId = 'desktop_session_harness_background';
+const backgroundRunId = 'run_harness_background';
 const retryableTask = 'Retry the exact harness task after a temporary timeout';
 const confirmationId = 'confirmation_harness_patch';
 const diffId = 'diff_harness_patch';
@@ -46,6 +48,8 @@ const state = {
   projectRunRequests: [],
   currentSessionId: sessionId,
   eventRequests: [],
+  backgroundEventRequests: [],
+  backgroundRunCompleted: false,
   eventReplayAttempts: 0,
   diffSummaryRequests: 0,
   diffFileRequests: [],
@@ -130,6 +134,39 @@ const sessionView = (id = state.currentSessionId, title = 'Harness task session'
   metadata: { title },
   updatedAt: historicalRunActivityAt,
 });
+
+const backgroundSessionView = () => ({
+  ...sessionView(backgroundSessionId, 'Background harness task'),
+  latestRunSummary: {
+    runId: backgroundRunId,
+    status: state.backgroundRunCompleted ? 'succeeded' : 'running',
+    pendingConfirmationCount: 0,
+    updatedAt: state.backgroundRunCompleted ? now() : historicalRunActivityAt,
+  },
+});
+
+const backgroundRunEvents = () => [
+  {
+    id: 'event_harness_background_started',
+    runId: backgroundRunId,
+    sessionId: backgroundSessionId,
+    sequence: 1,
+    type: 'run.started',
+    timestamp: historicalRunActivityAt,
+    visibility: 'product',
+    payload: {},
+  },
+  ...(state.backgroundRunCompleted ? [{
+    id: 'event_harness_background_succeeded',
+    runId: backgroundRunId,
+    sessionId: backgroundSessionId,
+    sequence: 2,
+    type: 'run.succeeded',
+    timestamp: now(),
+    visibility: 'product',
+    payload: {},
+  }] : []),
+];
 
 const confirmation = () => ({
   id: confirmationId,
@@ -699,6 +736,29 @@ function createMockControlPlane() {
         }
         return json(response, 200, { runId, status: 'cancelled' });
       }
+      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${backgroundRunId}/events`) {
+        state.backgroundEventRequests.push({ method: request.method, pathname, search: url.search, at: now() });
+        const afterSequence = Number(url.searchParams.get('afterSequence') ?? url.searchParams.get('fromSequence') ?? 0);
+        return json(response, 200, { events: backgroundRunEvents().filter((event) => event.sequence > afterSequence) });
+      }
+      if (request.method === 'GET' && (pathname === `/waggle/v1/runs/${backgroundRunId}/events:stream` || pathname === `/waggle/v1/runs/${backgroundRunId}/events/stream`)) {
+        state.backgroundEventRequests.push({ method: request.method, pathname, search: url.search, at: now() });
+        response.writeHead(200, {
+          'access-control-allow-origin': '*',
+          'cache-control': 'no-cache',
+          connection: 'keep-alive',
+          'content-type': 'text/event-stream; charset=utf-8',
+        });
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        state.backgroundRunCompleted = true;
+        state.sessions = state.sessions.map((session) => session.sessionId === backgroundSessionId ? backgroundSessionView() : session);
+        const completed = backgroundRunEvents().at(-1);
+        response.write(`id: ${completed.sequence}\n`);
+        response.write(`event: ${completed.type}\n`);
+        response.write(`data: ${JSON.stringify(completed)}\n\n`);
+        response.end();
+        return;
+      }
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/events`) {
         state.eventRequests.push({ method: request.method, pathname, search: url.search, at: now() });
         state.eventReplayAttempts += 1;
@@ -1098,9 +1158,35 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir) {
     await call(`await h.waitText('Review @${changedPath} and identify the key entry points', 12000); if (!location.href.includes('runId=')) throw new Error('Run route did not include runId: ' + location.href); return true;`);
   });
   await runUserFlowStep(['FE-CHAT-01', 'FE-CHAT-05', 'FE-CHAT-09', 'FE-APP-01', 'FE-SES-07'], 'Recover an interrupted SSE stream through ordered polling', async () => {
-    await call(`const transientText = h.textOf(); if (transientText.includes('harness_transient_event_replay_failure')) throw new Error('An initial replay failure produced a high-noise error banner'); await h.waitText('Using backup updates', 20000); const liveUpdateStatus = document.querySelector('[data-live-update-status]'); if (liveUpdateStatus?.dataset.liveUpdateTechnicalStatus !== 'Polling fallback') throw new Error('Fallback transport truth was not preserved for Developer Mode: ' + JSON.stringify(liveUpdateStatus?.dataset)); if (document.querySelector('[data-run-live-update-status]')) throw new Error('Normal mode duplicated live-update transport state in both Run Header and Status Bar'); await h.waitText('I will inspect the project and use the governed workspace tools', 20000); await h.waitText('Approve file modification', 20000); const originalRaf = window.__waggleHarnessOriginalRaf; if (typeof originalRaf !== 'function') throw new Error('Harness rAF pause was not installed'); window.requestAnimationFrame = originalRaf; delete window.__waggleHarnessOriginalRaf; await h.waitText('Review diff', 20000); await h.waitText('${changedPath}', 20000); await h.waitText('+95 more files', 12000); const deadline = Date.now() + 12000; let selectedSession; while (Date.now() < deadline) { selectedSession = document.querySelector('[aria-current="page"]'); if (selectedSession?.textContent?.includes('1 action required')) return true; await new Promise((resolve) => setTimeout(resolve, 100)); } throw new Error('Sidebar Session status did not follow the latest Run approval state: ' + selectedSession?.textContent);`);
+    await call(`const transientText = h.textOf(); if (transientText.includes('harness_transient_event_replay_failure')) throw new Error('An initial replay failure produced a high-noise error banner'); const transportDeadline = Date.now() + 20000; let liveUpdateStatus; while (Date.now() < transportDeadline) { liveUpdateStatus = document.querySelector('[data-live-update-status]'); if (liveUpdateStatus?.dataset.liveUpdateStatus === 'Using backup updates') break; await new Promise((resolve) => setTimeout(resolve, 80)); } if (liveUpdateStatus?.dataset.liveUpdateStatus !== 'Using backup updates') throw new Error('Fallback transport status did not converge: ' + JSON.stringify(liveUpdateStatus?.dataset)); if (liveUpdateStatus?.dataset.liveUpdateTechnicalStatus !== 'Polling fallback') throw new Error('Fallback transport truth was not preserved for Developer Mode: ' + JSON.stringify(liveUpdateStatus?.dataset)); if (document.querySelector('[data-run-live-update-status]')) throw new Error('Normal mode duplicated live-update transport state in both Run Header and Status Bar'); await h.waitText('I will inspect the project and use the governed workspace tools', 20000); await h.waitText('Approve file modification', 20000); const originalRaf = window.__waggleHarnessOriginalRaf; if (typeof originalRaf !== 'function') throw new Error('Harness rAF pause was not installed'); window.requestAnimationFrame = originalRaf; delete window.__waggleHarnessOriginalRaf; await h.waitText('Review diff', 20000); await h.waitText('${changedPath}', 20000); await h.waitText('+95 more files', 12000); const deadline = Date.now() + 12000; let selectedSession; while (Date.now() < deadline) { selectedSession = document.querySelector('[aria-current="page"]'); if (selectedSession?.textContent?.includes('1 action required')) return true; await new Promise((resolve) => setTimeout(resolve, 100)); } throw new Error('Sidebar Session status did not follow the latest Run approval state: ' + selectedSession?.textContent);`);
     await call(`const text = h.textOf(); const phrase = 'I will inspect the project and use the governed workspace tools'; const count = text.split(phrase).length - 1; if (count !== 1) throw new Error('Assistant streaming text repeated full partial content: ' + count + ' -- ' + text.slice(0, 2000)); return true;`);
     await call(`for (let i = 0; i < 12; i += 1) { const text = h.textOf(); if (text.includes('Composing')) throw new Error('Synthetic Composing bubble appeared in conversation: ' + text.slice(0, 2000)); const thinkingIndex = text.indexOf('Thinking'); const answerIndex = text.indexOf('I will inspect the project'); if (thinkingIndex >= 0 && answerIndex >= 0 && thinkingIndex > answerIndex) throw new Error('Thinking appeared after assistant answer: ' + text.slice(0, 2000)); await new Promise((resolve) => setTimeout(resolve, 100)); } return true;`);
+  });
+  await runUserFlowStep(['FE-SES-15'], 'Keep a second Session Run live without leaving the current task', async () => {
+    state.backgroundRunCompleted = false;
+    state.sessions = [...state.sessions.filter((session) => session.sessionId !== backgroundSessionId), backgroundSessionView()];
+    await call(`
+      const currentHref = location.href;
+      await h.clickSelector('button[title="Refresh workbench"]');
+      const backgroundSelector = 'button[data-session-id="${backgroundSessionId}"]';
+      await h.waitSelector(backgroundSelector, 12000);
+      const background = document.querySelector(backgroundSelector);
+      if (!['Working', 'Done'].includes(background?.dataset.sessionStatusLabel ?? '')) throw new Error('Background Session did not expose an independent active or terminal state: ' + JSON.stringify(background?.dataset));
+      const deadline = Date.now() + 12000;
+      while (Date.now() < deadline && background?.dataset.sessionStatusLabel !== 'Done') await new Promise((resolve) => setTimeout(resolve, 80));
+      if (background?.dataset.sessionStatusLabel !== 'Done') throw new Error('Background Session did not converge from its own Run stream: ' + JSON.stringify(background?.dataset));
+      const selected = document.querySelector('[aria-current="page"]');
+      if (!selected || selected.dataset.sessionId === '${backgroundSessionId}' || location.href !== currentHref) throw new Error('Background completion stole foreground Session focus: ' + JSON.stringify({ selected: selected?.dataset.sessionId, href: location.href, currentHref }));
+      return true;
+    `);
+    if (!state.backgroundEventRequests.some((entry) => entry.pathname.includes('events:stream') || entry.pathname.includes('events/stream'))) {
+      throw new Error(`Background Run never opened its independent event stream: ${JSON.stringify(state.backgroundEventRequests)}`);
+    }
+    await captureHarnessArtifact(
+      cdp,
+      'fe-ses-15-background-run-complete',
+      `button[data-session-id="${backgroundSessionId}"][data-session-status-label="Done"]`,
+    );
   });
   await runUserFlowStep(['FE-CHAT-05', 'FE-CHAT-06', 'FE-SEC-08', 'FE-A11Y-01'], 'Keep denied tool details compact and developer events out of Conversation', async () => {
     await call(`await h.waitText('shell_policy_default_deny', 12000); const conversation = document.querySelector('[data-conversation-content]'); if (conversation?.textContent?.includes('developer evidence event')) throw new Error('Developer event leaked into normal Conversation'); const tool = document.querySelector('button[data-tool-call-id="tool_harness_denied"]'); if (!tool) throw new Error('Denied tool row not found'); const card = tool.parentElement; if (tool.getAttribute('aria-expanded') !== 'false' || card?.querySelectorAll('pre').length !== 0 || !card?.textContent?.includes('shell_policy_default_deny') || !tool.textContent?.includes('denied')) throw new Error('Denied tool did not start as a compact, understandable row: ' + card?.textContent); tool.click(); await new Promise((resolve) => setTimeout(resolve, 120)); if (tool.getAttribute('aria-expanded') !== 'true' || card?.querySelectorAll('pre').length !== 2) throw new Error('Denied tool details did not expand on demand'); tool.click(); await new Promise((resolve) => setTimeout(resolve, 120)); if (tool.getAttribute('aria-expanded') !== 'false' || card?.querySelectorAll('pre').length !== 0) throw new Error('Denied tool details did not collapse again'); document.querySelector('button[aria-label="Close Inspector"]')?.click(); return true;`);
@@ -1828,8 +1914,8 @@ async function main() {
     const uniqueDiffFileRequests = new Set(state.diffFileRequests);
     if (uniqueDiffFileRequests.size > 2) throw new Error(`Expected lazy per-selection diff loading, not an eager 100-file fanout. unique=${uniqueDiffFileRequests.size} requests=${state.diffFileRequests.length}`);
     // Includes one authoritative sync when the public timeline first changes
-    // pending-confirmation state, plus the explicit drawer/change refreshes.
-    const confirmationRefreshBudget = 19 + state.rendererReloads;
+    // pending-confirmation state, plus explicit drawer/change/workbench refreshes.
+    const confirmationRefreshBudget = 20 + state.rendererReloads;
     const baselineConfirmationListRequests = state.confirmationListRequests - state.retryConfirmationListRequests;
     if (baselineConfirmationListRequests > confirmationRefreshBudget) throw new Error(`Expected replay-safe confirmation refresh coalescing. baselineRequests=${baselineConfirmationListRequests} retryRequests=${state.retryConfirmationListRequests} reloads=${state.rendererReloads} budget=${confirmationRefreshBudget}`);
     if (runRequest?.contextPatch?.fileReferences?.[0]?.path !== changedPath || runRequest.contextPatch.fileReferences[0].source !== 'waggle_desktop_project_files') {

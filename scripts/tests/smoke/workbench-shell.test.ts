@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { sessionStatusDetail, sessionStatusLabel, sessionTimeGroup } from '../../../src/features/workbench/session-view-model.ts';
-import { liveUpdatePresentation } from '../../../src/shared/waggle/live-update-view-model.ts';
+import { liveUpdatePresentation, selectRunTransport } from '../../../src/shared/waggle/live-update-view-model.ts';
 import { readProjectFile } from '../helpers/project.ts';
 
 export const verifyWorkbenchShellSmoke = async () => {
@@ -116,6 +116,12 @@ export const verifyWorkbenchShellSmoke = async () => {
   });
   assert.equal(developerPollingPresentation.label, 'Polling live');
   assert.equal(developerPollingPresentation.showInRunHeader, true);
+  const transportMap = {
+    'run-a': { runId: 'run-a', mode: 'sse' as const, detail: 'live', consecutiveFailures: 0, lastSequence: 4 },
+    'run-b': { runId: 'run-b', mode: 'reconnecting' as const, detail: 'retrying', consecutiveFailures: 2, lastSequence: 7 },
+  };
+  assert.equal(selectRunTransport(transportMap, 'run-a')?.runId, 'run-a', 'selected Run transport must win over another Run warning');
+  assert.equal(selectRunTransport(transportMap)?.runId, 'run-b', 'global status must surface the most actionable background transport');
 
   const uiStore = await readProjectFile('src/app/state/ui-store.ts');
   assert.match(uiStore, /waggle\.desktop\.lastWorkbenchSelection/);
@@ -239,7 +245,12 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.doesNotMatch(statusBar, /const streamLabel/);
   assert.match(runConsolePage, /data-run-live-update-status/);
   assert.match(runConsolePage, /clearCurrentRunTransport\(\);\s*await loadSessionMessages\(\)/);
-  assert.match(runConsolePage, /activeRunTransport\?\.runId === runId/);
+  assert.match(runConsolePage, /runTransports\[runId\]/);
+  assert.match(statusBar, /selectRunTransport\(runTransports, selectedRunId\)/);
+  assert.match(runtimeProvider, /useUIStore\.getState\(\)\.selectedRunId !== runId/);
+  assert.match(runtimeProvider, /session\.id !== selection\.selectedSessionId/);
+  assert.match(runtimeProvider, /window\.setTimeout/);
+  assert.match(runtimeProvider, /import\('@\/shared\/waggle\/run-watch-registry'\)/);
   assert.doesNotMatch(topCommandBar, /Command palette is coming soon/);
   assert.match(commandPalette, /role="dialog"/);
   assert.match(commandPalette, /aria-label="Search commands"/);

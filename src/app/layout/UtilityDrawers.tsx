@@ -145,7 +145,7 @@ function DiagnosticsDrawer() {
   const compatibility = useWaggleRuntimeStore((state) => state.compatibility);
   const capabilities = useWaggleRuntimeStore((state) => state.capabilities);
   const doctor = useWaggleRuntimeStore((state) => state.doctor);
-  const activeRunTransport = useWaggleRuntimeStore((state) => state.activeRunTransport);
+  const runTransports = useWaggleRuntimeStore((state) => state.runTransports);
   const eventPreference = useWaggleRuntimeStore((state) => state.eventPreference);
   const refreshDiagnostics = useWaggleRuntimeStore((state) => state.refreshDiagnostics);
   const setControlPlaneUrl = useWaggleRuntimeStore((state) => state.setControlPlaneUrl);
@@ -201,7 +201,8 @@ function DiagnosticsDrawer() {
       serverUrl: server.url,
       server,
       selection: { projectId: selectedProjectId, sessionId: selectedSessionId, runId: selectedRunId },
-      activeRunTransport,
+      activeRunTransport: selectedRunId ? runTransports[selectedRunId] : undefined,
+      runTransports,
       eventPreference,
       capabilities,
       bootstrap,

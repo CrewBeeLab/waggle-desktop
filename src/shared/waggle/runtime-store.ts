@@ -213,14 +213,19 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   capabilities: forceFixtureMode ? fixtureCapabilities() : [],
   pendingActions: forceFixtureMode ? fixturePendingActions() : [],
   confirmationDecisionsInFlight: {},
-  activeRunTransport: undefined,
+  runTransports: {},
   eventPreference: initialEventPreference,
-  setActiveRunTransport: (activeRunTransport) => set({ activeRunTransport }),
+  setRunTransport: (runId, status) => set((state) => {
+    const runTransports = { ...state.runTransports };
+    if (status) runTransports[runId] = status;
+    else delete runTransports[runId];
+    return { runTransports };
+  }),
   setEventPreference: (eventPreference) => {
     persistEventPreference(eventPreference);
     set((state) => ({
       eventPreference,
-      activeRunTransport: undefined,
+      runTransports: {},
       client: createRuntimeClient(state.server.url, activeAuthToken, eventPreference),
     }));
   },
@@ -380,7 +385,7 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
     activeAuthToken = '';
     set((state) => ({
       client: createRuntimeClient(state.server.url, '', state.eventPreference),
-      activeRunTransport: undefined,
+      runTransports: {},
     }));
     await get().initialize();
   },

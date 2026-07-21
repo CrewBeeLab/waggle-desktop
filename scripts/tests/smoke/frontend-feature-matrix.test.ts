@@ -76,7 +76,7 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
   },
   {
     feature: 'Session lifecycle',
-    caseIds: ['FE-SES-01', 'FE-SES-02', 'FE-SES-03', 'FE-SES-04', 'FE-SES-05', 'FE-SES-06', 'FE-SES-07', 'FE-SES-08', 'FE-SES-09', 'FE-SES-10', 'FE-SES-11'],
+    caseIds: ['FE-SES-01', 'FE-SES-02', 'FE-SES-03', 'FE-SES-04', 'FE-SES-05', 'FE-SES-06', 'FE-SES-07', 'FE-SES-08', 'FE-SES-09', 'FE-SES-10', 'FE-SES-11', 'FE-SES-12', 'FE-SES-13', 'FE-SES-14', 'FE-SES-15'],
     layer: 'smoke',
     command: 'npm test',
     codeRefs: [
@@ -84,7 +84,7 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
       'scripts/tests/smoke/runtime-control-plane.test.ts',
       'scripts/desktop-harness-smoke.mjs',
     ],
-    notes: 'Covers Session-first create/open/rename/archive paths, first-message title fallback, deep-link/reload selection recovery, Project-scoped latest-request-wins Session loading, and no run-centric URL routing.',
+    notes: 'Covers Session-first create/open/rename/archive paths, first-message title fallback, deep-link/reload selection recovery, Project-scoped latest-request-wins Session loading, and independent background Run watchers without run-centric URL routing.',
   },
   {
     feature: 'Composer, AgentPackage selection, model selection, and run creation',

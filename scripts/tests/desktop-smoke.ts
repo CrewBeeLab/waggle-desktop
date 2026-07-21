@@ -5,11 +5,13 @@ import { verifyNavigationAndGatewaySmoke } from './smoke/navigation-and-gateway.
 import { verifyRendererBoundarySmoke } from './smoke/renderer-boundaries.test.ts';
 import { verifyRunComposerSmoke } from './smoke/run-composer.test.ts';
 import { verifyRuntimeControlPlaneSmoke } from './smoke/runtime-control-plane.test.ts';
+import { verifyRunWatchRegistry } from './smoke/run-watch-registry.test.ts';
 import { verifyWorkbenchShellSmoke } from './smoke/workbench-shell.test.ts';
 
 await verifyBuildAndPackagingSmoke();
 await verifyFrontendFeatureMatrix();
 await verifyRuntimeControlPlaneSmoke();
+await verifyRunWatchRegistry();
 await verifyWorkbenchShellSmoke();
 await verifyRunComposerSmoke();
 await verifyInspectorAndModelSurfacesSmoke();

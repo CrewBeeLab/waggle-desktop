@@ -1,18 +1,20 @@
 import { AlertTriangle, Circle, Code2, Globe, ShieldQuestion } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
-import { liveUpdatePresentation } from '@/shared/waggle/live-update-view-model';
+import { liveUpdatePresentation, selectRunTransport } from '@/shared/waggle/live-update-view-model';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 export function StatusBar() {
   const setPendingActionsOpen = useUIStore((state) => state.setPendingActionsOpen);
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const developerMode = useUIStore((state) => state.developerMode);
+  const selectedRunId = useUIStore((state) => state.selectedRunId);
   const toggleDeveloperMode = useUIStore((state) => state.toggleDeveloperMode);
   const server = useWaggleRuntimeStore((state) => state.server);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
-  const activeRunTransport = useWaggleRuntimeStore((state) => state.activeRunTransport);
+  const runTransports = useWaggleRuntimeStore((state) => state.runTransports);
   const eventPreference = useWaggleRuntimeStore((state) => state.eventPreference);
   const warningCount = server.mode === 'fixture' || server.lastError ? 1 : 0;
+  const activeRunTransport = selectRunTransport(runTransports, selectedRunId);
   const liveUpdates = liveUpdatePresentation({
     activeRunTransport,
     eventPreference,
@@ -27,7 +29,7 @@ export function StatusBar() {
           <Globe size={12} className={server.status === 'connected' ? 'text-wg-text-muted' : 'text-wg-honey'} />
           <span>{server.mode === 'fixture' ? 'Demo data' : server.mode === 'offline' ? 'Control Plane unavailable' : `Control Plane ${server.status}`}</span>
         </button>
-        <button type="button" onClick={() => setDiagnosticsOpen(true)} data-live-update-status={liveUpdates.label} data-live-update-technical-status={liveUpdates.technicalLabel} className="flex h-6 cursor-pointer items-center gap-1.5 px-1 transition-colors hover:text-wg-text-secondary" title={developerMode ? 'Event transport diagnostics' : 'Open live update status'}>
+        <button type="button" onClick={() => setDiagnosticsOpen(true)} data-live-update-status={liveUpdates.label} data-live-update-technical-status={liveUpdates.technicalLabel} data-live-update-run-id={activeRunTransport?.runId} className="flex h-6 cursor-pointer items-center gap-1.5 px-1 transition-colors hover:text-wg-text-secondary" title={developerMode ? 'Event transport diagnostics' : 'Open live update status'}>
           <Circle size={8} className={liveUpdates.tone === 'warning' ? 'fill-wg-honey text-wg-honey' : 'fill-wg-text-muted text-wg-text-muted'} />
           <span>{liveUpdates.label}</span>
         </button>

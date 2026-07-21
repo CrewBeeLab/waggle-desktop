@@ -96,9 +96,9 @@ export function RunConsolePage() {
   const projectChanges = useWaggleRuntimeStore((state) => state.projectChanges);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
   const confirmationDecisionsInFlight = useWaggleRuntimeStore((state) => state.confirmationDecisionsInFlight);
-  const activeRunTransport = useWaggleRuntimeStore((state) => state.activeRunTransport);
+  const runTransports = useWaggleRuntimeStore((state) => state.runTransports);
   const eventPreference = useWaggleRuntimeStore((state) => state.eventPreference);
-  const setActiveRunTransport = useWaggleRuntimeStore((state) => state.setActiveRunTransport);
+  const setRunTransport = useWaggleRuntimeStore((state) => state.setRunTransport);
   const updateSessionRunState = useWaggleRuntimeStore((state) => state.updateSessionRunState);
   const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
   const [liveRunState, setLiveRunState] = useState<RunViewState | null>(null);
@@ -168,7 +168,7 @@ export function RunConsolePage() {
   const needsApproval = !replayingHistoricalTerminalRun && (unresolvedConfirmationCount > 0
     || (Object.keys(effectiveResolvedConfirmationDecisions).length === 0 && String(liveRunState?.status ?? '').includes('confirmation')));
   const routeSessionUnavailable = Boolean(sessionId && sessionId !== 'sdk' && sessions.length > 0 && !activeSession);
-  const currentRunTransport = activeRunTransport?.runId === runId ? activeRunTransport : undefined;
+  const currentRunTransport = runId ? runTransports[runId] : undefined;
   const liveUpdates = liveUpdatePresentation({
     activeRunTransport: currentRunTransport,
     eventPreference,
@@ -481,9 +481,7 @@ export function RunConsolePage() {
     lastPendingActionsSequenceRef.current = 0;
 
     const clearCurrentRunTransport = () => {
-      if (useWaggleRuntimeStore.getState().activeRunTransport?.runId === runId) {
-        setActiveRunTransport(undefined);
-      }
+      setRunTransport(runId, undefined);
     };
 
     void (async () => {
@@ -516,7 +514,7 @@ export function RunConsolePage() {
           afterSequence: 0,
           signal: controller.signal,
           onTransportStatus: (status) => {
-            setActiveRunTransport(status);
+            setRunTransport(runId, status);
             if (status.mode === 'reconnecting' && status.consecutiveFailures >= 3) {
               setLiveRunError(describeLiveRunError(new Error(status.lastError ?? status.detail)));
             } else if (status.mode !== 'reconnecting') {
@@ -563,7 +561,7 @@ export function RunConsolePage() {
         pendingActionsTimerRef.current = null;
       }
     };
-  }, [client, isOffline, projectId, refreshPendingActions, refreshProjectChanges, runId, sessionId, setActiveRunTransport]);
+  }, [client, isOffline, projectId, refreshPendingActions, refreshProjectChanges, runId, sessionId, setRunTransport]);
 
   useEffect(() => {
     if (!runId || isOffline) return;

@@ -107,3 +107,12 @@ For the full current frontend feature projection and test-design matrix, see [`f
 4. Verify restarting each matching temporary profile automatically restores its last Session and composer within 4 seconds.
 5. Verify the full Electron process tree stays within 525 MB working set and 250 MB private memory, while renderer JS heap stays within 64 MB.
 6. Inspect `.local/desktop-performance-artifacts/latest.json` and verify it contains only aggregate performance values, budgets, platform metadata, and pass/fail state—never Project/Session identifiers, paths, prompts, or credentials.
+
+## TC-08: Independent Concurrent Session Runs
+**Goal:** Verify leaving a running Session does not stop observation or let another Run overwrite its state.
+1. Open a Project with two active Sessions and one active Run in each Session.
+2. Keep Session A selected while Session B continues in the background.
+3. Verify both Runs open independent public event streams and retain separate `runId`, cursor, transport, and terminal state.
+4. Complete Run B. Verify Session B changes from Running to Done without navigating away from Session A or moving Composer focus.
+5. Cancel Run A. Verify Session A changes to Stopped and Session B remains Done.
+6. Switch between both Sessions and confirm each Timeline replays only its own events with no duplicated text, confirmations, tool state, or transport warning.
