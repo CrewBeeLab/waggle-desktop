@@ -1,6 +1,6 @@
 # Waggle Desktop Frontend Feature Projection and Test Matrix
 
-This document projects the current frontend implementation into a concise feature inventory and a test-design matrix. It is based on the MVP PRD v0.4, current `src/app`, `src/features`, `src/shared/waggle`, Electron preload/shared APIs, existing smoke tests, and the desktop harness.
+This document projects the current frontend implementation into a concise feature inventory and a test-design matrix. It is based on the MVP PRD v0.4, the post-P0 product direction, current `src/app`, `src/features`, `src/shared/waggle`, Electron preload/shared APIs, existing smoke tests, and the desktop harness.
 
 Use it to decide what must be tested before claiming frontend readiness.
 
@@ -9,6 +9,8 @@ Use it to decide what must be tested before claiming frontend readiness.
 Waggle Desktop uses the current combined ChatGPT/Codex experience and OpenCode as interaction benchmarks, without copying either product's visual language. A feature is not mature merely because its API path exists; it must also satisfy these product outcomes:
 
 - **Task continuity:** Sessions remain the durable unit of work, preserve composer input during recoverable failures, and expose clear next actions instead of silently switching context or models. This follows the Codex emphasis on explicit goals, constraints, plans, testing, and review.
+- **Persistent parallel work:** Frontend focus must not own task lifetime. Multiple Sessions may run independently, preserve per-Session model and recovery state, and surface confirmations, failures, and completed outcomes through one attention queue.
+- **Explicit orchestration:** Parent/child Runs, delegation, models, budgets, permissions, placement, failures, and artifacts must remain observable. Waggle does not treat opaque mid-Session model switching as a substitute for governed orchestration.
 - **Progressive disclosure:** The ordinary path stays low-noise while advanced identifiers, endpoint details, and diagnostics remain discoverable. Stable capabilities should feel dependable; experimental or blocked capabilities must be labelled truthfully.
 - **Keyboard and command access:** Important navigation and task actions are searchable through the Command Palette and have predictable focus restoration, escape behavior, and compact-window behavior.
 - **Provider and model clarity:** Authentication/provider setup, executable Connections, and selectable models remain separate concepts. A Catalog entry is discovery-only until a valid Connection makes it runnable, matching OpenCode's separation of provider connection and model selection.
@@ -20,6 +22,7 @@ Reference baselines: [Codex feature maturity](https://learn.chatgpt.com/docs/fea
 ## Source alignment
 
 - Product baseline: `Waggle Desktop MVP PRD v0.4` (`Workbench-first / Low-noise / Reference Client / Direct Mode`).
+- Post-P0 positioning and roadmap: [`product-direction.md`](./product-direction.md).
 - Current implementation baseline: routes, layout, runtime store, run console, model/settings, inspector, diagnostics, and smoke/harness scripts in this repository.
 - Canonical test-layer guide: [`agent-harness-testing.md`](./agent-harness-testing.md).
 - Existing product E2E scenarios: [`test-cases.md`](./test-cases.md).
@@ -617,6 +620,22 @@ Use this section when a test case cannot be fully executed by `npm run test:fron
 | Canonical shell process failures | WCP-FE-015 is fixed in Waggle `4198aa5` with SDK 0.8.13 unchanged. Production Desktop accepted all three process boundaries from public RunEvents and ToolCallPublicView only: missing executable Run `run_fbf9239d-96c0-40e0-b93b-715af390ded7` / ToolCall `call_6ae02c8c3be44f79bbd2652a` failed with no exit code and bounded ENOENT stderr; non-zero Run `run_26609ffc-c830-4f0e-bb61-6bf484072283` / ToolCall `call_502e01221e324132a8cd2b9b` failed with exit 7 and preserved stdout/stderr; stderr-only Run `run_79b5a5c2-bc98-4e6c-ac4c-5edf0f74da83` / ToolCall `call_b5810c3c996f4d26a13adf60` succeeded with exit 0 and visible stderr. | Keep all three live commands in release acceptance. The UI gate rejects denied/conflicting terminal events, requires list/detail/preview status agreement, asserts the semantic timeline status, and expands the row to inspect stderr. Never infer failure from stderr. Observed tool-complete-to-first-answer latency was 43.8 s for the non-zero case and 18.0 s for stderr-only success, so remaining perceived delay is downstream model work rather than terminal tool disclosure. |
 | Generic diagnostics export | Connection & Runtime now exposes Copy diagnostics with a versioned, bounded, recursively redacted report. Harness injects fake token/Bearer values and verifies neither reaches the clipboard while safe runtime fingerprints and credential-source metadata remain available. | Keep the redaction fixture and clipboard parse assertion in release acceptance; file export is unnecessary while clipboard handoff covers the support workflow without adding filesystem authority. |
 | Performance at PRD scale | 5,000-event streaming intake, 100 changed files with lazy diff loading, 1,000-event Developer Activity/Raw rendering, lazy low-frequency routes, stable vendor chunks, and entry/Run Console bundle budgets are automated. | FE-PERF-01/02/03/04 are automated; continue profiling on release hardware without treating bundle budgets as a substitute for startup timing and React profiling. |
+
+### 4.3 Post-P0 strategic projection
+
+The following rows are direction gaps, not claims about implemented behavior or committed release dates. Detailed product reasoning and phase gates live in [`product-direction.md`](./product-direction.md).
+
+| Direction | Current frontend boundary | Required proof before claiming maturity |
+| --- | --- | --- |
+| Persistent task plane | The Control Plane is authoritative and Sessions restore, but Desktop-managed sidecar lifecycle is guarded. | Restart/upgrade/crash recovery, version compatibility, no duplicated Run execution, and unchanged renderer sandbox boundaries across local and remote profiles. |
+| Parallel Sessions | Session summaries can report active states, while the visible Run Console and live watcher lifecycle remain centered on the current route. | At least two concurrent Runs with isolated events, model settings, cancellation, approvals, drafts, reconnect cursors, and notifications; no cross-Session state leakage. |
+| Attention queue | Pending confirmations have a drawer/status count, but failures, completed outcomes, and unread results are not yet one task-level queue. | One deduplicated queue covering approval, failure, completion, unread outcome, keyboard/focus behavior, and recovery after reload. |
+| Governed orchestration | Current public views describe one Session/Run timeline; no parent/child Run or delegation projection is represented. | Lineage, delegation goal, Agent/model, budget, narrowed permission boundary, placement, partial failure, join, cost, evidence, and artifact traceability from public SDK views only. |
+| Hot-reloadable capabilities | AgentPackages and model capabilities refresh through current SDK paths, but no capability revision or extension reload lifecycle is shown. | Versioned capability events, fail-closed incompatibility, active-Run snapshot stability, cache invalidation, and clear reload/restart states. |
+| First-class artifacts | Artifact events and project changes are projected into Timeline/Files/Changes. | Typed Artifact Center, bounded previews, provenance, versioning, evidence links, export, and sandbox tests for HTML/SVG or other active content. |
+| Governed runtime/device network | Desktop can connect to local or remote Control Planes; local folder placement limitations are explicit. | Device identity, capability, trust and placement views; cross-device confirmation and evidence; offline/revoked device behavior; no inference that network reachability grants authority. |
+| Natural input | Composer supports keyboard, slash commands, and file mentions; voice is not a current capability. | Push-to-talk with editable transcription, permission/privacy states, cancellation, keyboard parity, and no raw audio retention by default. |
+| Long-running resource quality | Bundle and large-view budgets exist; cold start, idle/peak memory, per-active-Run overhead, and multi-hour behavior are not release gates. | Repeatable release-hardware budgets plus regression evidence for startup, resume, idle/peak memory, concurrent Runs, large Artifacts, and long streaming Sessions. |
 
 ## 5. Recommended frontend test execution plan
 

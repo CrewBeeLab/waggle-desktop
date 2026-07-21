@@ -6,6 +6,7 @@ This directory is the routing table for build, integration, testing, packaging, 
 
 | Task | Canonical document | Purpose |
 | --- | --- | --- |
+| Understand product positioning and choose the next iteration | [`product-direction.md`](./product-direction.md) | Product promise, OpenCode 2.0 lessons, Waggle-specific choices, phased roadmap, engineering decision rules, and success measures. |
 | Run the app quickly from the current source tree | [`build-install-implementation.md`](./build-install-implementation.md#1-fast-development-start-current-source) | First-principles local loop: build current code, write a fixed local profile, launch Electron directly. |
 | Decide which checks prove a code change | [`agent-harness-testing.md`](./agent-harness-testing.md) | Static smoke, Electron harness, live Control Plane acceptance. |
 | Design and execute UI interaction acceptance | [`agent-harness-testing.md`](./agent-harness-testing.md#31-reusable-ui-interaction-skill) | Reusable Agent Skill, CDP runner, project-owned declarative cases, screenshots, and reports. |

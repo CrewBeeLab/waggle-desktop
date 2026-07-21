@@ -1,0 +1,348 @@
+# Waggle Desktop 产品定位与迭代方向
+
+> 状态：产品与工程方向基线，不等同于已实现功能或版本承诺。
+>
+> 更新日期：2026-07-22。
+>
+> 输入：用户提供的 OpenCode 2.0 访谈整理，以及 Waggle Desktop 当前代码、MVP 文档和测试矩阵。文章中的规模、成本和模型能力数据在本文中只作为受访者观点，不作为 Waggle 已独立验证的事实。
+
+## 1. 结论先行
+
+Waggle Desktop 下一阶段不应被定义为“更完整的 AI 聊天窗口”或“OpenCode 的治理版复刻”，而应被定义为：
+
+> **Waggle Desktop 是 Waggle 的有治理、Session-first 智能体工作台：连接本地或远程的常驻 Control Plane，以 Session 承载长期任务，以显式编排并行推进多个 Run，并让每次行动的边界、确认、证据和产物可理解、可恢复、可审计。**
+
+OpenCode 2.0 最值得吸收的不是某个框架、布局或“彻底重写”的姿态，而是四个产品转变：
+
+1. 从一次性命令行进程转向可长期存在、可从多个客户端恢复的服务。
+2. 从等待单个任务完成转向多个独立 Session 并行推进。
+3. 从自然生长的接口转向围绕稳定原语设计的 API、事件和扩展协议。
+4. 从替用户隐藏复杂度的模型路由转向由高能力协调者显式委派、可观察的多智能体编排。
+
+对 Waggle 而言，还必须增加第五个转变：
+
+5. 从“Agent 能执行”转向“Agent 在明确的 Project、设备、权限和业务确认边界内执行”。
+
+因此，Waggle Desktop 的核心资产不是聊天消息本身，而是以下长期、可组合的对象：
+
+```text
+Project
+  → Session（长期任务上下文）
+    → Run（一次可恢复执行）
+      → Delegation / Child Run（显式编排）
+      → Permission / Confirmation（行动边界）
+      → Event / Trace / Evidence（过程与证明）
+      → Artifact（可消费结果）
+```
+
+## 2. 对 OpenCode 2.0 理念的提炼
+
+### 2.1 本质：从“工具”变成“持续存在的任务系统”
+
+访谈中的 API 重构、默认服务常驻、跨设备连接、桌面端迁移、移动端计划，本质上指向同一个变化：客户端不再拥有任务生命期，服务才是状态和执行的权威来源。桌面端、Web、脚本或移动端只是进入同一任务空间的不同控制面。
+
+应用到 Waggle：
+
+- Control Plane 必须继续拥有 Project、Session、Run、事件游标、确认和证据的权威状态。
+- Desktop 可以关闭、重启或切换设备，但任务不能因此丢失、重复执行或失去上下文。
+- 本地 sidecar 是部署与可用性能力，不应成为另一套业务语义；远程 Control Plane 与本地 Control Plane 必须遵守同一 SDK/API 合同。
+- Renderer 仍是低权限客户端，不能因为追求“常驻”而把 runtime、数据库、工具执行器搬进 Renderer。
+
+### 2.2 方法：在领域被理解后，重新设计原语和边界
+
+“0 是原型、1 是验证、2 是理解领域后的重构”不是鼓励周期性推倒重来，而是强调：先用真实使用发现领域对象，再主动收敛偶然形成的接口。真正的投入点是 API、事件、扩展机制、跨平台基础组件和性能边界，而不只是表层功能。
+
+应用到 Waggle：
+
+- 以当前已经验证的 Project / Session / Run / Boundary / Confirmation / Evidence 为领域词汇表。
+- 在公开 API 中提供稳定、版本化、最小且面向客户端的 projection；不让 Desktop 从内部记录猜测状态。
+- 命令必须幂等，事件必须有稳定身份、单调语义和可续接游标，列表必须提供权威摘要并避免 N+1 fanout。
+- 新能力先设计 capability negotiation、失败语义、兼容窗口和迁移路径，再设计 UI。
+- 只有当现有边界无法安全演进且迁移收益可度量时才进行重构；默认采用按合同、按垂直切片替换，而不是 big-bang rewrite。
+
+### 2.3 方向：并行 Session，而不是让用户排队等待
+
+多标签只是表现形式，真正的产品原语是：多个 Session 可以独立运行、独立选择模型、独立恢复，前台焦点不决定后台任务是否继续。用户需要的是注意力管理，而不是更多同时滚动的聊天窗口。
+
+应用到 Waggle：
+
+- 同一 Project 和不同 Project 中都可存在多个 active Run。
+- 每个 Session 独立保存模型、AgentPackage、推理设置、草稿、事件游标和恢复状态。
+- 全局提供“需要我处理”的注意力队列：待确认、失败、已完成、连接中断，而不是要求用户逐个查看 Session。
+- 后台任务完成、失败或请求确认时，提供克制且可配置的桌面通知。
+- 并排比较是后续视图能力；首先确保并发状态、事件订阅、取消和恢复不会串线。
+
+### 2.4 方向：显式编排，而不是不透明模型路由
+
+文章对模型路由的质疑很有价值：会话中途无提示切换模型可能破坏缓存、成本预期、行为一致性和可解释性。更有价值的模式是让高能力模型负责计划与委派，让成本更低或更专业的子 Agent 执行边界清楚的任务。
+
+应用到 Waggle：
+
+- 用户直接选择模型、连接或由 AgentPackage 声明策略；系统不得静默切换后伪装成同一执行者。
+- Orchestrator、Delegation、Child Run、Join 和 Wake-up 应成为公开、可观察的运行原语。
+- 每次委派显示父子关系、目标、执行 Agent、模型、预算、状态、产物和失败原因。
+- 子 Run 的权限只能继承后收窄或重新请求，不能因为“由主 Agent 派发”而扩大权限。
+- 成本优化发生在可审计的编排计划中，而不是发生在不可见的中间层猜测中。
+
+### 2.5 方向：扩展热更新和高价值底层原语
+
+OpenCode 对 Skill 热重载和 OpenTUI 等基础原语的投入说明，Agent 产品的速度上限取决于扩展协议和基础组件，而不只取决于模型生成代码的速度。
+
+应用到 Waggle：
+
+- AgentPackage、Skill、Tool Provider 和 UI capability 都应有稳定 ID、版本、来源和兼容状态。
+- Control Plane 负责发现与重载，Desktop 通过事件或 capability revision 刷新，不扫描或执行插件目录。
+- 活跃 Run 必须绑定其启动时的解析版本；热重载只影响后续 Run，除非协议显式支持安全迁移。
+- 需要优先建设可复用的 Timeline、Diff、Artifact、Approval、Boundary、Trace 和大列表/流式渲染原语。
+
+### 2.6 方向：结果不止是文本，输入不止是键盘
+
+文章中的 Artifact、HTML/SVG 展示、动态 UI 和语音输入反映了两个趋势：Agent 的结果越来越像可直接使用的工作产品；自然语言输入越来越长、越来越口语化。
+
+应用到 Waggle：
+
+- Artifact 应是一等对象，而不是聊天流中的路径提示；需要类型、预览、版本、来源 Run、证据关系和导出能力。
+- 富预览默认只展示安全的、经过投影的内容。HTML/SVG 或动态 UI 必须沙箱化，禁止继承 Desktop 权限或读取凭证。
+- 语音输入应被视为 Composer 的输入适配器，而不是独立会话类型；转写文本必须可编辑后再发送。
+- 本地语音处理的价值主要是隐私、延迟和离线能力，不应未经测量就宣称成本更低。
+
+### 2.7 方法：用真实信任和复用衡量产品，而不是迷信基准
+
+Token 使用增长可以是“用户愿意把更多工作交给产品”的信号，但不能单独作为成功指标，否则会奖励浪费。Waggle 更适合衡量被治理地完成了多少真实任务，以及用户是否能放心离开再回来。
+
+建议北极星指标：
+
+> **每周完成且无需上下文重建的 governed Sessions 数。**
+
+配套指标：
+
+| 维度 | 建议指标 |
+| --- | --- |
+| 任务价值 | Session 完成率、Artifact 被打开/导出/继续使用率、重复使用率 |
+| 持续性 | Desktop 重启或换客户端后的恢复成功率、重复执行率、事件缺口率 |
+| 并行效率 | 同时活跃 Session 分布、等待时间下降、注意力队列处理时间 |
+| 编排质量 | 委派成功率、子 Run 重试率、Join 后返工率、人工介入率 |
+| 治理信任 | 确认响应时间、拒绝后越权尝试数、证据完整率、权限升级率 |
+| 成本与性能 | 每个成功任务的 token/费用、峰值内存、空闲内存、启动与恢复时间 |
+| 主观质量 | Dogfood 周记、挫败点、用户是否愿意把更长任务交给系统 |
+
+所有遥测默认只记录安全的聚合值和稳定枚举；不得采集 prompt、模型密钥、工具参数、原始证据或文件内容。
+
+## 3. Waggle Desktop 的差异化定位
+
+### 3.1 与 OpenCode 的关系
+
+```text
+OpenCode：coding-first，重点是让 Agent 高效操作开发环境。
+Waggle：governance-first，重点是让 Agent 在可解释边界内跨任务、工具和环境行动。
+```
+
+Waggle 可以吸收 OpenCode 的服务化、多 Session、扩展协议和桌面交互基线，但不能弱化自身最重要的区别：Project 不只等于代码目录，动作不只等于文件修改，权限不只等于一次工具弹窗，结果不只等于代码 diff。
+
+### 3.2 产品承诺
+
+Waggle Desktop 应让用户始终能回答六个问题：
+
+1. 哪些任务正在运行，哪些需要我处理？
+2. 这个任务属于哪个 Project 和 Session，关闭客户端后能否继续？
+3. 谁把工作委派给了谁，各自使用什么模型、预算和能力？
+4. Agent 为什么能执行这个动作，权限来自哪里，是否需要确认？
+5. 动作发生在哪个环境或设备，实际产生了什么效果？
+6. 最终产物、过程证据和失败原因在哪里，能否恢复、复查和导出？
+
+### 3.3 明确不做
+
+- 不把 Desktop 发展成拥有独立运行语义的第二个 Control Plane。
+- 不把 Renderer 发展成 shell、filesystem、数据库或工具执行器。
+- 不以“智能”为名静默切换模型、扩大权限或改变执行设备。
+- 不因为 OpenCode 重写而启动缺少迁移收益证明的全面重写。
+- 不把多标签、移动端、语音或插件市场当成脱离核心合同的增长功能。
+- 不以 token 消耗、并发数或功能数量单独代表产品价值。
+- 不把完整 IDE、完整终端或通用 workflow builder 重新纳入近期核心范围。
+
+## 4. 当前基础与关键缺口
+
+| 已有基础 | 对后续方向的价值 | 当前缺口 |
+| --- | --- | --- |
+| Electron + React 统一桌面渲染 | 跨平台一致性已经成立，无需重复技术迁移 | 尚缺启动、空闲/峰值内存和长时运行预算 |
+| Renderer → SDK HTTP/SSE 边界 | 已具备瘦客户端和远程 Control Plane 基础 | 需要更完整的 capability/version 合同 |
+| Session-first 路由和持久消息 | 已有长期任务的正确主对象 | UI 与 store 仍主要围绕当前 Session；多 active Run 需要独立订阅和恢复 |
+| SSE + 有序 polling fallback | 已有断线恢复基础 | 需要跨客户端 lease、通知和 resume 语义的产品化证明 |
+| 显式模型/Connection 选择 | 已避免 Catalog 等于可执行能力 | 尚无可观察的编排与父子 Run 模型策略 |
+| Boundary / Approval / Evidence | Waggle 的治理差异化已经存在 | 编排、跨设备和扩展重载还未继承同等级治理语义 |
+| Artifact / Files / Changes 投影 | 已能看到部分结果和变更 | Artifact 仍不是完整的一等消费界面 |
+| Sidecar 占位与本地目录错误说明 | 已诚实暴露当前部署边界 | 尚无 Desktop-managed sidecar 生命周期 |
+
+## 5. 迭代主线
+
+### 主线 A：Persistent Task Plane
+
+目标：Desktop 是可替换的控制面，Control Plane 是长期任务权威。
+
+- 自动恢复上次可用的 server profile、Project、Session 和事件游标。
+- 明确区分 connected、reconnecting、offline、stale、degraded 和 incompatible。
+- 为本地优先体验增加由 Electron Main 监管的 sidecar：安装、启动、健康检查、升级、日志定位和安全退出。
+- sidecar 与远程服务使用同一 SDK 和 capability contract；不得出现 Desktop 私有业务捷径。
+- 关闭窗口不默认取消服务端 Run；退出时清楚告知后台任务和通知行为。
+
+### 主线 B：Parallel Sessions and Attention Queue
+
+目标：消除“等这个任务完成才能做下一个”的排队心智。
+
+- Runtime state 以 `runId/sessionId` 为键管理多个 watcher、游标、传输状态和 optimistic state。
+- Session 列表实时显示 running、waiting for approval、failed、completed 和 unread outcome。
+- 增加统一的 Attention Queue，聚合确认、失败和完成结果。
+- 每个 Session 独立选择模型、AgentPackage 和 reasoning effort；切换前台焦点不改变后台执行。
+- 并排视图和模型比较只能消费同一并发原语，不能建立第二套运行状态。
+
+### 主线 C：Governed Orchestration
+
+目标：让多 Agent 带来效率，同时保留 Waggle 的权限、成本和证据优势。
+
+- 定义 `DelegationView`、`RunLineageView`、`JoinView` 和相应事件。
+- 在 Timeline/Inspector 中呈现协调者、子 Agent、模型、目标、预算、状态和产物。
+- 子 Run 默认继承并收窄父 RunPermissionBoundary；任何扩大都走显式确认。
+- 失败、取消、超时和部分成功必须能沿父子关系传播，但不得被折叠为模糊的“Agent 出错”。
+- 提供编排总成本和关键路径，不用炫目的节点动画替代可操作信息。
+
+### 主线 D：Hot-reloadable Capabilities
+
+目标：让 AgentPackage、Skill 和 Tool 能快速演进且不会让活跃任务失去可复现性。
+
+- Control Plane 返回 capability revision、扩展版本和 compatibility 状态。
+- Desktop 收到变更事件后刷新可选能力，并解释新增、更新、失效或需重启。
+- 活跃 Run 固定解析快照，Evidence 记录所用版本。
+- 不兼容扩展必须 fail closed，并提供修复入口；不得静默使用旧缓存。
+
+### 主线 E：Artifacts and Natural Input
+
+目标：让 Agent 的工作以可消费产物结束，并降低表达复杂任务的摩擦。
+
+- 建立 Artifact Center 和类型化预览合同，串联来源 Run、Diff、Evidence 和导出。
+- 优先支持文档、表格、图片、代码/patch 和安全 HTML/SVG 预览。
+- 对可交互内容使用隔离 origin、严格 CSP、无 Node 权限和显式外链规则。
+- 在核心持续任务体验稳定后增加 push-to-talk；转写可审阅、可取消、可重录。
+
+### 主线 F：Governed Device and Runtime Network
+
+目标：同一任务可在本地、远程或专用设备上执行，但位置和权力始终显式。
+
+- 定义设备身份、能力、在线状态、信任状态和最近证明，不把 SSH 可达等同于授权。
+- Placement 是 Run/Tool 的公开字段；跨设备调用记录来源、目标、授权和结果。
+- 首先打通 Desktop ↔ local/remote Control Plane 的恢复，再扩展到多设备执行和移动控制面。
+- 移动端以查看状态、处理确认和提交后续指令为优先，不复制完整桌面工作台。
+
+### 主线 G：Performance and Product Finish
+
+目标：长期运行和并发不会把 Electron 的一致性优势换成资源负担。
+
+- 为冷启动、恢复、空闲内存、每个 active Run 的增量内存、长时间流式会话和大 Artifact 设预算。
+- Timeline、列表、Raw/Evidence 使用窗口化、惰性加载和有界 projection。
+- 性能回归与真实交互截图进入发布门禁；DOM 通过不代表视觉或响应性完成。
+- “决定在乎”落实为可重复的设计评审、可访问性、错误恢复、键盘与焦点细节，而不是口号。
+
+## 6. 分阶段路线与进入条件
+
+路线按依赖关系而不是发布日期排序。每一阶段都必须通过产品结果、合同和验证门，才进入下一阶段。
+
+### Phase 0：收敛合同与基线
+
+- 固化公开 Session/Run summary、事件身份、游标、错误、capability 和版本语义。
+- 建立多 Run state/watcher 设计，消除全局单 active Run 假设。
+- 记录冷启动、恢复、空闲/峰值内存和长时运行基线。
+- 为北极星及配套指标定义隐私安全的聚合事件。
+- 为 sidecar、orchestration、artifact 分别产出 ADR/API proposal，不先做 UI 假实现。
+
+退出条件：当前单 Session 路径无回归；同一进程可在测试中独立维护至少两个 Run 的有序事件和取消状态；诊断可解释服务与客户端版本兼容性。
+
+### Phase 1：多任务工作台
+
+- 多 active Session、后台恢复、状态徽标、未读结果和 Attention Queue。
+- 每 Session 的模型/AgentPackage 设置与通知。
+- 并发、断线、取消、确认幂等和跨 Session 隔离测试。
+
+退出条件：两个以上 Run 可并行执行且无消息、模型、确认或取消串线；关闭并重开 Desktop 后可恢复；用户无需逐个打开 Session 即可发现待处理事项。
+
+### Phase 2：常驻本地/远程体验
+
+- Electron Main sidecar supervisor 和统一 server profile 体验。
+- 后台 Run 生命周期、系统通知、升级与兼容性诊断。
+- 本地与远程 Control Plane 的一致恢复和安全边界测试。
+
+退出条件：本地安装后可可靠连接/恢复；sidecar 崩溃、端口冲突、版本不兼容和升级失败都可诊断且不丢任务；Renderer 权限边界保持不变。
+
+### Phase 3：显式多 Agent 编排
+
+- 父子 Run、Delegation、Join、预算和权限继承 projection。
+- 编排 Timeline/Inspector、关键路径、失败恢复和成本汇总。
+- 明确模型策略；不透明中途路由保持禁止。
+
+退出条件：每个子 Run 的来源、模型、权限、状态、费用和产物可追溯；部分失败与取消不被伪装成整体成功；权限扩大必须有独立确认记录。
+
+### Phase 4：热扩展、富产物与跨设备
+
+- AgentPackage/Skill/Tool capability revision 和安全热重载。
+- Artifact Center、沙箱富预览、语音输入。
+- 设备注册、placement、跨设备确认与移动端控制面。
+
+退出条件：热重载不改变活跃 Run 的可复现性；富内容无法越过沙箱；跨设备动作有明确身份、授权、placement 和 evidence。
+
+## 7. 工程方法与决策规则
+
+### 7.1 “奢侈地设计”要变成可审查过程
+
+对 API、状态模型、权限、扩展和跨设备等高杠杆决策，至少比较三个候选方案，并记录：
+
+- 用户任务与失败场景；
+- 领域对象和不变量；
+- 安全、隐私、性能和兼容性代价；
+- 对 SDK、Desktop、Web/移动端和第三方集成的影响；
+- 迁移、回滚与可观测性方案；
+- 为什么此时值得做，什么证据会推翻选择。
+
+普通样式或局部组件调整不需要同等级仪式。设计投入应与不可逆性和影响面成正比。
+
+### 7.2 优先建设 Agent 不能替代的原语
+
+优先级高：
+
+- 稳定 API/SDK、事件恢复、幂等命令；
+- 权限编译、确认、Evidence 和 redaction；
+- 并发状态隔离与跨客户端一致性；
+- Diff/Artifact/Timeline 等可复用高性能组件；
+- 版本、能力和扩展兼容协议。
+
+优先级低：
+
+- 只增加视觉热闹度的 Agent 动画；
+- 缺少权威后端语义的前端模拟功能；
+- 为单一模型或提供商制造的隐式捷径；
+- 无真实任务证据支撑的全量重写。
+
+### 7.3 Dogfood 和验证闭环
+
+每个方向性功能都要经过：
+
+```text
+真实团队任务
+  → 记录等待、介入、失败、恢复和资源数据
+  → 提炼重复摩擦
+  → 调整原语/API
+  → 自动化关键不变量
+  → 生产构建交互与截图验收
+```
+
+功能被频繁使用只是线索；完成质量、可恢复性、治理正确性和单位任务成本共同决定是否成熟。
+
+## 8. 对后续 PRD 和开发任务的要求
+
+涉及以上方向的 PRD、issue 或实现计划必须：
+
+1. 标明属于哪条主线和哪个 Phase。
+2. 区分当前事实、目标状态和未验证假设。
+3. 先定义 Control Plane/SDK 公共合同，再定义 Desktop projection 和交互。
+4. 写出并发、断线、重放、幂等、权限、redaction、版本不兼容和资源预算验收。
+5. 说明是否影响 Renderer 安全边界、活跃 Run 可复现性或跨客户端一致性。
+6. 使用 [`frontend-feature-test-matrix.md`](./frontend-feature-test-matrix.md) 建立功能与自动化/人工验收的追踪关系。
+
+这份方向文档应随着领域理解和真实使用证据迭代，但产品定位、透明权限和服务端权威这三项变化必须通过明确决策记录，而不能在单个功能开发中被悄然改写。

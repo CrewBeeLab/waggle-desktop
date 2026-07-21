@@ -1,10 +1,11 @@
 # Waggle Desktop
 
-Waggle Desktop is the reference desktop client and Direct Mode workbench for Waggle. It provides a Session-first UI for AgentRuns, streaming chat, tool calls, confirmations, RunPermissionBoundaries, evidence, diagnostics, and model configuration.
+Waggle Desktop is Waggle's governed, Session-first agent workbench. Today it is the reference desktop client and Direct Mode console for AgentRuns, streaming chat, tool calls, confirmations, RunPermissionBoundaries, evidence, diagnostics, and model configuration. Its product direction is to become the durable control surface for parallel, explicitly orchestrated work across local and remote Waggle runtimes without moving execution authority into the renderer.
 
 ## Start here
 
 - Full engineering documentation map: [`docs/README.md`](./docs/README.md)
+- Product positioning and iteration direction: [`docs/product-direction.md`](./docs/product-direction.md)
 - Build/install details: [`docs/build-install-implementation.md`](./docs/build-install-implementation.md)
 - Test and integration acceptance: [`docs/agent-harness-testing.md`](./docs/agent-harness-testing.md)
 - CI/CD and release artifacts: [`docs/cicd.md`](./docs/cicd.md)
