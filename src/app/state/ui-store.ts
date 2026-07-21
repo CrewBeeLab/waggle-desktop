@@ -58,11 +58,9 @@ export interface LastWorkbenchSelection {
   runId?: string;
 }
 
-export type TaskAttentionKind = 'completed' | 'failed' | 'stopped' | 'timed_out';
-const terminalTaskAttentionKinds: TaskAttentionKind[] = ['completed', 'failed', 'stopped', 'timed_out'];
-
+export type TaskAttentionKind = 'approval' | 'completed' | 'failed' | 'stopped' | 'timed_out';
 export const hasReadTerminalTaskAttention = (readIds: string[], runId?: string) => Boolean(
-  runId && terminalTaskAttentionKinds.some((kind) => readIds.includes(`${runId}:${kind}`))
+  runId && readIds.some((id) => id.startsWith(`${runId}:`) && !id.endsWith(':approval'))
 );
 export interface TaskAttentionItem {
   id: string;
@@ -193,7 +191,7 @@ const readTaskAttentionItems = (): TaskAttentionItem[] => {
       if (!item || typeof item !== 'object') return false;
       const record = item as Record<string, unknown>;
       return ['id', 'projectId', 'sessionId', 'runId', 'sessionTitle', 'kind', 'updatedAt'].every((key) => typeof record[key] === 'string')
-        && ['completed', 'failed', 'stopped', 'timed_out'].includes(String(record.kind));
+        && ['approval', 'completed', 'failed', 'stopped', 'timed_out'].includes(String(record.kind));
     }).slice(0, maxTaskAttentionItems);
   } catch {
     return [];

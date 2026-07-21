@@ -123,11 +123,22 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const notifications = window.waggleDesktop?.notification;
-    if (!notifications) return undefined;
-    return notifications.onActivate((notificationId) => {
+    const stopActivation = notifications?.onActivate((notificationId) => {
       void import('@/features/notifications/task-notifications').then(({ activateTaskNotification }) => activateTaskNotification(notificationId));
     });
-  }, []);
+    let stopAttention: (() => void) | undefined;
+    let disposed = false;
+    if (serverMode === 'live' && serverStatus === 'connected') {
+      void import('@/features/notifications/attention-feed').then(({ connectAttentionFeed }) => {
+        if (!disposed) stopAttention = connectAttentionFeed();
+      });
+    }
+    return () => {
+      disposed = true;
+      stopActivation?.();
+      stopAttention?.();
+    };
+  }, [client, serverMode, serverStatus]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

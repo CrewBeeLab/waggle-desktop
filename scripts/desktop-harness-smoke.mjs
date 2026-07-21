@@ -575,6 +575,10 @@ function createMockControlPlane() {
 
     try {
       if (request.method === 'GET' && pathname === '/waggle/v1/health') return json(response, 200, { ok: true });
+      if (request.method === 'GET' && pathname === '/waggle/v1/attention') return json(response, 200, {
+        items: [], nextCursor: 'harness-attention-baseline', hasMore: false,
+        retention: { mode: 'source_event_history', latestCursor: 'harness-attention-baseline' },
+      });
       if (request.method === 'GET' && pathname === '/waggle/v1/client/bootstrap') {
         if (state.failBootstrapRequests) {
           state.bootstrapFailureRequests += 1;

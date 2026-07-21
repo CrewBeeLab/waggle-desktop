@@ -28,16 +28,11 @@ export function TaskActivityDrawer() {
   const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
   const [decisionError, setDecisionError] = useState<string | null>(null);
   const detailedApprovalRunIds = new Set(pendingActions.map((action) => action.runId));
-  const hasDetailedApproval = (session: typeof sessions[number]) => detailedApprovalRunIds.has(session.runId ?? '') || (
-    !session.runId
-    && sessions.filter((candidate) => !candidate.runId && candidate.title === session.title).length === 1
-    && pendingActions.some((action) => action.sessionTitle === session.title)
-  );
   const approvalSessions = sessions.filter((session) => (
     (session.pendingActions > 0 || session.status === 'waiting_approval')
     && !hasReadTerminalTaskAttention(taskAttentionReadIds, session.runId)
   ));
-  const backgroundApprovalSessions = approvalSessions.filter((session) => !hasDetailedApproval(session));
+  const backgroundApprovalSessions = approvalSessions.filter((session) => !detailedApprovalRunIds.has(session.runId ?? ''));
   const summarizedApprovalCount = backgroundApprovalSessions.length;
   const approvalCount = summarizedApprovalCount + pendingActions.length;
   const attentionCount = approvalCount + taskAttentionItems.length;
@@ -74,7 +69,7 @@ export function TaskActivityDrawer() {
   };
 
   const outcomeLabel = (kind: typeof taskAttentionItems[number]['kind']) => ({
-    completed: 'Completed', failed: 'Failed', stopped: 'Stopped', timed_out: 'Timed out',
+    approval: 'Needs approval', completed: 'Completed', failed: 'Failed', stopped: 'Stopped', timed_out: 'Timed out',
   })[kind];
 
   return (
@@ -116,9 +111,10 @@ export function TaskActivityDrawer() {
         })}
         {taskAttentionItems.map((item) => {
           const failed = item.kind === 'failed' || item.kind === 'timed_out';
+          const approval = item.kind === 'approval';
           return (
             <div key={item.id} data-task-attention-kind={item.kind} className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
-              <div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="truncate text-sm font-medium text-wg-text-primary">{item.sessionTitle}</div><div className="mt-1 text-xs text-wg-text-muted">{failed ? 'This background task needs review.' : 'This background task has a new outcome.'}</div></div><span className={cn('shrink-0 rounded border px-1.5 py-0.5 text-[10px] uppercase tracking-wider', failed ? 'border-wg-danger/30 bg-wg-danger/10 text-wg-danger' : 'border-wg-border-default bg-wg-bg-panel text-wg-text-secondary')}>{outcomeLabel(item.kind)}</span></div>
+              <div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="truncate text-sm font-medium text-wg-text-primary">{item.sessionTitle}</div><div className="mt-1 text-xs text-wg-text-muted">{approval ? 'This background task is waiting for your review.' : failed ? 'This background task needs review.' : 'This background task has a new outcome.'}</div></div><span className={cn('shrink-0 rounded border px-1.5 py-0.5 text-[10px] uppercase tracking-wider', failed ? 'border-wg-danger/30 bg-wg-danger/10 text-wg-danger' : 'border-wg-border-default bg-wg-bg-panel text-wg-text-secondary')}>{outcomeLabel(item.kind)}</span></div>
               {developerMode && <div className="mt-2 font-mono text-[10px] text-wg-text-faint">runId={item.runId} · updated={item.updatedAt}</div>}
               <div className="mt-4 flex items-center justify-end gap-2"><button type="button" onClick={() => dismissTaskAttention(item.id)} className="rounded px-3 py-1.5 text-xs text-wg-text-muted transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">Dismiss</button><button type="button" onClick={() => openTask(item.projectId, item.sessionId, item.runId, item.id)} className="rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">Open task</button></div>
             </div>

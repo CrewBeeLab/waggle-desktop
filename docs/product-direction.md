@@ -257,7 +257,7 @@ Waggle Desktop 应让用户始终能回答六个问题：
 
 退出条件：当前单 Session 路径无回归；同一进程可在测试中独立维护至少两个 Run 的有序事件和取消状态；诊断可解释服务与客户端版本兼容性。
 
-当前证据（2026-07-22）：`BackgroundRunWatchRegistry` 已消除 transport 的全局 last-writer-wins 状态；行为测试同时维护两个 Run 的独立 cursor/terminal/cancel 状态，生产 Electron Harness 证明后台 Session 通过自己的公开事件流收敛到 Done 且不抢前台路由或焦点。Task activity 已聚合本机观察到的审批/终态，并通过可配置、默认泛化内容和仅失焦提醒的系统通知发现后台结果；点击通知恢复/聚焦窗口并精确路由 Run。已知 active task 存在时，Main 会拦截窗口关闭并明确说明服务端继续执行、关闭不等于取消及通知暂停，默认保留桌面且不产生 Run cancel。诊断导出包含按 Run 分组的 transport 状态；冷启动/恢复/总内存门禁以及第二个 active Run 的 15 秒边际资源预算已建立。WCP-FE-016 已由 Waggle `3944a82` 与 SDK `0.8.16` 交付可恢复 Attention Feed，但 Desktop 尚未接入 cursor/410 基线重建，因此关闭期间和跨 Project 的全局恢复仍不能宣称完成。Phase 0 仍缺多小时/更高基数长时运行、隐私聚合事件以及 sidecar/orchestration/artifact ADR。
+当前证据（2026-07-22）：`BackgroundRunWatchRegistry` 已消除 transport 的全局 last-writer-wins 状态；行为测试同时维护两个 Run 的独立 cursor/terminal/cancel 状态，生产 Electron Harness 证明后台 Session 通过自己的公开事件流收敛到 Done 且不抢前台路由或焦点。Task activity 已聚合本机观察到的审批/终态，并通过可配置、默认泛化内容和仅失焦提醒的系统通知发现后台结果；点击通知恢复/聚焦窗口并精确路由 Run。已知 active task 存在时，Main 会拦截窗口关闭并明确说明服务端继续执行、关闭不等于取消及通知暂停，默认保留桌面且不产生 Run cancel。WCP-FE-016 的 Waggle `3944a82` / SDK `0.8.16` Attention Feed 已接入：首次建立高水位，后续分页恢复 Desktop 关闭期间和跨 Project 的公开提醒，重复读取由稳定 Run/kind ID 与本机已读墓碑去重，`410` 会从保留页显式重建基线；本地只存服务 URL 和 opaque cursor。诊断导出包含按 Run 分组的 transport 状态；冷启动/恢复/总内存门禁以及第二个 active Run 的 15 秒边际资源预算已建立。Phase 0 仍缺真实“关闭 Desktop→Run 终态→重开”live 验收、Project 归档/retention expiry live 门禁、多小时/更高基数长时运行、隐私聚合事件以及 sidecar/orchestration/artifact ADR。
 
 ### Phase 1：多任务工作台
 

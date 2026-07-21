@@ -19,14 +19,9 @@ export function StatusBar() {
   const warningCount = server.mode === 'fixture' || server.lastError ? 1 : 0;
   const activeRunTransport = selectRunTransport(runTransports, selectedRunId);
   const detailedApprovalRunIds = new Set(pendingActions.map((action) => action.runId));
-  const hasDetailedApproval = (session: typeof sessions[number]) => detailedApprovalRunIds.has(session.runId ?? '') || (
-    !session.runId
-    && sessions.filter((candidate) => !candidate.runId && candidate.title === session.title).length === 1
-    && pendingActions.some((action) => action.sessionTitle === session.title)
-  );
   const summarizedApprovalCount = sessions.reduce((total, session) => total + (
     (session.pendingActions > 0 || session.status === 'waiting_approval')
-      && !hasDetailedApproval(session)
+      && !detailedApprovalRunIds.has(session.runId ?? '')
       && !hasReadTerminalTaskAttention(taskAttentionReadIds, session.runId)
       ? 1
       : 0

@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import type { TaskAttentionFeedResponse, TaskAttentionItem } from '@crewbeelab/waggle-sdk/contracts';
+import { createAttentionFeedSync } from '../../../src/features/notifications/attention-feed.ts';
+
+const page = (nextCursor: string, items: TaskAttentionItem[] = [], hasMore = false): TaskAttentionFeedResponse => ({
+  items,
+  nextCursor,
+  hasMore,
+  retention: { mode: 'source_event_history' },
+});
+
+const item: TaskAttentionItem = {
+  id: 'attn-1', cursor: 'cursor-3', projectId: 'project-b', sessionId: 'session-b', runId: 'run-b',
+  kind: 'completed', occurredAt: '2026-07-22T00:00:00.000Z', requiresAction: false,
+  title: 'Task completed', status: 'succeeded',
+};
+
+export const verifyAttentionFeed = async () => {
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  };
+  const seen: TaskAttentionItem[] = [];
+  let expired = false;
+  let emitDuringBaseline = false;
+  const client = {
+    list: async () => page('unused'),
+    async *pages(options?: { afterCursor?: string }) {
+      if (!options?.afterCursor) {
+        yield page('cursor-1', [], true);
+        yield page('cursor-2', emitDuringBaseline ? [item] : []);
+        return;
+      }
+      if (expired) {
+        expired = false;
+        throw Object.assign(new Error('expired'), { status: 410, code: 'attention_cursor_expired' });
+      }
+      yield page('cursor-3', [item]);
+    },
+  };
+  const sync = createAttentionFeedSync({ client, serverUrl: 'http://control-plane.test', storage, onItem: (entry) => seen.push(entry) });
+  assert.equal(await sync(), 'baseline');
+  assert.deepEqual(seen, []);
+  assert.match(values.get('waggle.desktop.taskAttentionCursor') ?? '', /cursor-2/);
+  assert.equal(await sync(), 'synced');
+  assert.deepEqual(seen.map((entry) => entry.id), ['attn-1']);
+  expired = true;
+  emitDuringBaseline = true;
+  assert.equal(await sync(), 'rebaselined');
+  assert.match(values.get('waggle.desktop.taskAttentionCursor') ?? '', /cursor-2/);
+  assert.deepEqual(seen.map((entry) => entry.id), ['attn-1', 'attn-1']);
+};

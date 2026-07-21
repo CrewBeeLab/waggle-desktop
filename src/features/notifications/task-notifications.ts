@@ -112,11 +112,14 @@ export const activateTaskNotification = (notificationId: string) => {
   const runId = runIdFromTaskNotification(notificationId);
   if (!runId) return false;
   const session = useWaggleRuntimeStore.getState().sessions.find((item) => item.runId === runId);
-  if (!session) return false;
   const ui = useUIStore.getState();
+  const attention = ui.taskAttentionItems.find((item) => item.id === notificationId);
+  const projectId = session?.projectId ?? attention?.projectId;
+  const sessionId = session?.id ?? attention?.sessionId;
+  if (!projectId || !sessionId) return false;
   if (ui.taskAttentionItems.some((item) => item.id === notificationId)) ui.dismissTaskAttention(notificationId);
-  ui.setSelectedObject({ type: 'run', projectId: session.projectId, sessionId: session.id, runId });
-  window.location.hash = taskNotificationRoute(session.projectId, session.id, runId);
+  ui.setSelectedObject({ type: 'run', projectId, sessionId, runId });
+  window.location.hash = taskNotificationRoute(projectId, sessionId, runId);
   return true;
 };
 
