@@ -122,6 +122,16 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.doesNotMatch(electronMain, /console\.(?:log|info|warn).*request\.(?:body|id)/);
   assert.match(electronPreload, /ipcRenderer\.on\('notification:activate'/);
   assert.match(electronPreload, /removeListener\('notification:activate'/);
+  assert.match(desktopApi, /setActiveTaskCount\(count: number\)/);
+  assert.match(desktopApi, /onExitRequested\(listener:/);
+  assert.match(electronMain, /activeTaskExit\.handleWindowClose\(\)/);
+  assert.match(electronMain, /event\.preventDefault\(\)/);
+  assert.match(electronMain, /webContents\.send\('lifecycle:exitRequested'/);
+  assert.match(electronMain, /activeTaskExit\.respond\(shouldExit === true\)/);
+  assert.match(electronMain, /queueMicrotask\(\(\) => mainWindow\?\.close\(\)\)/);
+  assert.match(electronPreload, /ipcRenderer\.on\('lifecycle:exitRequested'/);
+  assert.match(electronPreload, /lifecycle:requestWindowClose/);
+  assert.match(electronPreload, /respondToExitRequest/);
 
   const ciWorkflow = await readProjectFile('.github/workflows/ci.yml');
   const developmentWorkflow = await readProjectFile('.github/workflows/package-development.yml');

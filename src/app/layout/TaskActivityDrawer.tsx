@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ExternalLink, ShieldQuestion } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { DrawerShell } from '@/app/layout/DrawerShell';
-import { useUIStore } from '@/app/state/ui-store';
+import { hasReadTerminalTaskAttention, useUIStore } from '@/app/state/ui-store';
 import { evaluateConfirmationReview } from '@/features/runs/confirmation-review';
 import { cn } from '@/shared/lib/cn';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
@@ -16,6 +16,7 @@ export function TaskActivityDrawer() {
   const selectedRunId = useUIStore((state) => state.selectedRunId);
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
   const taskAttentionItems = useUIStore((state) => state.taskAttentionItems);
+  const taskAttentionReadIds = useUIStore((state) => state.taskAttentionReadIds);
   const dismissTaskAttention = useUIStore((state) => state.dismissTaskAttention);
   const developerMode = useUIStore((state) => state.developerMode);
   const server = useWaggleRuntimeStore((state) => state.server);
@@ -27,9 +28,17 @@ export function TaskActivityDrawer() {
   const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
   const [decisionError, setDecisionError] = useState<string | null>(null);
   const detailedApprovalRunIds = new Set(pendingActions.map((action) => action.runId));
-  const approvalSessions = sessions.filter((session) => session.pendingActions > 0 || session.status === 'waiting_approval');
-  const backgroundApprovalSessions = approvalSessions.filter((session) => !detailedApprovalRunIds.has(session.runId ?? ''));
-  const summarizedApprovalCount = backgroundApprovalSessions.reduce((total, session) => total + Math.max(1, session.pendingActions), 0);
+  const hasDetailedApproval = (session: typeof sessions[number]) => detailedApprovalRunIds.has(session.runId ?? '') || (
+    !session.runId
+    && sessions.filter((candidate) => !candidate.runId && candidate.title === session.title).length === 1
+    && pendingActions.some((action) => action.sessionTitle === session.title)
+  );
+  const approvalSessions = sessions.filter((session) => (
+    (session.pendingActions > 0 || session.status === 'waiting_approval')
+    && !hasReadTerminalTaskAttention(taskAttentionReadIds, session.runId)
+  ));
+  const backgroundApprovalSessions = approvalSessions.filter((session) => !hasDetailedApproval(session));
+  const summarizedApprovalCount = backgroundApprovalSessions.length;
   const approvalCount = summarizedApprovalCount + pendingActions.length;
   const attentionCount = approvalCount + taskAttentionItems.length;
 

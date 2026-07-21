@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { ServerProfileStore } from './server-profile-store';
 import { WaggleModelConfigStore } from './waggle-model-config-store';
+import { ActiveTaskExitCoordinator } from './active-task-exit';
 import type { DesktopNotificationRequest, ServerProfile } from '../shared/desktop-api';
 import { normalizeAllowedExternalUrl } from '../../shared/security/external-url';
 
@@ -14,6 +15,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const profileStore = new ServerProfileStore();
 const waggleModelConfigStore = new WaggleModelConfigStore();
 const activeNotifications = new Map<string, Notification>();
+const activeTaskExit = new ActiveTaskExitCoordinator();
 let mainWindow: BrowserWindow | undefined;
 
 const boundedNotificationText = (value: unknown, maxLength: number) => {
@@ -78,7 +80,19 @@ function createWindow() {
   });
 
   mainWindow.on('closed', () => {
+    activeTaskExit.reset();
     mainWindow = undefined;
+  });
+
+  mainWindow.on('close', (event) => {
+    const result = activeTaskExit.handleWindowClose();
+    if (result.decision === 'allow') return;
+    event.preventDefault();
+    mainWindow?.show();
+    mainWindow?.focus();
+    if (result.decision === 'request_confirmation') {
+      mainWindow?.webContents.send('lifecycle:exitRequested', { activeTaskCount: result.activeTaskCount });
+    }
   });
 
   if (process.env.ELECTRON_RENDERER_URL) {
@@ -170,6 +184,20 @@ function registerIpc() {
     notification.show();
     return { status: 'shown' as const };
   });
+  ipcMain.handle('lifecycle:setActiveTaskCount', (event, count: number) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('lifecycle_sender_not_allowed');
+    return activeTaskExit.setActiveTaskCount(count);
+  });
+  ipcMain.handle('lifecycle:requestWindowClose', (event) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('lifecycle_sender_not_allowed');
+    mainWindow?.close();
+  });
+  ipcMain.handle('lifecycle:respondToExitRequest', (event, shouldExit: boolean) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('lifecycle_sender_not_allowed');
+    const response = activeTaskExit.respond(shouldExit === true);
+    if (response === 'close') queueMicrotask(() => mainWindow?.close());
+    return response;
+  });
 }
 
 app.whenReady().then(() => {
@@ -181,6 +209,8 @@ app.whenReady().then(() => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
+
+app.on('before-quit', () => activeTaskExit.reset());
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

@@ -100,19 +100,9 @@ export function WaggleRuntimeProvider({ children }: { children: ReactNode }) {
               updatedAt: update.updatedAt ?? new Date().toISOString(),
             });
           }
-          const statusNeedsApproval = update.status.toLowerCase().includes('approval') || update.status.toLowerCase().includes('confirmation');
-          const notificationKind = statusNeedsApproval ? 'approval' as const : kind;
-          if (notificationKind && session && isBackgroundTransition) {
-            void import('@/features/notifications/task-notifications').then(({ dispatchTaskNotification, readTaskNotificationPreferences, taskNotificationId }) => {
-              const preferences = readTaskNotificationPreferences();
-              void dispatchTaskNotification({
-                id: taskNotificationId(update.runId, notificationKind),
-                kind: notificationKind,
-                sessionTitle: session.title,
-              }, {
-                mode: preferences.mode,
-                showTaskNames: preferences.showNames,
-              });
+          if (session && isBackgroundTransition) {
+            void import('@/features/notifications/task-notifications').then(({ dispatchBackgroundTaskNotification }) => {
+              dispatchBackgroundTaskNotification(update, session.title, kind);
             });
           }
         },

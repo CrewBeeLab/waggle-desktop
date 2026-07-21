@@ -8,12 +8,14 @@ import { verifyRuntimeControlPlaneSmoke } from './smoke/runtime-control-plane.te
 import { verifyRunWatchRegistry } from './smoke/run-watch-registry.test.ts';
 import { verifyWorkbenchShellSmoke } from './smoke/workbench-shell.test.ts';
 import { verifyTaskNotifications } from './smoke/task-notifications.test.ts';
+import { verifyActiveTaskExit } from './smoke/active-task-exit.test.ts';
 
 await verifyBuildAndPackagingSmoke();
 await verifyFrontendFeatureMatrix();
 await verifyRuntimeControlPlaneSmoke();
 await verifyRunWatchRegistry();
 await verifyTaskNotifications();
+await verifyActiveTaskExit();
 await verifyWorkbenchShellSmoke();
 await verifyRunComposerSmoke();
 await verifyInspectorAndModelSurfacesSmoke();

@@ -11,3 +11,9 @@ createRoot(document.getElementById('root')!).render(
     </WaggleRuntimeProvider>
   </StrictMode>,
 );
+
+if (window.waggleDesktop) {
+  void import('@/features/lifecycle/active-task-lifecycle').then(({ connectActiveTaskLifecycle }) => {
+    connectActiveTaskLifecycle(window.waggleDesktop!.lifecycle);
+  });
+}

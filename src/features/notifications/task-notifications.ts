@@ -120,6 +120,27 @@ export const activateTaskNotification = (notificationId: string) => {
   return true;
 };
 
+export const dispatchBackgroundTaskNotification = (
+  update: { runId: string; status: string },
+  sessionTitle: string,
+  terminalKind?: TaskAttentionKind,
+) => {
+  const status = update.status.toLowerCase();
+  const kind: TaskNotificationKind | undefined = status.includes('approval') || status.includes('confirmation')
+    ? 'approval'
+    : terminalKind;
+  if (!kind) return;
+  const preferences = readTaskNotificationPreferences();
+  void dispatchTaskNotification({
+    id: taskNotificationId(update.runId, kind),
+    kind,
+    sessionTitle,
+  }, {
+    mode: preferences.mode,
+    showTaskNames: preferences.showNames,
+  });
+};
+
 export async function dispatchTaskNotification(
   event: TaskNotificationEvent,
   options: DispatchTaskNotificationOptions,

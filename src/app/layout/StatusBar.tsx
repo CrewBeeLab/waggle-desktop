@@ -1,5 +1,5 @@
 import { AlertTriangle, Circle, Code2, Globe, ShieldQuestion } from 'lucide-react';
-import { useUIStore } from '@/app/state/ui-store';
+import { hasReadTerminalTaskAttention, useUIStore } from '@/app/state/ui-store';
 import { liveUpdatePresentation, selectRunTransport } from '@/shared/waggle/live-update-view-model';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
@@ -9,6 +9,7 @@ export function StatusBar() {
   const developerMode = useUIStore((state) => state.developerMode);
   const selectedRunId = useUIStore((state) => state.selectedRunId);
   const taskAttentionItems = useUIStore((state) => state.taskAttentionItems);
+  const taskAttentionReadIds = useUIStore((state) => state.taskAttentionReadIds);
   const toggleDeveloperMode = useUIStore((state) => state.toggleDeveloperMode);
   const server = useWaggleRuntimeStore((state) => state.server);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
@@ -18,9 +19,16 @@ export function StatusBar() {
   const warningCount = server.mode === 'fixture' || server.lastError ? 1 : 0;
   const activeRunTransport = selectRunTransport(runTransports, selectedRunId);
   const detailedApprovalRunIds = new Set(pendingActions.map((action) => action.runId));
+  const hasDetailedApproval = (session: typeof sessions[number]) => detailedApprovalRunIds.has(session.runId ?? '') || (
+    !session.runId
+    && sessions.filter((candidate) => !candidate.runId && candidate.title === session.title).length === 1
+    && pendingActions.some((action) => action.sessionTitle === session.title)
+  );
   const summarizedApprovalCount = sessions.reduce((total, session) => total + (
-    (session.pendingActions > 0 || session.status === 'waiting_approval') && !detailedApprovalRunIds.has(session.runId ?? '')
-      ? Math.max(1, session.pendingActions)
+    (session.pendingActions > 0 || session.status === 'waiting_approval')
+      && !hasDetailedApproval(session)
+      && !hasReadTerminalTaskAttention(taskAttentionReadIds, session.runId)
+      ? 1
       : 0
   ), 0);
   const attentionCount = taskAttentionItems.length + summarizedApprovalCount + pendingActions.length;

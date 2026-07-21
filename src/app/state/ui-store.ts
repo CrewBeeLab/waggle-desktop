@@ -59,6 +59,11 @@ export interface LastWorkbenchSelection {
 }
 
 export type TaskAttentionKind = 'completed' | 'failed' | 'stopped' | 'timed_out';
+const terminalTaskAttentionKinds: TaskAttentionKind[] = ['completed', 'failed', 'stopped', 'timed_out'];
+
+export const hasReadTerminalTaskAttention = (readIds: string[], runId?: string) => Boolean(
+  runId && terminalTaskAttentionKinds.some((kind) => readIds.includes(`${runId}:${kind}`))
+);
 export interface TaskAttentionItem {
   id: string;
   projectId: string;

@@ -1165,6 +1165,39 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     await call(`const text = h.textOf(); const phrase = 'I will inspect the project and use the governed workspace tools'; const count = text.split(phrase).length - 1; if (count !== 1) throw new Error('Assistant streaming text repeated full partial content: ' + count + ' -- ' + text.slice(0, 2000)); return true;`);
     await call(`for (let i = 0; i < 12; i += 1) { const text = h.textOf(); if (text.includes('Composing')) throw new Error('Synthetic Composing bubble appeared in conversation: ' + text.slice(0, 2000)); const thinkingIndex = text.indexOf('Thinking'); const answerIndex = text.indexOf('I will inspect the project'); if (thinkingIndex >= 0 && answerIndex >= 0 && thinkingIndex > answerIndex) throw new Error('Thinking appeared after assistant answer: ' + text.slice(0, 2000)); await new Promise((resolve) => setTimeout(resolve, 100)); } return true;`);
   });
+  await runUserFlowStep(['FE-LIFE-01', 'FE-A11Y-01'], 'Explain active task behavior before closing Waggle', async () => {
+    const cancelRequestsBefore = state.cancelRequests;
+    await call(`
+      const currentHref = location.href;
+      const textarea = document.querySelector('textarea');
+      if (!textarea) throw new Error('Active task Composer is unavailable before exit guard test');
+      textarea.focus();
+      window.__waggleHarnessExitGuardHref = currentHref;
+      await window.waggleDesktop.lifecycle.requestWindowClose();
+      await h.waitText('Tasks are still running', 5000);
+      const dialog = document.querySelector('[role="dialog"][aria-labelledby="active-tasks-exit-title"]');
+      const keepOpen = Array.from(dialog?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Keep Waggle open');
+      const exit = Array.from(dialog?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Exit Waggle');
+      const text = dialog?.textContent ?? '';
+      if (!dialog || !keepOpen || !exit || document.activeElement !== keepOpen) throw new Error('Active-task exit guard did not use a safe focused default');
+      if (!text.includes('continue on the Control Plane') || !text.includes('does not stop or cancel') || !text.includes('Desktop notifications stop until you reopen Waggle')) throw new Error('Exit guard did not explain server and notification behavior: ' + text);
+      if (text.includes('${runId}') || text.includes('${state.currentSessionId}') || text.includes('${changedPath}')) throw new Error('Exit guard leaked task identifiers or paths: ' + text);
+      return true;
+    `);
+    await captureHarnessArtifact(cdp, 'fe-life-01-active-task-exit-guard', '[role="dialog"][aria-labelledby="active-tasks-exit-title"]');
+    await call(`
+      const dialog = document.querySelector('[role="dialog"][aria-labelledby="active-tasks-exit-title"]');
+      dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline && document.querySelector('[role="dialog"][aria-labelledby="active-tasks-exit-title"]')) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (document.querySelector('[role="dialog"][aria-labelledby="active-tasks-exit-title"]')) throw new Error('Escape did not keep Waggle open');
+      if (document.activeElement?.tagName !== 'TEXTAREA') throw new Error('Exit guard did not restore Composer focus: ' + document.activeElement?.outerHTML);
+      if (location.href !== window.__waggleHarnessExitGuardHref) throw new Error('Cancelling exit changed the active task route: ' + location.href);
+      delete window.__waggleHarnessExitGuardHref;
+      return true;
+    `);
+    if (state.cancelRequests !== cancelRequestsBefore) throw new Error(`Closing Waggle implicitly cancelled the active Run. before=${cancelRequestsBefore} after=${state.cancelRequests}`);
+  });
   await runUserFlowStep(['FE-NOTIFY-01', 'FE-A11Y-01', 'FE-SEC-10'], 'Configure private desktop task notifications without losing the active task', async () => {
     const confirmationRequestsBefore = state.confirmationListRequests;
     await call(`

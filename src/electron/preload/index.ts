@@ -41,6 +41,16 @@ const desktopApi: WaggleDesktopAPI = {
       return () => ipcRenderer.removeListener('notification:activate', handleActivation);
     },
   },
+  lifecycle: {
+    setActiveTaskCount: (count) => ipcRenderer.invoke('lifecycle:setActiveTaskCount', count),
+    requestWindowClose: () => ipcRenderer.invoke('lifecycle:requestWindowClose'),
+    onExitRequested: (listener) => {
+      const handleExitRequest = (_event: Electron.IpcRendererEvent, request: { activeTaskCount: number }) => listener(request);
+      ipcRenderer.on('lifecycle:exitRequested', handleExitRequest);
+      return () => ipcRenderer.removeListener('lifecycle:exitRequested', handleExitRequest);
+    },
+    respondToExitRequest: (shouldExit) => ipcRenderer.invoke('lifecycle:respondToExitRequest', shouldExit),
+  },
 };
 
 contextBridge.exposeInMainWorld('waggleDesktop', desktopApi);

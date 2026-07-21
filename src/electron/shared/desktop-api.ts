@@ -66,6 +66,10 @@ export interface DesktopNotificationResult {
   status: 'shown' | 'suppressed_focused' | 'unsupported';
 }
 
+export interface DesktopExitRequest {
+  activeTaskCount: number;
+}
+
 export interface WaggleDesktopAPI {
   app: {
     getInfo(): Promise<DesktopAppInfo>;
@@ -101,5 +105,11 @@ export interface WaggleDesktopAPI {
     isSupported(): Promise<boolean>;
     show(request: DesktopNotificationRequest): Promise<DesktopNotificationResult>;
     onActivate(listener: (notificationId: string) => void): () => void;
+  };
+  lifecycle: {
+    setActiveTaskCount(count: number): Promise<number>;
+    requestWindowClose(): Promise<void>;
+    onExitRequested(listener: (request: DesktopExitRequest) => void): () => void;
+    respondToExitRequest(shouldExit: boolean): Promise<'close' | 'stay' | 'ignored'>;
   };
 }
