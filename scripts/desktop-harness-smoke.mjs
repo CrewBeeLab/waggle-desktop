@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { createServer as createNetServer } from 'node:net';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,7 @@ import { captureScreenshotWithRetry } from '../.codex/skills/frontend-ui-interac
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const configuredMockPort = process.env.WAGGLE_DESKTOP_HARNESS_PORT ? Number(process.env.WAGGLE_DESKTOP_HARNESS_PORT) : 0;
 const debugPort = Number(process.env.WAGGLE_DESKTOP_DEBUG_PORT ?? 19223);
+if (!Number.isSafeInteger(debugPort) || debugPort < 1 || debugPort > 65_535) throw new Error('WAGGLE_DESKTOP_DEBUG_PORT must be an integer TCP port.');
 const soakArgument = process.argv.find((argument) => argument.startsWith('--soak-ms='));
 const soakDurationMs = Number(soakArgument?.slice('--soak-ms='.length) ?? process.env.WAGGLE_DESKTOP_HARNESS_SOAK_MS ?? 0);
 const soakRunsArgument = process.argv.find((argument) => argument.startsWith('--soak-runs='));
@@ -139,6 +141,8 @@ const state = {
   projectSessionListRequests: [],
   eventReplayAttempts: 0,
   productActivityFailuresRemaining: 0,
+  governedEvidenceRequests: [],
+  governedEvidenceFailuresRemaining: 0,
   diffSummaryRequests: 0,
   diffFileRequests: [],
   denyDiffFile: true,
@@ -218,6 +222,7 @@ function json(response, status, body) {
     'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
     'access-control-allow-headers': 'authorization,content-type,accept,user-agent',
     'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
   });
   response.end(JSON.stringify(body));
 }
@@ -228,6 +233,7 @@ function text(response, status, body, contentType = 'text/plain; charset=utf-8')
     'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
     'access-control-allow-headers': 'authorization,content-type,accept,user-agent',
     'content-type': contentType,
+    'cache-control': 'no-store',
   });
   response.end(body);
 }
@@ -925,6 +931,7 @@ function createMockControlPlane() {
             artifactDownload: true,
             artifactRichPreview: false,
             artifactExport: false,
+            governedRunEvidence: { version: 'v1', maximumPageSize: 50 },
           },
         });
       }
@@ -1465,6 +1472,44 @@ function createMockControlPlane() {
         },
       });
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/evidence`) return json(response, 200, { events: evidenceEvents(), confirmations: [confirmation()] });
+      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/governed-evidence`) {
+        state.governedEvidenceRequests.push({ pathname, search: url.search });
+        if (state.governedEvidenceFailuresRemaining > 0) {
+          state.governedEvidenceFailuresRemaining -= 1;
+          return json(response, 410, { error: 'governed_evidence_gone', message: 'Harness governed evidence is no longer authorized.' });
+        }
+        const cursor = url.searchParams.get('cursor');
+        const common = {
+          schemaVersion: 'waggle.governed_evidence.v1',
+          capability: { id: 'governed_run_evidence', version: 'v1' },
+          scope: { projectId, sessionId: state.currentSessionId, runId },
+          status: 'succeeded', createdAt: historicalRunActivityAt, availableAt: now(), availability: 'complete',
+          summary: {
+            outcome: 'succeeded', validation: 'passed', stageCount: 2,
+            approvalCounts: { required: 1, approved: 1, denied: 0, pending: 0 },
+            policyCounts: { allowed: 2, confirmationRequired: 1, denied: 0 },
+            artifactCount: 2, changeCount: 1,
+          },
+          detailCount: 3,
+          retention: { mode: 'project_lifecycle', projectStatus: 'active' },
+          redaction: { secretsIncluded: false, promptsIncluded: false, rawTraceIncluded: false, toolPayloadsIncluded: false, fileContentIncluded: false, internalExecutionIdsIncluded: false },
+        };
+        if (!cursor) return json(response, 200, {
+          ...common,
+          details: [
+            { kind: 'stage', stage: 'executing', status: 'passed', occurredAt: historicalRunActivityAt },
+            { kind: 'verification', category: 'tool_execution', status: 'passed', count: 2, occurredAt: historicalRunActivityAt },
+          ],
+          truncated: true,
+          nextCursor: 'harness-governed-evidence-page-2',
+        });
+        if (cursor !== 'harness-governed-evidence-page-2') return json(response, 400, { error: 'governed_evidence_cursor_invalid' });
+        return json(response, 200, {
+          ...common,
+          details: [{ kind: 'change', resource: 'run_changes', status: 'available', occurredAt: historicalRunActivityAt }],
+          truncated: false,
+        });
+      }
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/permission-decisions`) return json(response, 200, { decisions: state.decisions });
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/permissions`) return json(response, 200, { permissionDecisions: state.decisions, effective: boundaryView() });
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/run-permission-boundary`) return json(response, 200, boundaryView());
@@ -2400,6 +2445,65 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     await captureHarnessArtifact(cdp, 'fe-evid-01-product-task-history', '[data-product-task-activity]');
     await call(`document.querySelector('button[aria-label="Close Inspector"]')?.click(); return true;`);
   });
+  await runUserFlowStep(['FE-EVID-02', 'FE-VIS-05', 'FE-A11Y-01'], 'Review redacted governed evidence only on explicit disclosure', async () => {
+    const requestsBefore = state.governedEvidenceRequests.length;
+    state.governedEvidenceFailuresRemaining = 1;
+    await call(`
+      document.querySelector('button[aria-label="Show Inspector"]')?.click();
+      const inspector = await h.waitSelector('[data-workbench-inspector-mode]', 12000);
+      const tabs = Array.from(inspector.querySelectorAll('.no-scrollbar button'));
+      if (tabs.some((button) => button.textContent?.trim() === 'Evidence')) throw new Error('Governed Evidence added a redundant fifth Inspector tab');
+      const activity = tabs.find((button) => button.textContent?.trim() === 'Activity');
+      activity?.click();
+      const disclosure = await h.waitSelector('[data-governed-evidence-disclosure] button', 12000);
+      if (disclosure.getAttribute('aria-expanded') !== 'false') throw new Error('Governed Evidence was not collapsed by default');
+      if (document.querySelector('[data-governed-evidence]')) throw new Error('Governed Evidence prefetched before explicit disclosure');
+      disclosure.click();
+      await h.waitText('Governed Evidence unavailable', 12000);
+      const alert = document.querySelector('[data-governed-evidence-disclosure] [role="alert"]');
+      if (!alert?.textContent?.includes('410') || !alert.textContent.includes('governed_evidence_gone')) throw new Error('Governed Evidence did not expose the real fail-closed 410: ' + alert?.textContent);
+      if (document.querySelector('[data-governed-evidence]')) throw new Error('Governed Evidence retained stale details after 410');
+      return true;
+    `);
+    state.governedEvidenceFailuresRemaining = 0;
+    await call(`
+      const disclosure = document.querySelector('[data-governed-evidence-disclosure] > button');
+      if (!disclosure || disclosure.getAttribute('aria-expanded') !== 'true') throw new Error('Governed Evidence disclosure was unavailable after 410');
+      disclosure.click();
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      if (disclosure.getAttribute('aria-expanded') !== 'false' || document.querySelector('[data-governed-evidence-disclosure] [role="alert"]')) throw new Error('Hiding Governed Evidence did not clear the expired detail surface');
+      disclosure.click();
+      return true;
+    `);
+    const retryDeadline = Date.now() + 12_000;
+    while (Date.now() < retryDeadline && state.governedEvidenceRequests.length < requestsBefore + 2) await new Promise((resolve) => setTimeout(resolve, 50));
+    if (state.governedEvidenceRequests.length < requestsBefore + 2) throw new Error(`Reopening Governed Evidence did not issue another public request. requests=${JSON.stringify(state.governedEvidenceRequests.slice(requestsBefore))}`);
+    await call(`
+      const readyDeadline = Date.now() + 12000;
+      let evidence;
+      while (Date.now() < readyDeadline) { evidence = document.querySelector('[data-governed-evidence]'); if (evidence) break; await new Promise((resolve) => setTimeout(resolve, 100)); }
+      if (!evidence) throw new Error('Governed Evidence retry did not recover: ' + (document.querySelector('[data-governed-evidence-disclosure]')?.textContent ?? 'disclosure missing'));
+      await h.waitText('Tool Execution · Passed · 2', 12000);
+      const text = evidence.textContent ?? '';
+      for (const forbidden of ['${runId}', '${projectId}', '${changedPath}', 'tool_harness', 'harness-governed-evidence-page-2']) if (text.includes(forbidden)) throw new Error('Ordinary Governed Evidence leaked an identifier or payload: ' + forbidden);
+      if (!text.includes('Succeeded') || !text.includes('Passed') || !text.includes('2 outputs') || !text.includes('1 change')) throw new Error('Governed Evidence summary is incomplete: ' + text);
+      const more = Array.from(evidence.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Load more evidence');
+      more?.click();
+      await h.waitText('Governed changes available', 12000);
+      return true;
+    `);
+    const requests = state.governedEvidenceRequests.slice(requestsBefore);
+    if (requests.length !== 3
+      || !requests[0].search.includes('limit=20')
+      || !requests[0].search.includes('actorRef=desktop%3Auser')
+      || requests[0].search.includes('cursor=')
+      || requests[1].search.includes('cursor=')
+      || !requests[2].search.includes('cursor=harness-governed-evidence-page-2')) {
+      throw new Error(`Governed Evidence did not preserve explicit bounded request causality: ${JSON.stringify(requests)}`);
+    }
+    await captureHarnessArtifact(cdp, 'fe-evid-02-governed-run-evidence', '[data-governed-evidence-disclosure]');
+    await call(`document.querySelector('button[aria-label="Close Inspector"]')?.click(); return true;`);
+  });
   await runUserFlowStep(['FE-RUN-13'], 'Keep active-Run drafts without creating or cancelling another Run', async () => {
     const runRequestsBefore = state.sessionRunRequests.length;
     const cancelRequestsBefore = state.cancelRequests;
@@ -2776,9 +2880,21 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       const settings = document.querySelector('[data-settings-page]');
       if (!settings) throw new Error('Settings page root is unavailable');
       const ordinaryText = settings.textContent ?? '';
-      for (const expectedModelSurface of ['Harness Team', 'Harness Gateway', 'Harness catalog provider', 'Discovery only']) {
+      for (const expectedModelSurface of ['Harness Team', 'Harness Gateway']) {
         if (!ordinaryText.includes(expectedModelSurface)) throw new Error('Settings did not merge server model surface: ' + expectedModelSurface + ' -- ' + ordinaryText);
       }
+      if (ordinaryText.includes('Harness catalog provider') || settings.querySelector('[data-model-provider-source="server-catalog"]')) throw new Error('Settings expanded the discovery Catalog before the user requested it');
+      const browseCatalog = settings.querySelector('button[aria-label="Browse model catalog"]');
+      if (!browseCatalog || browseCatalog.getAttribute('aria-expanded') !== 'false') throw new Error('Settings did not expose a collapsed model Catalog browser');
+      browseCatalog.click();
+      await h.waitSelector('[data-model-catalog-browser]');
+      const expandedModelText = settings.textContent ?? '';
+      for (const expectedModelSurface of ['Harness catalog provider', 'Discovery only']) {
+        if (!expandedModelText.includes(expectedModelSurface)) throw new Error('Expanded Catalog did not expose discovery metadata: ' + expectedModelSurface);
+      }
+      browseCatalog.click();
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      if (browseCatalog.getAttribute('aria-expanded') !== 'false' || settings.querySelector('[data-model-catalog-browser]')) throw new Error('Settings did not return the Catalog browser to its collapsed state');
       if (settings.querySelector('[data-model-discovery-status]')?.getAttribute('data-model-discovery-status') !== 'ready') throw new Error('Server model discovery did not reach ready state');
       const addServerConnection = settings.querySelector('button[aria-label="Add server connection"]');
       if (!addServerConnection) throw new Error('Server Connection management was unavailable for a compatible live Control Plane');
@@ -3966,6 +4082,7 @@ async function writeRunWatchPerformanceReport(samples) {
 }
 
 async function main() {
+  await assertDebugPortAvailable(debugPort);
   const server = await createMockControlPlane();
   const userDataDir = await mkdtemp(path.join(tmpdir(), 'waggle-desktop-harness-'));
   const configHome = await mkdtemp(path.join(tmpdir(), 'waggle-desktop-config-'));
@@ -4121,6 +4238,15 @@ async function main() {
       console.warn(`[harness] unable to remove temporary dataHome ${dataHome}: ${error instanceof Error ? error.message : error}`);
     });
   }
+}
+
+async function assertDebugPortAvailable(port) {
+  await new Promise((resolve, reject) => {
+    const probe = createNetServer();
+    probe.unref();
+    probe.once('error', (error) => reject(new Error(`Desktop Harness debug port ${port} is unavailable. Choose a unique WAGGLE_DESKTOP_DEBUG_PORT before starting Electron.`, { cause: error })));
+    probe.listen(port, '127.0.0.1', () => probe.close(resolve));
+  });
 }
 
 main().catch((error) => {

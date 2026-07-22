@@ -171,8 +171,8 @@ Waggle Desktop 应让用户始终能回答六个问题：
 | Session-first 路由和持久消息 | 已有长期任务的正确主对象；同一 Project 内多个 active Run 已按 `runId` 独立观察并投影 Session 摘要；待审批和未读终态已在 Session 列表注意力优先呈现 | Timeline 与确认详情仍主要围绕当前 Session；多小时运行、反复/长时间故障和跨设备已读一致性仍需长期证明 |
 | SSE + 有序 polling fallback | 已有断线恢复基础 | 需要跨客户端 lease、通知和 resume 语义的产品化证明 |
 | 显式模型/Connection 选择 | 已避免 Catalog 等于可执行能力 | 尚无可观察的编排与父子 Run 模型策略 |
-| Boundary / Approval / Evidence | Waggle 的治理差异化已经存在；普通 Inspector 已能按需读取 product-only RunEvent 并以无 ID、无 payload 的里程碑解释任务进展 | 尚缺面向普通用户的完整 Evidence 投影；编排、跨设备和扩展重载还未继承同等级治理语义 |
-| Artifact / Files / Changes 投影 | SDK 0.8.19 已提供分页 Artifact Center、权威元数据/来源、惰性安全文本预览、仅下载主动内容、原生流式保存，以及重新鉴权的来源任务与 Diff/Changes 导航 | 仍缺版本分组、普通 Evidence 视图、富类型查看器、导出与大产物长时门禁 |
+| Boundary / Approval / Evidence | Waggle 的治理差异化已经存在；普通 Inspector 可按需读取 product-only RunEvent 里程碑，并通过 SDK 0.8.22 的 Governed Run Evidence 展示脱敏 outcome/validation/decision/resource 投影 | 编排、跨设备和扩展重载还未继承同等级治理语义 |
+| Artifact / Files / Changes 投影 | SDK 0.8.19 已提供分页 Artifact Center、权威元数据/来源、惰性安全文本预览、仅下载主动内容、原生流式保存，以及重新鉴权的来源任务与 Diff/Changes 导航；SDK 0.8.22 Evidence 可按资源类别回到现有受治理面板 | 仍缺版本分组、富类型查看器、导出与大产物长时门禁 |
 | Sidecar 占位与本地目录错误说明 | 已诚实暴露当前部署边界 | 尚无 Desktop-managed sidecar 生命周期 |
 
 ## 5. 迭代主线
@@ -264,6 +264,12 @@ Waggle Desktop 应让用户始终能回答六个问题：
 
 重复长故障补充证据（2026-07-22）：FE-PERF-08 进一步扩展到 16 个独立 Session/Run、12 分钟和三个 30/45/60 秒故障窗口。333 次 replay 得到真实 503，首轮两条 SSE 断开；每个窗口均 16/16 从已有 sequence 恢复，19,604/19,604 条确定性 progress 与 16 个唯一 terminal 全部收敛，最大并发 replay=2，execute/cancel 均为 0，前台 route/Composer 全程可用。生产 Electron working set max 571.9 MB/p95 568.3 MB、private 236.8 MB、renderer heap 8.9 MB、CDP p95 1.9 ms，终态 WS 相对充分加载基线 -10 MB。测试过程中先暴露并修复了非终态 AsyncIterable 意外退出后 watcher 被静默删除的问题：registry 现在保存期望 target 并从已发布 cursor 有界自愈，终态、显式停止和 target 移除不会重启；重复 503 的技术日志也被限制为首次与达到最大退避两个节点，普通 transport 状态仍逐次如实更新。Phase 0 的故障缺口现收敛为已配置但尚未执行的两小时 release soak、真实 Control Plane 的反复长故障、retention expiry、隐私聚合事件以及 sidecar/orchestration/artifact ADR。
 
+Retention、职责边界与指标补充（2026-07-22）：FE-ATTN-02 的两次生产 Electron 启动门禁现会让已持久 opaque cursor 收到真实 HTTP `410 attention_cursor_expired`，随后从保留分页重建有界 Task activity、只投影泛化内容、推进新 cursor、精确路由并保持 execute/cancel 为 0；大历史重建最多投影 50 条，并优先保留仍待用户动作的 approval，再用最新终态填充。历史重建不会为每条 retained item 发送原生系统通知，普通增量仍遵守用户通知设置，避免长 retention window 造成 UI/通知风暴。安全报告升级到 schema 2。一次零 mutation 的部署态只读探测也确认当前服务会返回 410、稳定错误 code 与 earliest replacement cursor，但该探测依赖服务端私有 cursor 编码，因此没有被固化成 Desktop release gate；客户端继续把 cursor 当 opaque，耐久 fixture 应由 Control Plane acceptance runner 产生。新增 [`architecture-decisions.md`](./architecture-decisions.md) 固化 Control Plane 的 durable task/orchestration authority、Desktop sidecar 仅管理部署生命周期、Artifact/Evidence 作为受治理 Run 输出的边界；[`privacy-safe-product-metrics.md`](./privacy-safe-product-metrics.md) 定义不可关联的日级聚合 schema、禁止字段、同意/保留前置条件，并明确当前 Desktop 不传输产品遥测。确定性 retention transport、ADR 和指标定义已闭环；服务端拥有的部署态 retention fixture、真实 Control Plane 反复长故障、两小时 release soak 结果以及未来遥测 transport/consent 合同仍待收口。
+
+模型设置减法补充（2026-07-22）：真实 UI case 的截图审查发现 Settings 默认平铺整个 discovery Catalog，会让大量不可执行 Provider 与重复 Connect 挤占主要配置面。现在主列表只保留 Control Plane Default、已配置 server Connections 和 device Providers；完整 Catalog 默认折叠在带数量的 `Browse model catalog` 中，用户打开后先搜索 Provider/Model，再为需要的条目建立 Connection。Composer selector 仍能搜索 Catalog 且保持 discovery model disabled。该减法保留模型能力与治理边界，同时让常用设置密度对齐 Codex/OpenCode。
+
+服务端韧性协作补充（2026-07-22）：Waggle `a53de62` 已提供服务端自有 `resilience:acceptance` runner，以隔离 PostgreSQL development deployment 和主机反向代理对 Events/Attention/Active Task 三类 GET 注入故障；没有生产 chaos API、客户端私有入口或模型 key。1/2/3/5 秒快速矩阵已真实通过多类 503 恢复、Attention 410/retained baseline、accepted authority、唯一 terminal、完整持久 sequence、零重复副作用和固定清理；首轮错误地把 product visibility 跳号当数据丢失的失败报告也被保留。正式 1/2/3/5 分钟计划入口已就绪但尚未执行，将在 Desktop 2 小时 soak 后串行运行，避免并发容器资源污染 Electron 内存证据。
+
 FE-SES-20 已补齐每 Session 未发送草稿：Desktop Main 使用 OS `safeStorage` 加密正文，以 Control Plane authority / Project / Session 的 SHA-256 哈希作为作用域键并限制为最近 100 条；Renderer storage 与磁盘均不出现明文。两个 Session 的不同草稿已经过往返切换和完整 Renderer 重载恢复，安全存储不可用时 Composer 会明确告知。SDK 同步升级到 0.8.18，Bootstrap 的 Attention/Active Task capability 直接使用正式类型，不再依赖本地 map 窄化。
 
 最新默认模型 dogfood（2026-07-22）再次证明真实门禁必须高于静态配置成功：Desktop 能用语义 Project 入口创建新 Session、立即显示受治理启动反馈并进入持久 Run，但当前部署的默认 Coding Plan `zai/glm-5.2` 在 `run.started` 后以公开 `model_adapter_failed` 终止且没有增量输出。Desktop 保留真实失败与 Diagnostics，不把 Catalog active 或历史成功证据当作当前可用；WCP-MODEL-LIVE-006 已要求服务端复验适配器、Connection 权益和创建应答延迟。只有“增量 UI、成功持久消息、UI 归档”完整重跑通过后，才恢复默认模型可投产结论。
@@ -288,13 +294,15 @@ FE-RUN-16 把模型选择从“提交前静态配置”推进为可恢复的运�
 
 FE-CAP-01 已把 Workbench 刷新从局部文件重读提升为明确的 Project 数据与当前运行能力刷新：Session、Files/Changes、AgentPackages、Model Catalog/Connections 使用一个合并的 busy/error/recovery 流程，重复点击只产生一次逻辑操作。暂时性 Session 或 AgentPackage 错误保留最后可用状态，真实 `503` 与 Diagnostics 可见；服务端未携带 `latestRunSummary` 时不会把更新的事件流审批/终态降级成 `Ready`。Outputs 的首次加载与紧邻刷新共享同一个在途请求，避免将 SDK 有界重试放大。该交付只提供安全的手动刷新，不把当前合同描述成 OpenCode 式 Skill/Tool/AgentPackage 版本化热重载；后者仍属于 Phase 4 的服务端 capability revision/event 工作。
 
-FE-ART-02 已验收 WCP-ART-019 / SDK 0.8.19：Desktop 按精确 capability 读取稳定不透明分页，使用权威元数据与来源摘要；安全文本以 Base64 解码后仅在惰性 `<pre>` 中分页展示，HTML 等主动内容保持仅下载且不会发起预览请求。内容读取对 Project、Artifact、revision、hash、range、用途与 security disposition 全部 fail closed；原生下载由 Main 进程顺序写入分块，取消、切换、Renderer 故障和退出都会清理未完成文件。生产 Electron Harness 覆盖分页、重复项、三次 `503` 后恢复、键盘焦点、路由/草稿保持与无主动内容节点；纯测试覆盖内容反例和精确流式字节，部署态 Control Plane 只读核验确认 capability、权威元数据和安全预览。`artifactRichPreview` 与 `artifactExport` 当前为 false，因此版本分组、普通 Evidence 视图、导出和沙箱富预览仍是明确后续，而不是隐含承诺。
+FE-ART-02 已验收 WCP-ART-019 / SDK 0.8.19：Desktop 按精确 capability 读取稳定不透明分页，使用权威元数据与来源摘要；安全文本以 Base64 解码后仅在惰性 `<pre>` 中分页展示，HTML 等主动内容保持仅下载且不会发起预览请求。内容读取对 Project、Artifact、revision、hash、range、用途与 security disposition 全部 fail closed；原生下载由 Main 进程顺序写入分块，取消、切换、Renderer 故障和退出都会清理未完成文件。生产 Electron Harness 覆盖分页、重复项、三次 `503` 后恢复、键盘焦点、路由/草稿保持与无主动内容节点；纯测试覆盖内容反例和精确流式字节，部署态 Control Plane 只读核验确认 capability、权威元数据和安全预览。`artifactRichPreview` 与 `artifactExport` 当前为 false，因此版本分组、导出和沙箱富预览仍是明确后续，而不是隐含承诺；普通用户的受控 Run Evidence 已由 FE-EVID-02 独立闭环。
 
-FE-ART-03 将 Artifact provenance 从静态说明变为可操作闭环：普通用户可回到来源任务，存在 `diffRef` 时可直接打开精确 governed Changes；两个动作都先重读 active Project、Run 与所属 Session，并校验 `runRef/evidenceRef/diffRef` 一致性。陈旧、撤权、跨 Project 或引用漂移只会在原位显示可恢复错误，不会把缓存引用当作授权，也不会产生 execute/cancel。生产 Electron Harness 已注入 Project `403` 并证明请求在 Session 导航前停止，恢复后精确打开权威 Session/Run；关联变更跳转与完整 Diff/审批回归同时通过。后续缺口收敛为普通 Evidence 视图、版本分组、导出和富类型沙箱，而不再笼统声称来源 Run/Diff 未串联。
+FE-ART-03 将 Artifact provenance 从静态说明变为可操作闭环：普通用户可回到来源任务，存在 `diffRef` 时可直接打开精确 governed Changes；两个动作都先重读 active Project、Run 与所属 Session，并校验 `runRef/evidenceRef/diffRef` 一致性。陈旧、撤权、跨 Project 或引用漂移只会在原位显示可恢复错误，不会把缓存引用当作授权，也不会产生 execute/cancel。生产 Electron Harness 已注入 Project `403` 并证明请求在 Session 导航前停止，恢复后精确打开权威 Session/Run；关联变更跳转与完整 Diff/审批回归同时通过。Artifact 后续缺口收敛为版本分组、导出和富类型沙箱；普通用户 Run Evidence 已由 FE-EVID-02 接入，不再笼统声称来源 Run/Diff 或 Evidence 未串联。
 
 FE-CHAT-17 接收 SDK 0.8.21 的 `run.progress` 与结构化 `ToolFailure`，把复杂任务的“仍在运行”提升为服务端权威的 preparing/model/tool/approval/finalizing 阶段，同时保持终态、审批和事件 sequence 的唯一权威。阶段只复用现有 Run 标题，不增加进度面板；旧服务继续走保守事件投影。Tool failure 只在原有紧凑工具行展开区和唯一 Inspector 中显示脱敏 reason 与可操作 recovery action，不解析 message、raw output 或 trace，也不把 input fingerprint 暴露给普通用户。这是 Waggle 相对通用聊天壳的差异化：长链执行的治理状态和恢复选择可见，但界面仍遵守极简与最小必要原则。
 
-FE-EVID-01 修正了 Inspector 文档与产品实现的漂移：普通标签此前声称包含 Activity，实际只有 Developer Activity Log。现在用户可按需打开 product-only Task history；客户端再次检查 `visibility=product`，把 delta、未知事件、payload、raw type 和所有标识丢弃后，只保留创建、准备、工具、审批、产物与终态等可理解里程碑。生产 Harness 故意返回开发事件和消息正文，并连续注入三次 `503`，证明界面 fail closed、一次 Retry 原位恢复、请求次数有界且没有横向标签溢出；视觉证据为 `.local/desktop-harness-artifacts/fe-evid-01-product-task-history.png`。这补齐的是普通任务活动摘要，不冒充完整 Evidence projection；Evidence 详情仍需服务端提供专门的面向用户合同。
+FE-EVID-01 修正了 Inspector 文档与产品实现的漂移：普通标签此前声称包含 Activity，实际只有 Developer Activity Log。现在用户可按需打开 product-only Task history；客户端再次检查 `visibility=product`，把 delta、未知事件、payload、raw type 和所有标识丢弃后，只保留创建、准备、工具、审批、产物与终态等可理解里程碑。生产 Harness 故意返回开发事件和消息正文，并连续注入三次 `503`，证明界面 fail closed、一次 Retry 原位恢复、请求次数有界且没有横向标签溢出；视觉证据为 `.local/desktop-harness-artifacts/fe-evid-01-product-task-history.png`。
+
+FE-EVID-02 接收 Waggle `7324c07` 与 SDK 0.8.22：只有选中 Run 且 bootstrap 广告 `governedRunEvidence.v1` 时，右侧 Inspector 的现有 Activity 内才出现默认折叠的普通 Evidence disclosure，不增加第五个 Inspector tab 或全局入口。用户打开后只请求 20 条 typed/redacted 详情；outcome、validation、approval/policy 聚合与 Artifact/Changes 数量来自 Control Plane，不从 Task history、legacy evidence、trace、ToolCall 或本机文件推断。Artifact/Changes 动作只进入现有受治理面板并重新鉴权；分页 cursor 保持 opaque，403/404/410 清空详情并显示真实错误。该设计借鉴 Codex/OpenCode 的按需右侧上下文，但把可恢复、可审计、服务端权威的 Evidence 保留为 Waggle 的产品优势，而不新增第二条技术时间线。
 
 ### Phase 1：多任务工作台
 

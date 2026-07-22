@@ -66,6 +66,7 @@ export const verifyRendererBoundarySmoke = async () => {
     'src/features/runs/run-error-view-model.ts',
     'src/features/runs/run-view-model.ts',
     'src/features/workbench/components/ProjectFilesPane.tsx',
+    'src/features/workbench/components/GovernedEvidencePanel.tsx',
     'src/features/workbench/session-view-model.ts',
     'src/app/layout/TopCommandBar.tsx',
     'src/app/layout/CommandPalette.tsx',

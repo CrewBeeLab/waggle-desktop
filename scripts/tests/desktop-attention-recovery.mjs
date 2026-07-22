@@ -16,7 +16,7 @@ const recoveredRunId = 'run_attention_recovered';
 const artifactDir = path.join(root, '.local', 'desktop-attention-recovery-artifacts');
 export const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const state = { released: false, attentionRequests: [], cancelRequests: 0 };
+const state = { released: false, attentionRequests: [], expiredCursorResponses: 0, cancelRequests: 0 };
 
 function json(response, status, body) {
   response.writeHead(status, {
@@ -39,7 +39,7 @@ function project() {
 }
 
 function attentionPage(afterCursor) {
-  if (afterCursor === 'attention-baseline' && state.released) {
+  if (!afterCursor && state.released) {
     return {
       items: [{
         id: 'attn_recovered_terminal', cursor: 'attention-recovered',
@@ -75,6 +75,10 @@ async function startControlPlane() {
     if (request.method === 'GET' && pathname === '/waggle/v1/attention') {
       const afterCursor = url.searchParams.get('afterCursor') || undefined;
       state.attentionRequests.push({ afterCursor: Boolean(afterCursor), released: state.released });
+      if (afterCursor === 'attention-baseline' && state.released && state.expiredCursorResponses === 0) {
+        state.expiredCursorResponses += 1;
+        return json(response, 410, { error: 'attention_cursor_expired', code: 'attention_cursor_expired' });
+      }
       return json(response, 200, attentionPage(afterCursor));
     }
     if (request.method === 'GET' && pathname === '/waggle/v1/model-catalog') return json(response, 200, {
@@ -264,13 +268,16 @@ async function main() {
     await waitForCondition(restored.cdp, `location.hash.includes('/workbench/${recoveredProjectId}/session/${recoveredSessionId}') && location.hash.includes('runId=${recoveredRunId}')`, 'exact recovered task route');
     if (state.cancelRequests !== 0) throw new Error('Attention recovery unexpectedly cancelled a Run.');
     if (state.attentionRequests.length <= requestsBeforeClose) throw new Error('Desktop restart did not resume the server attention feed.');
+    if (state.expiredCursorResponses !== 1) throw new Error('Desktop restart did not exercise exactly one expired attention cursor response.');
 
     const report = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       measuredAt: new Date().toISOString(),
       initialBaselineEstablished: true,
       resumedAfterDesktopClose: true,
       cursorAdvanced: true,
+      expiredCursorResponses: state.expiredCursorResponses,
+      retainedPagesRebuilt: true,
       exactRouteOpened: true,
       ordinaryModeIdentifiersHidden: true,
       cancelRequests: state.cancelRequests,

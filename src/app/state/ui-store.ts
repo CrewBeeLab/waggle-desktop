@@ -180,7 +180,7 @@ const modelProvidersStorageKey = 'waggle.desktop.modelProviders';
 const lastWorkbenchSelectionStorageKey = 'waggle.desktop.lastWorkbenchSelection';
 const taskAttentionStorageKey = 'waggle.desktop.taskAttention';
 const taskAttentionReadStorageKey = 'waggle.desktop.taskAttentionRead';
-const maxTaskAttentionItems = 50;
+export const maxTaskAttentionItems = 50;
 const maxTaskAttentionReadIds = 100;
 
 const stringField = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);

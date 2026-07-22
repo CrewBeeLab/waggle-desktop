@@ -33,6 +33,7 @@ export function TopCommandBar() {
   const sessionMenuRef = useRef<HTMLDivElement>(null);
   const sessionMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const selectedProject = projects.find((project) => project.id === selectedProjectId);
+  const isWorkbench = location.pathname.startsWith('/workbench/');
   const isSessionDraft = location.pathname.startsWith('/workbench/') && new URLSearchParams(location.search).get('draft') === '1';
   const activeSession = isSessionDraft
     ? undefined
@@ -41,7 +42,8 @@ export function TopCommandBar() {
       : selectedRunId
         ? sessions.find((session) => session.runId === selectedRunId)
         : sessions[0];
-  const sessionLabel = isSessionDraft ? 'New Session' : activeSession?.title ?? 'No session';
+  const isNewSessionSurface = isSessionDraft || (isWorkbench && !activeSession && !location.pathname.includes('/session/'));
+  const sessionLabel = isNewSessionSurface ? 'New Session' : activeSession?.title ?? 'No session';
   const sessionAttentionKinds = new Map<string, SessionAttentionKind>();
   for (const item of taskAttentionItems) {
     if (item.projectId === selectedProjectId && !sessionAttentionKinds.has(item.sessionId)) sessionAttentionKinds.set(item.sessionId, item.kind);
@@ -51,7 +53,6 @@ export function TopCommandBar() {
     const rightAttention = sessionNeedsAttention(right, sessionAttentionKinds.get(right.id));
     return Number(rightAttention) - Number(leftAttention) || compareSessionsByRecentActivity(left, right);
   });
-  const isWorkbench = location.pathname.startsWith('/workbench/');
   const showTopConnectionStatus = !isWorkbench || server.status !== 'connected';
 
   useEffect(() => {
@@ -159,7 +160,7 @@ export function TopCommandBar() {
             </Link>
             <ChevronRight size={14} className="text-wg-text-faint" />
             <div className="relative">
-              <button ref={sessionMenuTriggerRef} type="button" onClick={() => setSessionMenuOpen((open) => !open)} aria-haspopup="menu" aria-expanded={sessionMenuOpen} className="flex max-w-[220px] items-center gap-1.5 rounded border border-transparent px-1.5 py-1 text-wg-text-primary transition-colors hover:border-wg-border-subtle hover:bg-wg-bg-surface" title="Switch session">
+              <button ref={sessionMenuTriggerRef} type="button" onClick={() => setSessionMenuOpen((open) => !open)} aria-haspopup="menu" aria-expanded={sessionMenuOpen} data-session-breadcrumb className="flex max-w-[220px] items-center gap-1.5 rounded border border-transparent px-1.5 py-1 text-wg-text-primary transition-colors hover:border-wg-border-subtle hover:bg-wg-bg-surface" title="Switch session">
                 <span className="truncate">{sessionLabel}</span>
                 <ChevronDown size={12} className="text-wg-text-faint" />
               </button>

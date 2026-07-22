@@ -5,6 +5,7 @@ import { countEvidenceItems, projectProductActivity } from '../../../src/app/lay
 
 export const verifyInspectorAndModelSurfacesSmoke = async () => {
   const inspector = await readProjectFile('src/app/layout/ContextualInspector.tsx');
+  const governedEvidence = await readProjectFile('src/features/workbench/components/GovernedEvidencePanel.tsx');
   const runConsole = await readProjectFile('src/features/runs/pages/RunConsolePage.tsx');
   const inspectorViewModel = await readProjectFile('src/app/layout/inspector-view-model.ts');
   assert.match(inspector, /Details/);
@@ -19,6 +20,10 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(inspector, /Permissions & Scope/);
   assert.match(inspector, /Activity Log/);
   assert.match(inspector, /label: 'Activity'/);
+  assert.match(inspector, /data-governed-evidence-disclosure/);
+  assert.match(inspector, /governedRunEvidence\?\.version === 'v1'/);
+  assert.match(inspector, /GovernedEvidencePanel/);
+  assert.doesNotMatch(inspector, /id: 'evidence'/);
   assert.match(inspector, /data-product-task-activity/);
   assert.match(inspector, /includeDeveloperEvents: false, includeUnknown: false/);
   assert.match(inspector, /event\.visibility !== 'product'/);
@@ -80,6 +85,13 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(inspector, /data-workbench-inspector-mode/);
   assert.match(inspector, /compactWorkbench \? 'overlay' : 'docked'/);
   assert.match(inspector, /absolute inset-y-0 right-0/);
+  assert.match(governedEvidence, /runs\.governedEvidence\(runId/);
+  assert.match(governedEvidence, /limit: 20/);
+  assert.match(governedEvidence, /data-governed-evidence/);
+  assert.match(governedEvidence, /Technical traces and tool payloads stay in Developer Mode/);
+  assert.match(governedEvidence, /setActiveSidebarTab\('artifacts'\)/);
+  assert.match(governedEvidence, /setActiveSidebarTab\('changes'\)/);
+  assert.doesNotMatch(governedEvidence, /client\.sdk\.runs\.(?:evidence|trace|toolCalls?)\(/);
 
   const largeRawPayload = {
     events: Array.from({ length: 10_000 }, (_, sequence) => ({ sequence, type: 'message.part.delta', payload: 'x'.repeat(1_000) })),

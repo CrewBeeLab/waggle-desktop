@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bell, CheckCircle2, Code2, Cpu, KeyRound, Plus, RefreshCw, Server, ShieldCheck, TriangleAlert, Wrench } from 'lucide-react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
@@ -51,6 +51,16 @@ export function SettingsPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [serverConnectionMutationId, setServerConnectionMutationId] = useState<string | null>(null);
   const [serverConnectionMessage, setServerConnectionMessage] = useState<string | null>(null);
+  const [catalogExpanded, setCatalogExpanded] = useState(false);
+  const [catalogQuery, setCatalogQuery] = useState('');
+  const catalogBrowseRef = useRef<HTMLButtonElement>(null);
+  const catalogSearchRef = useRef<HTMLInputElement>(null);
+  const configuredModelProviders = modelProviders.filter((provider) => provider.source !== 'server-catalog');
+  const catalogModelProviders = modelProviders.filter((provider) => provider.source === 'server-catalog');
+  const normalizedCatalogQuery = catalogQuery.trim().toLowerCase();
+  const visibleCatalogProviders = normalizedCatalogQuery
+    ? catalogModelProviders.filter((provider) => `${provider.name} ${provider.models.map((model) => `${model.displayName} ${model.modelId}`).join(' ')}`.toLowerCase().includes(normalizedCatalogQuery))
+    : catalogModelProviders;
 
   const setTaskNotificationMode = (mode: TaskNotificationMode) => {
     const preferences = { ...taskNotificationPreferences, mode };
@@ -292,7 +302,7 @@ export function SettingsPage() {
           {(!window.waggleDesktop || notificationSupported === false) && <p role="status" className="mt-3 text-xs text-wg-text-muted">Desktop notifications are not available on this system.</p>}
         </section>
 
-        <section className="border-b border-wg-border-subtle py-6" aria-labelledby="settings-models-title">
+        <section className="border-b border-wg-border-subtle py-6" aria-labelledby="settings-models-title" data-model-discovery-status={modelDiscoveryStatus}>
           <div className="mb-4 flex items-center justify-between gap-4">
             <div>
               <h2 id="settings-models-title" tabIndex={-1} className="flex scroll-mt-24 items-center gap-2 text-sm font-medium text-wg-text-primary outline-none focus-visible:ring-2 focus-visible:ring-wg-honey/70">
@@ -312,16 +322,14 @@ export function SettingsPage() {
               </button>
             </div>
           </div>
-          {modelDiscoveryStatus !== 'unsupported' && modelDiscoveryStatus !== 'idle' && (
-            <div data-model-discovery-status={modelDiscoveryStatus} className="mb-3 flex min-h-9 items-center justify-between gap-3 rounded-md border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-secondary">
+          {modelDiscoveryStatus !== 'unsupported' && modelDiscoveryStatus !== 'idle' && modelDiscoveryStatus !== 'ready' && (
+            <div className="mb-3 flex min-h-9 items-center justify-between gap-3 rounded-md border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-secondary">
               <span className="flex min-w-0 items-center gap-2">
                 {modelDiscoveryStatus === 'loading' && <RefreshCw size={13} className="shrink-0 animate-spin" />}
                 <span className="truncate" title={modelDiscoveryMessage}>
                   {modelDiscoveryStatus === 'loading'
                     ? 'Loading models and connections from this server…'
-                    : modelDiscoveryStatus === 'ready'
-                      ? 'Server models and connections are up to date.'
-                      : modelDiscoveryStatus === 'stale'
+                    : modelDiscoveryStatus === 'stale'
                         ? 'Server model information may be out of date.'
                         : 'Server models could not be loaded.'}
                 </span>
@@ -340,7 +348,7 @@ export function SettingsPage() {
           )}
           {serverConnectionMessage && <div role="alert" className="mb-3 rounded border border-wg-danger/35 bg-wg-bg-surface px-3 py-2 text-xs text-wg-danger">{serverConnectionMessage}</div>}
           <div className="divide-y divide-wg-border-subtle border-y border-wg-border-subtle">
-            {modelProviders.map((provider) => {
+            {configuredModelProviders.map((provider) => {
               const serverConnection = provider.connectionId
                 ? serverModelConnections.find((connection) => connection.id === provider.connectionId)
                 : undefined;
@@ -369,9 +377,6 @@ export function SettingsPage() {
                         ? 'Stored on this device'
                         : 'Not configured'}
                   </span>
-                  {provider.source === 'server-catalog' && (
-                    <button type="button" onClick={() => setServerConnectionTarget({ mode: 'create', providerId: provider.providerId })} className="rounded border border-wg-border-default px-2 py-1 text-wg-honey hover:bg-wg-bg-surface">Connect</button>
-                  )}
                   {provider.source === 'device' && (
                     <button type="button" aria-label={`Edit ${provider.name}`} onClick={() => setDeviceModelProviderTarget({ mode: 'edit', providerId: provider.id })} className="rounded border border-wg-border-default px-2 py-1 text-wg-text-secondary hover:bg-wg-bg-surface">Edit</button>
                   )}
@@ -392,6 +397,64 @@ export function SettingsPage() {
               </div>
             );})}
           </div>
+          {catalogModelProviders.length > 0 && (
+            <div className="mt-3 rounded-md border border-wg-border-subtle bg-wg-bg-surface/40" data-model-catalog-disclosure>
+              <button
+                ref={catalogBrowseRef}
+                type="button"
+                aria-label="Browse model catalog"
+                aria-expanded={catalogExpanded}
+                aria-controls="settings-model-catalog-browser"
+                onClick={() => {
+                  const willExpand = !catalogExpanded;
+                  setCatalogExpanded(willExpand);
+                  if (!willExpand) setCatalogQuery('');
+                  else requestAnimationFrame(() => catalogSearchRef.current?.focus({ preventScroll: true }));
+                }}
+                className="flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2 text-left transition-colors hover:bg-wg-bg-surface"
+              >
+                <span>
+                  <span className="block text-sm font-medium text-wg-text-primary">Browse model catalog</span>
+                  <span className="mt-0.5 block text-xs text-wg-text-muted">{catalogModelProviders.length} discovery providers. Connect one only when you need it.</span>
+                </span>
+                <span className="shrink-0 text-xs text-wg-text-secondary">{catalogExpanded ? 'Hide' : 'Browse'}</span>
+              </button>
+              {catalogExpanded && (
+                <div id="settings-model-catalog-browser" className="border-t border-wg-border-subtle px-3 pb-2 pt-3" data-model-catalog-browser>
+                  <input
+                    ref={catalogSearchRef}
+                    value={catalogQuery}
+                    onChange={(event) => setCatalogQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Escape') return;
+                      event.preventDefault();
+                      setCatalogQuery('');
+                      setCatalogExpanded(false);
+                      requestAnimationFrame(() => catalogBrowseRef.current?.focus({ preventScroll: true }));
+                    }}
+                    aria-label="Search model catalog"
+                    placeholder="Search providers or models"
+                    className="mb-2 w-full rounded-md border border-wg-border-default bg-wg-bg-base px-3 py-2 text-xs text-wg-text-primary focus:border-wg-honey focus:outline-none"
+                  />
+                  <div className="max-h-80 divide-y divide-wg-border-subtle overflow-y-auto">
+                    {visibleCatalogProviders.map((provider) => (
+                      <div key={provider.id} data-model-provider-source="server-catalog" data-model-provider-id={provider.providerId} className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-sm font-medium text-wg-text-primary">{provider.name}</span>
+                            <span className="text-[10px] font-medium text-wg-honey">Discovery only</span>
+                          </div>
+                          <div className="mt-1 truncate text-xs text-wg-text-muted">{provider.models.map((model) => model.displayName).join(', ') || 'No models available'}</div>
+                        </div>
+                        <button type="button" onClick={() => setServerConnectionTarget({ mode: 'create', providerId: provider.providerId })} className="justify-self-end rounded border border-wg-border-default px-2 py-1 text-xs text-wg-honey hover:bg-wg-bg-surface">Connect</button>
+                      </div>
+                    ))}
+                    {visibleCatalogProviders.length === 0 && <div className="px-3 py-6 text-center text-xs text-wg-text-muted">No catalog providers match this search.</div>}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         <section className="flex items-center justify-between gap-4 border-b border-wg-border-subtle py-6" aria-labelledby="settings-developer-mode-title">

@@ -5,7 +5,7 @@ export const verifyBuildAndPackagingSmoke = async () => {
   const packageJson = await readPackageJson();
 
   assert.equal(packageJson.version, '0.1.0');
-  assert.equal(packageJson.dependencies?.['@crewbeelab/waggle-sdk'], '0.8.21');
+  assert.equal(packageJson.dependencies?.['@crewbeelab/waggle-sdk'], '0.8.22');
   assert.equal(packageJson.scripts?.test, 'tsx scripts/tests/desktop-smoke.ts');
   assert.equal(packageJson.scripts?.ci, 'npm run typecheck && npm test && npm run test:ui-toolkit && npm run build && npm run build:web && npm run test:bundle');
   assert.equal(packageJson.scripts?.['test:bundle'], 'node scripts/tests/bundle-budget.mjs');
@@ -42,6 +42,7 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.equal(packageJson.scripts?.['desktop:verify:release'], undefined);
 
   const desktopBuildScript = await readProjectFile('scripts/desktop-build.ps1');
+  const desktopHarnessScript = await readProjectFile('scripts/desktop-harness-smoke.mjs');
   const desktopStartCurrentScript = await readProjectFile('scripts/desktop-start-current.ps1');
   const desktopInstallScript = await readProjectFile('scripts/desktop-install.ps1');
   const desktopBuildInstallScript = await readProjectFile('scripts/desktop-build-install.ps1');
@@ -56,6 +57,8 @@ export const verifyBuildAndPackagingSmoke = async () => {
   const electronPreload = await readProjectFile('src/electron/preload/index.ts');
   const desktopApi = await readProjectFile('src/electron/shared/desktop-api.ts');
   assert.match(desktopBuildScript, /release\/local\/\$Channel/);
+  assert.match(desktopHarnessScript, /assertDebugPortAvailable\(debugPort\)/);
+  assert.match(desktopHarnessScript, /Desktop Harness debug port \$\{port\} is unavailable/);
   assert.match(desktopBuildScript, /ai\.waggle\.desktop\.development/);
   assert.match(desktopBuildScript, /Waggle Desktop Development/);
   assert.match(desktopBuildScript, /npm run ci/);

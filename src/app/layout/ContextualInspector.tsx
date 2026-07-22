@@ -13,6 +13,7 @@ import { demoProviderAvailability, demoRunModelSurface, demoRunProviderSurface }
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 const ArtifactDetailsPanel = lazy(() => import('@/features/workbench/components/ArtifactDetailsPanel'));
+const GovernedEvidencePanel = lazy(() => import('@/features/workbench/components/GovernedEvidencePanel'));
 
 const toolRecoveryLabel = (action: ToolFailure['recoveryAction']) => ({
   revise_input: 'Revise the requested action.',
@@ -77,6 +78,7 @@ export function ContextualInspector() {
   const setActiveTab = useUIStore((state) => state.setActiveInspectorTab);
   const client = useWaggleRuntimeStore((state) => state.client);
   const server = useWaggleRuntimeStore((state) => state.server);
+  const bootstrap = useWaggleRuntimeStore((state) => state.bootstrap);
   const projectFiles = useWaggleRuntimeStore((state) => state.projectFiles);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
   const projectChanges = useWaggleRuntimeStore((state) => state.projectChanges);
@@ -113,6 +115,7 @@ export function ContextualInspector() {
   const [productActivityLoading, setProductActivityLoading] = useState(false);
   const [productActivityLimit, setProductActivityLimit] = useState(100);
   const [productActivityRefreshRevision, setProductActivityRefreshRevision] = useState(0);
+  const [governedEvidenceExpanded, setGovernedEvidenceExpanded] = useState(false);
   const [pathCopyStatus, setPathCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [identifierCopyStatus, setIdentifierCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [fileContent, setFileContent] = useState<ProjectFileContentResponse | null>(null);
@@ -140,10 +143,6 @@ export function ContextualInspector() {
     };
   }, [activeTab, evidence, providerSurface, runAudit, runModelSurface, runPermissionBoundary, runTrace]);
 
-  const availableTabs = useMemo(() => {
-    return developerMode ? [...baseTabs, ...developerTabs] : baseTabs;
-  }, [developerMode]);
-
   useEffect(() => {
     if (selectedObject.type === 'confirmation') {
       setActiveTab('approval');
@@ -164,17 +163,23 @@ export function ContextualInspector() {
     }
   }, [projectChanges.changes, selectedObject, setActiveTab]);
 
-  useEffect(() => {
-    if (!availableTabs.some((tab) => tab.id === activeTab)) {
-      setActiveTab(availableTabs[0]?.id ?? 'details');
-    }
-  }, [activeTab, availableTabs, setActiveTab]);
-
   const selectedPath = selectedObject.type === 'file' || selectedObject.type === 'artifact' ? selectedObject.path : undefined;
   const selectedArtifact = selectedObject.type === 'artifact' ? selectedObject.artifact : undefined;
   const selectedFile = selectedPath ? projectFiles.nodes.find((file) => file.path === selectedPath) : undefined;
   const selectedChange = selectedPath ? projectChanges.changes.find((change) => change.path === selectedPath) : undefined;
   const selectedRunId = selectedArtifact?.runId ?? ('runId' in selectedObject ? selectedObject.runId : selectedChange?.runId);
+  const selectedSessionId = 'sessionId' in selectedObject ? selectedObject.sessionId : sessions.find((session) => session.runId === selectedRunId)?.id;
+  const selectedActorRef = sessions.find((session) => session.id === selectedSessionId)?.actorRef;
+  const governedEvidenceEnabled = bootstrap?.capabilities.governedRunEvidence?.version === 'v1';
+  const availableTabs = useMemo(() => {
+    return developerMode ? [...baseTabs, ...developerTabs] : baseTabs;
+  }, [developerMode]);
+  useEffect(() => {
+    if (!availableTabs.some((tab) => tab.id === activeTab)) {
+      setActiveTab(availableTabs[0]?.id ?? 'details');
+    }
+  }, [activeTab, availableTabs, setActiveTab]);
+  useEffect(() => setGovernedEvidenceExpanded(false), [selectedRunId]);
   const selectedIdentifiers = [
     'projectId' in selectedObject ? ['projectId', selectedObject.projectId] : undefined,
     'sessionId' in selectedObject ? ['sessionId', selectedObject.sessionId] : undefined,
@@ -731,6 +736,21 @@ export function ContextualInspector() {
               </div>
               <p className="mt-1 text-xs leading-relaxed text-wg-text-muted">A plain-language record of meaningful task milestones. Message fragments and technical events stay out of this view.</p>
             </div>
+            {selectedRunId && governedEvidenceEnabled && (
+              <div className="rounded border border-wg-border-subtle bg-wg-bg-surface" data-governed-evidence-disclosure>
+                <button type="button" aria-expanded={governedEvidenceExpanded} onClick={() => setGovernedEvidenceExpanded((expanded) => !expanded)} className="flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2 text-left text-xs text-wg-text-secondary transition-colors hover:text-wg-text-primary">
+                  <span><strong className="block text-sm font-medium text-wg-text-primary">Governed Evidence</strong><span className="mt-0.5 block leading-relaxed text-wg-text-muted">Outcome, validation, decisions, and governed resources.</span></span>
+                  <span className="shrink-0 text-wg-honey">{governedEvidenceExpanded ? 'Hide' : 'Review'}</span>
+                </button>
+                {governedEvidenceExpanded && (
+                  <div className="border-t border-wg-border-subtle p-3">
+                    <Suspense fallback={<div role="status" className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">Loading governed evidence...</div>}>
+                      <GovernedEvidencePanel key={`${selectedRunId}:${selectedActorRef ?? ''}`} runId={selectedRunId} actorRef={selectedActorRef} />
+                    </Suspense>
+                  </div>
+                )}
+              </div>
+            )}
             {!selectedRunId && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-xs leading-relaxed text-wg-text-muted">Select a task to review its activity.</div>}
             {selectedRunId && server.mode !== 'live' && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-xs leading-relaxed text-wg-text-muted">Task activity is available for live Control Plane runs.</div>}
             {productActivityLoading && <div role="status" className="flex items-center gap-2 rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted"><LoaderCircle size={13} className="animate-spin" /> Loading task activity...</div>}
@@ -768,7 +788,6 @@ export function ContextualInspector() {
             {selectedRunId && server.mode === 'live' && !productActivityLoading && !productActivityError && visibleProductActivityItems.length === 0 && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-xs leading-relaxed text-wg-text-muted">No meaningful task milestones are available yet. This view updates when the Control Plane publishes product events.</div>}
           </div>
         )}
-
         {activeTab === 'changes' && (
           <div className="space-y-3 text-sm">
             {(selectedChange ? [selectedChange] : projectChanges.changes).slice(0, 6).map((change) => (

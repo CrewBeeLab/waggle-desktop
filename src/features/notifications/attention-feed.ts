@@ -1,7 +1,7 @@
 import type { TaskAttentionFeedResponse, TaskAttentionItem as FeedItem } from '@crewbeelab/waggle-sdk/contracts';
 import type { TaskNotificationKind } from '@/features/notifications/task-notifications';
 import { dispatchTaskNotification, readTaskNotificationPreferences, taskNotificationId } from '@/features/notifications/task-notifications';
-import { useUIStore, type TaskAttentionKind } from '@/app/state/ui-store';
+import { maxTaskAttentionItems, useUIStore, type TaskAttentionKind } from '@/app/state/ui-store';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 interface CursorStorage {
@@ -19,8 +19,10 @@ interface AttentionSyncOptions {
   client: AttentionClient;
   serverUrl: string;
   storage: CursorStorage;
-  onItem(item: FeedItem): void;
+  onItem(item: FeedItem, source: AttentionSyncSource): void;
 }
+
+export type AttentionSyncSource = 'incremental' | 'retention_rebuild';
 
 const cursorStorageKey = 'waggle.desktop.taskAttentionCursor';
 const pageLimit = 100;
@@ -50,10 +52,25 @@ export const createAttentionFeedSync = ({ client, serverUrl, storage, onItem }: 
 
   const baseline = async (emitItems = false) => {
     let cursor: string | undefined;
+    const retainedActionItems: FeedItem[] = [];
+    const retainedRecentItems: FeedItem[] = [];
     for await (const page of client.pages({ limit: pageLimit })) {
-      if (emitItems) page.items.forEach(onItem);
+      if (emitItems) {
+        for (const item of page.items) {
+          const target = item.requiresAction ? retainedActionItems : retainedRecentItems;
+          target.push(item);
+          if (target.length > maxTaskAttentionItems) target.shift();
+        }
+      }
       cursor = page.nextCursor ?? cursor;
       persistCursor(storage, serverUrl, cursor);
+    }
+    if (emitItems) {
+      const actionItems = retainedActionItems.slice(-maxTaskAttentionItems);
+      const recentCapacity = maxTaskAttentionItems - actionItems.length;
+      const recentItems = recentCapacity > 0 ? retainedRecentItems.slice(-recentCapacity) : [];
+      recentItems.forEach((item) => onItem(item, 'retention_rebuild'));
+      actionItems.forEach((item) => onItem(item, 'retention_rebuild'));
     }
     return cursor;
   };
@@ -66,7 +83,7 @@ export const createAttentionFeedSync = ({ client, serverUrl, storage, onItem }: 
     }
     try {
       for await (const page of client.pages({ afterCursor: cursor, limit: pageLimit })) {
-        page.items.forEach(onItem);
+        page.items.forEach((item) => onItem(item, 'incremental'));
         persistCursor(storage, serverUrl, page.nextCursor);
       }
       return 'synced';
@@ -94,6 +111,8 @@ const taskKind = (item: FeedItem): TaskAttentionKind => ({
 
 const notificationKind = (kind: TaskAttentionKind): TaskNotificationKind => kind;
 
+export const shouldDispatchAttentionNotification = (source: AttentionSyncSource) => source === 'incremental';
+
 export const connectAttentionFeed = () => {
   const state = useWaggleRuntimeStore.getState();
   const client = state.client.sdk.attention;
@@ -102,7 +121,7 @@ export const connectAttentionFeed = () => {
     client,
     serverUrl,
     storage: window.localStorage,
-    onItem: (item) => {
+    onItem: (item, source) => {
       const kind = taskKind(item);
       const id = taskNotificationId(item.runId, kind);
       const ui = useUIStore.getState();
@@ -123,11 +142,13 @@ export const connectAttentionFeed = () => {
         kind,
         updatedAt: item.occurredAt,
       });
-      const preferences = readTaskNotificationPreferences();
-      void dispatchTaskNotification({ id, kind: notificationKind(kind), sessionTitle: 'Background task' }, {
-        mode: preferences.mode,
-        showTaskNames: false,
-      });
+      if (shouldDispatchAttentionNotification(source)) {
+        const preferences = readTaskNotificationPreferences();
+        void dispatchTaskNotification({ id, kind: notificationKind(kind), sessionTitle: 'Background task' }, {
+          mode: preferences.mode,
+          showTaskNames: false,
+        });
+      }
     },
   });
   const refresh = () => { void sync().catch((error) => console.error('Task attention sync failed.', error)); };
