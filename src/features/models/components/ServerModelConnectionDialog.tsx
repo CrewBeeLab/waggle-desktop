@@ -388,7 +388,7 @@ export function ServerModelConnectionDialog({
   return (
     <div className="fixed inset-0 z-[85] flex items-start justify-center overflow-y-auto bg-black/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div ref={containerRef} role="dialog" aria-modal="true" aria-labelledby="server-model-connection-title" tabIndex={-1} onKeyDown={onKeyDown} className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5 shadow-2xl custom-scrollbar">
-        <div className="mb-4 flex items-start justify-between gap-4">
+        <div className="sticky top-0 z-10 -mx-5 -mt-5 mb-4 flex items-start justify-between gap-4 border-b border-wg-border-subtle bg-wg-bg-panel/95 px-5 py-4 backdrop-blur-sm">
           <div>
             <h2 id="server-model-connection-title" className="text-lg font-medium text-wg-text-primary">{initialConnection ? 'Edit server connection' : 'Add server connection'}</h2>
             <p className="mt-1 text-sm text-wg-text-muted">Choose the endpoint, models, scope, and credential reference available through this Control Plane. Raw keys are not accepted here.</p>

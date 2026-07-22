@@ -321,6 +321,8 @@
         { "action": "waitForText", "selector": "[role=\"dialog\"][aria-labelledby=\"server-model-connection-title\"]", "text": "Remove credentials and query parameters", "label": "Explain unsafe endpoint recovery" },
         { "action": "assertFocus", "selector": "input[aria-label=\"Server connection Base URL\"]", "label": "Focus the invalid endpoint" },
         { "action": "assertAttribute", "selector": "input[aria-label=\"Server connection Base URL\"]", "name": "aria-invalid", "value": "true", "label": "Publish field validation semantics" },
+        { "action": "assertInViewport", "selector": "#server-model-connection-title", "label": "Keep the dialog purpose visible during field recovery" },
+        { "action": "assertInViewport", "selector": "button[aria-label=\"Close server connection dialog\"]", "label": "Keep the close action visible during field recovery" },
         { "action": "input", "selector": "input[aria-label=\"Server connection Base URL\"]", "value": "", "label": "Clear the rejected endpoint" },
         { "action": "click", "selector": "[role=\"dialog\"][aria-labelledby=\"server-model-connection-title\"] input[type=\"checkbox\"]", "index": 1, "label": "Include a second Catalog model" },
         { "action": "assertExpression", "expression": "(() => { const dialog = document.querySelector('[role=\"dialog\"][aria-labelledby=\"server-model-connection-title\"]'); return dialog?.querySelectorAll('input[type=\"checkbox\"]:checked').length === 2 && dialog?.querySelectorAll('select[aria-label=\"Server connection default model\"] option').length === 2; })()", "message": "Server Connection form did not preserve an explicit multi-model allowlist and default choice.", "label": "Keep multi-model and default choices independent" },
