@@ -44,6 +44,11 @@ const createManagedProject = process.env.WAGGLE_DESKTOP_LIVE_CREATE_MANAGED_PROJ
 const reviewDiffBeforeDecision = process.env.WAGGLE_DESKTOP_LIVE_REVIEW_DIFF === '1';
 const requireRealtimeUi = process.env.WAGGLE_DESKTOP_LIVE_REQUIRE_REALTIME_UI === '1';
 const requireToolProgressUi = process.env.WAGGLE_DESKTOP_LIVE_REQUIRE_TOOL_PROGRESS_UI === '1';
+const minimumToolCallsRaw = process.env.WAGGLE_DESKTOP_LIVE_MIN_TOOL_CALLS?.trim();
+const minimumToolCalls = minimumToolCallsRaw === undefined || minimumToolCallsRaw === '' ? 0 : Number(minimumToolCallsRaw);
+if (!Number.isInteger(minimumToolCalls) || minimumToolCalls < 0) {
+  throw new Error(`Invalid WAGGLE_DESKTOP_LIVE_MIN_TOOL_CALLS: ${minimumToolCallsRaw}`);
+}
 const verifySessionRename = process.env.WAGGLE_DESKTOP_LIVE_VERIFY_SESSION_RENAME === '1';
 const verifySessionArchive = process.env.WAGGLE_DESKTOP_LIVE_VERIFY_SESSION_ARCHIVE === '1';
 const requestedEventPreference = process.env.WAGGLE_DESKTOP_LIVE_EVENT_PREFERENCE === 'polling' ? 'polling' : undefined;
@@ -978,6 +983,40 @@ async function main() {
       streamEventCount = publicEvents.filter((event) => event?.type === 'message.delta').length;
     }
 
+    let verifiedToolCallCount = 0;
+    if (minimumToolCalls > 0) {
+      const lifecycleTypes = new Set(['tool.call.started', 'tool.call.completed', 'tool.call.failed', 'tool.call.denied']);
+      const terminalTypes = new Set(['tool.call.completed', 'tool.call.failed', 'tool.call.denied']);
+      const lifecycle = new Map();
+      for (const event of publicEvents.filter((candidate) => lifecycleTypes.has(candidate?.type))) {
+        const toolCallId = event?.payload?.publicView?.toolCallId ?? event?.payload?.toolCallId ?? event?.correlation?.toolCallId;
+        if (typeof toolCallId !== 'string' || toolCallId.length === 0) throw new Error('Tool lifecycle event is missing its public ToolCall correlation.');
+        const entry = lifecycle.get(toolCallId) ?? { started: [], terminal: [] };
+        if (event.type === 'tool.call.started') entry.started.push(event);
+        else if (terminalTypes.has(event.type)) entry.terminal.push(event);
+        lifecycle.set(toolCallId, entry);
+      }
+      verifiedToolCallCount = lifecycle.size;
+      if (verifiedToolCallCount < minimumToolCalls) {
+        throw new Error(`Run produced ${verifiedToolCallCount} unique ToolCalls; expected at least ${minimumToolCalls}.`);
+      }
+      for (const entry of lifecycle.values()) {
+        if (entry.started.length !== 1 || entry.terminal.length !== 1) {
+          throw new Error(`Tool lifecycle is not unique: started=${entry.started.length}; terminal=${entry.terminal.length}.`);
+        }
+        if (!(entry.started[0].sequence < entry.terminal[0].sequence)) throw new Error('Tool terminal event did not follow its started event.');
+      }
+      const renderedToolCallCount = await call(`
+        const ids = new Set(Array.from(document.querySelectorAll('[data-tool-call-id]'))
+          .map((element) => element.getAttribute('data-tool-call-id'))
+          .filter(Boolean));
+        return ids.size;
+      `);
+      if (renderedToolCallCount < minimumToolCalls) {
+        throw new Error(`Desktop rendered ${renderedToolCallCount} unique tool cards; expected at least ${minimumToolCalls}.`);
+      }
+    }
+
     const eventAt = (event) => event?.timestamp ? Date.parse(event.timestamp) : undefined;
     const runCreatedEvent = publicEvents.find((event) => event?.type === 'run.created');
     const thinkingEvent = publicEvents.find((event) => (event?.type === 'message.delta' || event?.type === 'message.part.delta') && event?.payload?.kind === 'thinking');
@@ -1078,7 +1117,7 @@ async function main() {
       acceptanceSessionArchived = true;
     }
 
-    console.log('[live-ui] desktop UI send test passed', JSON.stringify({ projectId: createdProjectId, sessionId, runId, streamEventCount, realtimeSnapshots, observedRunningToolCallId, sessionRenameVerified, sessionArchiveVerified, submissionFeedback, submissionMethod: sendReceipt?.method, timing, eventPreference: requestedEventPreference ?? 'auto', pollingTransportVerified, decision: liveDecision, shellToolCallId, shellTerminalStatus, shellTerminalEventType, shellExitCode, shellStdoutPreview: Boolean(expectedAssistantShellStdout), shellStderrPreview: Boolean(shellStderrPreview), title: created.metadata.title, assistantPreview: assistantMessage.content.slice(0, 80) }));
+    console.log('[live-ui] desktop UI send test passed', JSON.stringify({ projectId: createdProjectId, sessionId, runId, streamEventCount, verifiedToolCallCount, realtimeSnapshots, observedRunningToolCallId, sessionRenameVerified, sessionArchiveVerified, submissionFeedback, submissionMethod: sendReceipt?.method, timing, eventPreference: requestedEventPreference ?? 'auto', pollingTransportVerified, decision: liveDecision, shellToolCallId, shellTerminalStatus, shellTerminalEventType, shellExitCode, shellStdoutPreview: Boolean(expectedAssistantShellStdout), shellStderrPreview: Boolean(shellStderrPreview), title: created.metadata.title, assistantPreview: assistantMessage.content.slice(0, 80) }));
   } finally {
     if (forceNewSession && acceptanceProjectId && acceptanceSessionId && !acceptanceSessionArchived) {
       if (acceptanceRunId) {
