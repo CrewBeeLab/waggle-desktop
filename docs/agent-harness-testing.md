@@ -162,7 +162,8 @@ The runner waits up to ten minutes for a durable assistant message by default,
 which accommodates model providers whose reasoning phase can legitimately run
 longer than the initial three-minute smoke window while remaining bounded. Set
 `WAGGLE_DESKTOP_LIVE_COMPLETION_TIMEOUT_MS` to tune that gate between 60,000 and
-900,000 ms. A timeout reports the public Run status, event count, last sequence,
+3,600,000 ms. The higher explicit ceiling supports governed long-chain acceptance;
+the default remains ten minutes. A timeout reports the public Run status, event count, last sequence,
 and last event type so a silent stream can be distinguished from a model that
 continues emitting but does not converge.
 
@@ -347,7 +348,7 @@ npm run test:desktop:performance
 
 The gate starts three isolated Electron instances for cold startup and three matching restarts with the same temporary user data. It measures spawn-to-CDP, spawn-to-connected interactive shell, automatic Session restoration, the whole Electron process-tree working set/private memory, and renderer JS heap. Project IDs and Session IDs are used only in memory to seed restoration; the report contains only aggregate measurements, platform metadata, budgets, and pass/fail state at `.local/desktop-performance-artifacts/latest.json`.
 
-The Windows release budgets are: CDP ready within 1 s, cold interactive within 2 s, restored Session interactive within 4 s, process-tree working set at most 525 MB, private memory at most 250 MB, and renderer JS heap at most 64 MB. The July 22, 2026 three-sample baseline on the current development machine measured 0.29 s cold interactive, 1.82 s restored interactive, 460.4 MB maximum working set, 164.1 MB maximum private memory, and 6.7 MB maximum renderer heap. These thresholds are regression budgets, not universal hardware claims.
+The Windows release budgets are: CDP ready within 1 s, cold interactive within 2 s, restored Session interactive within 4 s, process-tree working set at most 525 MB, private memory at most 250 MB, and renderer JS heap at most 64 MB. The latest July 22, 2026 three-sample baseline on the current development machine measured 0.274 s maximum cold interactive, 1.152 s maximum restored interactive, 475.2 MB maximum working set, 174.0 MB maximum private memory, and 8.8 MB maximum renderer heap. These thresholds are regression budgets, not universal hardware claims; the privacy-safe current report is `.local/desktop-performance-artifacts/latest.json`.
 
 Use `WAGGLE_DESKTOP_PERF_SAMPLES` to change repetition, `WAGGLE_CONTROL_PLANE_URL` for a different server, and `WAGGLE_DESKTOP_PERF_COLLECT_ONLY=1` only when establishing a new documented hardware baseline. The performance gate stays outside ordinary `npm run ci` because it requires Windows Electron and a live service.
 

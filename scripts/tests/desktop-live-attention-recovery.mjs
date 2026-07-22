@@ -12,6 +12,21 @@ const debugPort = Number(process.env.WAGGLE_DESKTOP_LIVE_ATTENTION_DEBUG_PORT ??
 const artifactDir = path.join(root, '.local', 'desktop-live-attention-recovery-artifacts');
 const terminalStatuses = new Set(['succeeded', 'failed', 'cancelled', 'expired']);
 const requireSucceeded = process.argv.includes('--require-success') || process.env.WAGGLE_DESKTOP_LIVE_REQUIRE_SUCCEEDED === '1';
+const codingPlanConnectionId = 'mconn_desktop_glm52_0721';
+const codingPlanModelId = 'glm-5.2';
+const codingPlanBaseUrl = 'https://open.bigmodel.cn/api/coding/paas/v4';
+
+async function verifyCodingPlanConnection(sdk) {
+  const connection = await sdk.models.connection(codingPlanConnectionId);
+  if (connection.status !== 'active'
+    || connection.providerId !== 'zai'
+    || connection.defaultModelId !== codingPlanModelId
+    || connection.baseURL !== codingPlanBaseUrl
+    || connection.credential?.type !== 'env_ref'
+    || connection.credential.envKey !== 'ZAI_API_KEY') {
+    throw new Error('The strict recovery gate requires the active Coding Plan GLM-5.2 Connection with the expected environment credential reference.');
+  }
+}
 
 async function within(promise, timeoutMs, label) {
   let timer;
@@ -49,27 +64,40 @@ async function createTestProject(sdk) {
 
 async function createTerminalTask(sdk, projectId, nonce) {
   const sessionId = `session_desktop_recovery_${nonce}`;
+  let runId;
   await sdk.projects.createSession(projectId, {
     id: sessionId,
     agentPackageId: 'waggle.default-assistant',
     actorRef: 'desktop:user',
     metadata: { title: 'Desktop restart recovery', surface: 'waggle-desktop-acceptance', mode: 'direct' },
   });
-  const run = await sdk.runs.createForSession({
-    sessionId,
-    agentId: 'default',
-    agentPackageId: 'waggle.default-assistant',
-    input: { task: 'Reply with OK only. Do not use tools.', surface: 'waggle-desktop-acceptance', mode: 'direct' },
-    runOptions: { stream: true, idempotencyKey: `desktop-live-recovery:${nonce}` },
-    metadata: { projectId, featureArea: 'desktop-live-attention-recovery' },
-  });
-  const runId = run.id ?? run.runId;
-  if (!runId) throw new Error('The deployed Control Plane did not return a Run id.');
   try {
+    const run = await sdk.runs.createForSession({
+      sessionId,
+      agentId: 'default',
+      agentPackageId: 'waggle.default-assistant',
+      input: { task: 'Reply with OK only. Do not use tools.', surface: 'waggle-desktop-acceptance', mode: 'direct' },
+      modelRequest: { connectionId: codingPlanConnectionId, modelId: codingPlanModelId },
+      runOptions: { stream: true, idempotencyKey: `desktop-live-recovery:${nonce}` },
+      metadata: { projectId, featureArea: 'desktop-live-attention-recovery' },
+    });
+    runId = run.id ?? run.runId;
+    if (!runId) throw new Error('The deployed Control Plane did not return a Run id.');
+    const { runModelSurface } = await sdk.runs.runModelSurface(runId);
+    if (runModelSurface.connectionId !== codingPlanConnectionId
+      || runModelSurface.providerId !== 'zai'
+      || runModelSurface.modelId !== codingPlanModelId
+      || runModelSurface.credentialSource !== 'env'
+      || !runModelSurface.resolvedFrom.includes('run_model_request')) {
+      throw new Error('The accepted Run did not resolve to the explicitly requested Coding Plan GLM-5.2 model surface.');
+    }
     await within(sdk.runs.execute(runId), 90_000, 'Run execution');
   } catch (error) {
-    const current = await sdk.runs.get(runId).catch(() => undefined);
-    if (!current || !terminalStatuses.has(current.status)) throw error;
+    const current = runId ? await sdk.runs.get(runId).catch(() => undefined) : undefined;
+    if (!current || !terminalStatuses.has(current.status)) {
+      if (runId) await sdk.runs.cancel(runId).catch(() => undefined);
+      throw error;
+    }
   }
   const terminalRun = await waitForTerminal(sdk, runId);
   const failure = terminalRun.failure ? {
@@ -79,7 +107,7 @@ async function createTerminalTask(sdk, projectId, nonce) {
     ...(typeof terminalRun.failure.upstreamStatus === 'number' ? { upstreamStatus: terminalRun.failure.upstreamStatus } : {}),
     ...(terminalRun.failure.providerCode ? { providerCode: terminalRun.failure.providerCode } : {}),
   } : undefined;
-  return { projectId, sessionId, runId, status: terminalRun.status, failure };
+  return { projectId, sessionId, runId, status: terminalRun.status, failure, codingPlanRunSurfaceVerified: true };
 }
 
 async function main() {
@@ -92,6 +120,7 @@ async function main() {
   let first;
   let restored;
   let task;
+  let taskProject;
   let project;
   let baselineProjectArchived = false;
   let projectArchived = false;
@@ -99,6 +128,7 @@ async function main() {
   let neutralProjectArchived = false;
   try {
     project = await createTestProject(sdk);
+    await verifyCodingPlanConnection(sdk);
     await writeServerProfile(userDataDir, baseUrl, 'live-attention-gate', 'Live attention gate');
     first = await launch(userDataDir, baseUrl, debugPort);
     await waitForCondition(first.cdp, `document.body?.innerText.includes('Control Plane connected')`, 'initial deployed Control Plane connection', 30_000);
@@ -118,7 +148,7 @@ async function main() {
     await stop(first);
     first = undefined;
 
-    const taskProject = await createTestProject(sdk);
+    taskProject = await createTestProject(sdk);
     task = await createTerminalTask(sdk, taskProject.projectId, taskProject.nonce);
     restored = await launch(userDataDir, baseUrl, debugPort);
     await waitForCondition(restored.cdp, `(() => { try { const items = JSON.parse(localStorage.getItem('waggle.desktop.taskAttention') || '[]'); return items.some((item) => item.runId === ${JSON.stringify(task.runId)}); } catch { return false; } })()`, 'deployed terminal task recovery', 45_000);
@@ -236,6 +266,8 @@ async function main() {
       ...(task.failure ? { terminalFailure: task.failure } : {}),
       modelCompletionRequired: requireSucceeded,
       modelCompletionRequirementMet,
+      codingPlanConnectionPreflightPassed: true,
+      codingPlanRunSurfaceVerified: task.codingPlanRunSurfaceVerified,
       resumedAfterDesktopClose: true,
       exactRouteOpened: true,
       ordinaryModeIdentifiersHidden: true,
@@ -258,7 +290,7 @@ async function main() {
     if (first) await stop(first);
     if (restored) await stop(restored);
     if (!baselineProjectArchived && project?.projectId) await sdk.projects.archive(project.projectId).catch(() => undefined);
-    if (!projectArchived && task?.projectId) await sdk.projects.archive(task.projectId).catch(() => undefined);
+    if (!projectArchived && (task?.projectId ?? taskProject?.projectId)) await sdk.projects.archive(task?.projectId ?? taskProject.projectId).catch(() => undefined);
     if (!neutralProjectArchived && neutralProject?.projectId) await sdk.projects.archive(neutralProject.projectId).catch(() => undefined);
     await rm(userDataDir, { recursive: true, force: true });
   }
