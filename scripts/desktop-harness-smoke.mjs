@@ -2786,7 +2786,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       throw new Error(`Retry caused confirmation refresh fanout. requests=${state.retryConfirmationListRequests}`);
     }
   });
-  await runUserFlowStep(['FE-SES-18', 'FE-LIFE-01', 'FE-SEC-10'], 'Recover server-owned active tasks after a full renderer restart', async () => {
+  await runUserFlowStep(['FE-SES-18', 'FE-SES-22', 'FE-LIFE-01', 'FE-SEC-10'], 'Recover and manage server-owned active tasks after a full renderer restart', async () => {
     const snapshotRequestsBefore = state.activeTaskSnapshotRequests.length;
     const projectSessionRequestsBefore = state.projectSessionListRequests.length;
     const cancelRequestsBefore = state.cancelRequests;
@@ -2816,9 +2816,42 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     `);
     await captureHarnessArtifact(cdp, 'fe-ses-18-restart-active-task-recovery', '[role="dialog"][aria-labelledby="active-tasks-exit-title"]');
     await call(`const dialog = document.querySelector('[role="dialog"][aria-labelledby="active-tasks-exit-title"]'); dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await new Promise((resolve) => setTimeout(resolve, 150)); return true;`);
+    const projectAccessRequestsBefore = state.crossProjectGetRequests;
+    await call(`
+      const trigger = document.querySelector('button[title="Open task activity"]');
+      if (!trigger || trigger.dataset.activeTaskCount !== '1') throw new Error('Recovered running task is not discoverable from the global status bar: ' + trigger?.outerHTML);
+      trigger.click();
+      await h.waitSelector('#task-activity-in-progress', 5000);
+      const dialog = document.querySelector('[role="dialog"][aria-labelledby="drawer-task-activity"]');
+      const running = dialog?.querySelector('[data-task-activity-kind="running"]');
+      const recoveredApproval = dialog?.querySelector('[data-task-attention-kind="approval"]');
+      const text = dialog?.textContent ?? '';
+      if (!dialog || !running || !recoveredApproval || !text.includes('1 in progress') || !text.includes('Cross-project Harness') || !text.includes('Continuing on the Control Plane')) throw new Error('Task activity did not unify recovered running work and review: ' + text);
+      for (const identifier of ${JSON.stringify([...recoveredRunIds, ...recoveredSessionIds])}) if (text.includes(identifier)) throw new Error('Ordinary active task control center leaked an internal identifier: ' + identifier);
+      const open = Array.from(running.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Open task');
+      const rect = open?.getBoundingClientRect();
+      if (!open || !rect || rect.height < 32 || rect.right > innerWidth || dialog.scrollWidth > dialog.clientWidth) throw new Error('Active task action is clipped, too small, or horizontally overflowing: ' + JSON.stringify(rect && { height: rect.height, right: rect.right, width: innerWidth, scrollWidth: dialog.scrollWidth, clientWidth: dialog.clientWidth }));
+      return true;
+    `);
+    await captureHarnessArtifact(cdp, 'fe-ses-22-active-task-control-center', '[role="dialog"][aria-labelledby="drawer-task-activity"]');
+    const recoverySessionRequests = state.projectSessionListRequests.slice(projectSessionRequestsBefore);
+    if (recoverySessionRequests.some((pathname) => pathname.includes(crossProjectId) || pathname.includes('project_harness_recovered_b'))) throw new Error(`Active Task snapshot recovery used Project Session N+1 before user navigation: ${JSON.stringify(recoverySessionRequests)}`);
+    const crossProjectSessionRequestsBefore = state.projectSessionListRequests.filter((pathname) => pathname.includes(crossProjectId)).length;
+    await call(`
+      const running = document.querySelector('[data-task-activity-kind="running"]');
+      const open = Array.from(running?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Open task');
+      open?.click();
+      const expected = '/workbench/${crossProjectId}/session/${recoveredSessionIds[0]}?runId=${encodeURIComponent(recoveredRunIds[0])}';
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline && !location.href.includes(expected)) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!location.href.includes(expected)) throw new Error('Recovered active task did not open its exact public Session/Run route: ' + location.href);
+      if (document.querySelector('[role="dialog"][aria-labelledby="drawer-task-activity"]')) throw new Error('Task activity remained open after active task navigation');
+      return true;
+    `);
+    if (state.crossProjectGetRequests !== projectAccessRequestsBefore + 1) throw new Error(`Opening a recovered active task did not perform exactly one authoritative Project access check. before=${projectAccessRequestsBefore} after=${state.crossProjectGetRequests}`);
+    const crossProjectSessionRequestsAfter = state.projectSessionListRequests.filter((pathname) => pathname.includes(crossProjectId)).length;
+    if (crossProjectSessionRequestsAfter !== crossProjectSessionRequestsBefore + 1) throw new Error(`Explicit active-task navigation did not load its target Project Sessions exactly once. before=${crossProjectSessionRequestsBefore} after=${crossProjectSessionRequestsAfter}`);
     if (state.activeTaskSnapshotRequests.length !== snapshotRequestsBefore + 1) throw new Error(`Renderer restart issued ${state.activeTaskSnapshotRequests.length - snapshotRequestsBefore} Active Task snapshot requests instead of one bounded sequence.`);
-    const newProjectSessionRequests = state.projectSessionListRequests.slice(projectSessionRequestsBefore);
-    if (newProjectSessionRequests.some((pathname) => pathname.includes(crossProjectId) || pathname.includes('project_harness_recovered_b'))) throw new Error(`Active Task recovery used Project Session N+1: ${JSON.stringify(newProjectSessionRequests)}`);
     const executeRequestsAfter = state.requestLog.filter((entry) => entry.method === 'POST' && entry.pathname.endsWith('/execute')).length;
     if (executeRequestsAfter !== executeRequestsBefore || state.cancelRequests !== cancelRequestsBefore) throw new Error('Active Task recovery executed or cancelled a server-owned Run.');
     state.activeTaskSnapshotFlowConfirmationListRequests = state.confirmationListRequests - confirmationRequestsBefore;

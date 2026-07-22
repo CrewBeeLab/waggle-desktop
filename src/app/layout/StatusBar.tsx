@@ -1,5 +1,6 @@
 import { AlertTriangle, Circle, Code2, Globe, ShieldQuestion } from 'lucide-react';
 import { hasReadTerminalTaskAttention, useUIStore } from '@/app/state/ui-store';
+import { selectActiveTaskSessions } from '@/shared/waggle/active-task-presentation';
 import { liveUpdatePresentation, selectRunTransport } from '@/shared/waggle/live-update-view-model';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
@@ -14,14 +15,16 @@ export function StatusBar() {
   const server = useWaggleRuntimeStore((state) => state.server);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
+  const backgroundSessions = useWaggleRuntimeStore((state) => state.backgroundSessions);
   const backgroundSessionWatchLimitReached = useWaggleRuntimeStore((state) => state.backgroundSessionWatchLimitReached);
   const activeTaskSnapshotStatus = useWaggleRuntimeStore((state) => state.activeTaskSnapshotStatus);
   const runTransports = useWaggleRuntimeStore((state) => state.runTransports);
   const eventPreference = useWaggleRuntimeStore((state) => state.eventPreference);
   const warningCount = server.mode === 'fixture' || server.lastError ? 1 : 0;
   const activeRunTransport = selectRunTransport(runTransports, selectedRunId);
+  const activeTasks = selectActiveTaskSessions(sessions, backgroundSessions);
   const detailedApprovalRunIds = new Set(pendingActions.map((action) => action.runId));
-  const summarizedApprovalCount = sessions.reduce((total, session) => total + (
+  const summarizedApprovalCount = activeTasks.reduce((total, session) => total + (
     (session.pendingActions > 0 || session.status === 'waiting_approval')
       && !detailedApprovalRunIds.has(session.runId ?? '')
       && !hasReadTerminalTaskAttention(taskAttentionReadIds, session.runId)
@@ -29,6 +32,7 @@ export function StatusBar() {
       : 0
   ), 0);
   const attentionCount = taskAttentionItems.length + summarizedApprovalCount + pendingActions.length;
+  const runningTaskCount = activeTasks.filter((session) => session.status === 'running').length;
   const liveUpdates = liveUpdatePresentation({
     activeRunTransport,
     eventPreference,
@@ -62,10 +66,14 @@ export function StatusBar() {
             <span>Task recovery unavailable</span>
           </button>
         )}
-        {attentionCount > 0 && (
-          <button type="button" onClick={() => setPendingActionsOpen(true)} data-task-attention-count={attentionCount} className="flex h-6 cursor-pointer items-center gap-1.5 px-1 text-wg-honey transition-colors hover:text-wg-honey-soft" title="Open task activity">
+        {(runningTaskCount > 0 || attentionCount > 0) && (
+          <button type="button" onClick={() => setPendingActionsOpen(true)} data-active-task-count={runningTaskCount} data-task-attention-count={attentionCount} className="flex h-6 cursor-pointer items-center gap-1.5 px-1 text-wg-honey transition-colors hover:text-wg-honey-soft" title="Open task activity">
             <ShieldQuestion size={12} />
-            <span>{attentionCount} task update{attentionCount === 1 ? '' : 's'}</span>
+            <span>{runningTaskCount > 0 && attentionCount > 0
+              ? `${runningTaskCount} active · ${attentionCount} update${attentionCount === 1 ? '' : 's'}`
+              : runningTaskCount > 0
+                ? `${runningTaskCount} active task${runningTaskCount === 1 ? '' : 's'}`
+                : `${attentionCount} task update${attentionCount === 1 ? '' : 's'}`}</span>
           </button>
         )}
         {warningCount > 0 && (

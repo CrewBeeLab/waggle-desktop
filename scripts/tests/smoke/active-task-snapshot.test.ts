@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import type { ActiveTaskItem, ActiveTaskSnapshotResponse } from '@crewbeelab/waggle-sdk/contracts';
 import { collectActiveTaskSnapshot, projectActiveTaskSnapshot } from '../../../src/shared/waggle/active-task-snapshot.ts';
+import { selectActiveTaskSessions, selectRunningTaskSessions } from '../../../src/shared/waggle/active-task-presentation.ts';
 import { maxRememberedBackgroundSessions } from '../../../src/shared/waggle/background-session-tracking.ts';
+import type { RuntimeSession } from '../../../src/shared/waggle/runtime-models.ts';
 
 const item = (index: number): ActiveTaskItem => ({
   projectId: `project-${index % 3}`,
@@ -38,4 +40,29 @@ export const verifyActiveTaskSnapshot = async () => {
 
   await assert.rejects(() => collectActiveTaskSnapshot(pages({ duplicate: true })), /duplicate Run/);
   await assert.rejects(() => collectActiveTaskSnapshot(pages({ changedSnapshot: true })), /changed during pagination/);
+
+  const session = (runId: string, status: RuntimeSession['status'], updatedAt: string, title: string): RuntimeSession => ({
+    id: `session-${runId}`,
+    projectId: 'project-activity',
+    title,
+    status,
+    agentPackageId: 'package',
+    actorRef: 'desktop:user',
+    pendingActions: status === 'waiting_approval' ? 1 : 0,
+    updatedAt,
+    runId,
+    origin: 'sdk',
+  });
+  const foreground = session('duplicate', 'running', '2026-07-22T02:00:00.000Z', 'Known task title');
+  const selected = selectActiveTaskSessions(
+    [foreground, session('idle', 'done', '2026-07-22T03:00:00.000Z', 'Completed')],
+    [
+      { ...foreground, title: 'Background task', backgroundSource: 'snapshot' },
+      { ...session('review', 'waiting_approval', '2026-07-22T02:02:00.000Z', 'Background task'), backgroundSource: 'snapshot' },
+      { ...session('running', 'running', '2026-07-22T02:01:00.000Z', 'Background task'), backgroundSource: 'snapshot' },
+    ],
+  );
+  assert.deepEqual(selected.map((entry) => entry.runId), ['review', 'running', 'duplicate'], 'active task presentation must be newest-first and include recovered approvals');
+  assert.equal(selected.find((entry) => entry.runId === 'duplicate')?.title, 'Known task title', 'a foreground Session must win snapshot duplication without losing its safe title');
+  assert.deepEqual(selectRunningTaskSessions([foreground], selected).map((entry) => entry.runId), ['running', 'duplicate'], 'the running projection must omit approval and terminal states while preserving deduplication');
 };

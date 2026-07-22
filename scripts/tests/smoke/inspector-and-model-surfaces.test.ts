@@ -123,6 +123,11 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(taskActivityDrawer, /The saved update is not an access grant/);
   assert.match(taskActivityDrawer, /This task is no longer available/);
   assert.match(taskActivityDrawer, /attentionOpenInFlight/);
+  assert.match(taskActivityDrawer, /selectActiveTaskSessions/);
+  assert.match(taskActivityDrawer, /data-task-activity-kind="running"/);
+  assert.match(taskActivityDrawer, /Continuing on the Control Plane/);
+  assert.match(taskActivityDrawer, /Recovered task status is not an access grant/);
+  assert.match(taskActivityDrawer, /trackedOpenInFlight/);
   assert.match(taskActivityDrawer, /decidePendingAction/);
   assert.match(taskActivityDrawer, /evaluateConfirmationReview/);
   assert.match(taskActivityDrawer, /!review\.ready/);
@@ -135,8 +140,9 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
 
   const statusBar = await readProjectFile('src/app/layout/StatusBar.tsx');
   const liveUpdateViewModel = await readProjectFile('src/shared/waggle/live-update-view-model.ts');
-  assert.match(statusBar, /attentionCount > 0/);
+  assert.match(statusBar, /runningTaskCount > 0 \|\| attentionCount > 0/);
   assert.match(statusBar, /Open task activity/);
+  assert.match(statusBar, /data-active-task-count/);
   assert.match(statusBar, /data-task-attention-count/);
   assert.doesNotMatch(statusBar, /No action required/);
   assert.doesNotMatch(statusBar, /0 warnings/);

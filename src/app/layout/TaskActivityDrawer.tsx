@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, ShieldQuestion } from 'lucide-react';
+import { ExternalLink, LoaderCircle, ShieldQuestion } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { DrawerShell } from '@/app/layout/DrawerShell';
 import { hasReadTerminalTaskAttention, useUIStore, type TaskAttentionItem } from '@/app/state/ui-store';
 import { formatAttentionTargetAccessError, validateAttentionTargetAccess } from '@/features/notifications/attention-target-access';
 import { evaluateConfirmationReview } from '@/features/runs/confirmation-review';
 import { cn } from '@/shared/lib/cn';
+import { selectActiveTaskSessions } from '@/shared/waggle/active-task-presentation';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 export function TaskActivityDrawer() {
@@ -26,17 +27,22 @@ export function TaskActivityDrawer() {
   const server = useWaggleRuntimeStore((state) => state.server);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
+  const backgroundSessions = useWaggleRuntimeStore((state) => state.backgroundSessions);
+  const projects = useWaggleRuntimeStore((state) => state.projects);
   const backgroundSessionWatchLimitReached = useWaggleRuntimeStore((state) => state.backgroundSessionWatchLimitReached);
   const activeTaskSnapshotStatus = useWaggleRuntimeStore((state) => state.activeTaskSnapshotStatus);
   const projectChanges = useWaggleRuntimeStore((state) => state.projectChanges);
   const confirmationDecisionsInFlight = useWaggleRuntimeStore((state) => state.confirmationDecisionsInFlight);
   const refreshPendingActions = useWaggleRuntimeStore((state) => state.refreshPendingActions);
   const refreshProjects = useWaggleRuntimeStore((state) => state.refreshProjects);
+  const forgetBackgroundSession = useWaggleRuntimeStore((state) => state.forgetBackgroundSession);
   const decidePendingAction = useWaggleRuntimeStore((state) => state.decidePendingAction);
   const [decisionError, setDecisionError] = useState<string | null>(null);
   const [attentionOpenInFlight, setAttentionOpenInFlight] = useState<string | null>(null);
+  const [trackedOpenInFlight, setTrackedOpenInFlight] = useState<string | null>(null);
   const detailedApprovalRunIds = new Set(pendingActions.map((action) => action.runId));
-  const approvalSessions = sessions.filter((session) => (
+  const activeTasks = selectActiveTaskSessions(sessions, backgroundSessions);
+  const approvalSessions = activeTasks.filter((session) => (
     (session.pendingActions > 0 || session.status === 'waiting_approval')
     && !hasReadTerminalTaskAttention(taskAttentionReadIds, session.runId)
   ));
@@ -44,6 +50,7 @@ export function TaskActivityDrawer() {
   const summarizedApprovalCount = backgroundApprovalSessions.length;
   const approvalCount = summarizedApprovalCount + pendingActions.length;
   const attentionCount = approvalCount + taskAttentionItems.length;
+  const runningTasks = activeTasks.filter((session) => session.status === 'running');
 
   useEffect(() => {
     if (!open) return;
@@ -91,6 +98,30 @@ export function TaskActivityDrawer() {
     }
   };
 
+  const openTrackedTask = async (session: typeof activeTasks[number]) => {
+    if (!session.runId) return;
+    setTaskAttentionNotice(undefined);
+    if (server.mode !== 'live' || server.status !== 'connected') {
+      setTaskAttentionNotice('Reconnect to the Control Plane before opening this task. Recovered task status is not an access grant.');
+      return;
+    }
+    setTrackedOpenInFlight(session.runId);
+    try {
+      const accessible = await validateAttentionTargetAccess(client.sdk, session.projectId);
+      if (!accessible) {
+        forgetBackgroundSession(session.id);
+        setTaskAttentionNotice('This active task is no longer available. Its Project may have been archived or your access may have changed.');
+        void refreshProjects();
+        return;
+      }
+      openTask(session.projectId, session.id, session.runId);
+    } catch (error) {
+      setTaskAttentionNotice(formatAttentionTargetAccessError(error));
+    } finally {
+      setTrackedOpenInFlight(null);
+    }
+  };
+
   const viewEvidence = (confirmationId: string, runId: string) => {
     const session = sessions.find((item) => item.runId === runId);
     const projectId = session?.projectId ?? selectedProjectId;
@@ -106,23 +137,57 @@ export function TaskActivityDrawer() {
   })[kind];
 
   return (
-    <DrawerShell title="Task activity" subtitle="Review requests and outcomes across your sessions." open={open} onClose={() => setOpen(false)}>
+    <DrawerShell title="Task activity" subtitle="Track active work, review requests, and outcomes across sessions." open={open} onClose={() => setOpen(false)}>
       <div className="mb-4 flex items-center gap-2 rounded border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-secondary" role="status">
         <ShieldQuestion size={14} className={attentionCount > 0 ? 'text-wg-honey' : 'text-wg-text-muted'} />
-        <span>{attentionCount > 0 ? attentionCount === 1 ? '1 item needs your attention' : `${attentionCount} items need your attention` : 'You are caught up'}</span>
+        <span>{runningTasks.length > 0 && attentionCount > 0
+          ? `${runningTasks.length} in progress · ${attentionCount} item${attentionCount === 1 ? '' : 's'} need${attentionCount === 1 ? 's' : ''} your attention`
+          : runningTasks.length > 0
+            ? `${runningTasks.length} task${runningTasks.length === 1 ? '' : 's'} in progress · no action needed`
+            : attentionCount > 0
+              ? attentionCount === 1 ? '1 item needs your attention' : `${attentionCount} items need your attention`
+              : 'You are caught up'}</span>
       </div>
       {decisionError && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs text-wg-danger" role="alert">{decisionError}</div>}
       {taskAttentionNotice && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs text-wg-danger" role="alert">{taskAttentionNotice}</div>}
       {backgroundSessionWatchLimitReached && <div className="mb-4 rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs leading-relaxed text-wg-honey" role="status">Live background observation is limited to the 24 most recently active tasks. Older tasks can still surface approvals and outcomes through the Control Plane task feed.</div>}
       {activeTaskSnapshotStatus === 'error' && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs leading-relaxed text-wg-danger" role="alert">Waggle could not recover active tasks from the Control Plane. Reconnect or open Diagnostics; existing task outcomes remain available through Task activity.</div>}
       <div className="space-y-3">
+        {runningTasks.length > 0 && (
+          <section aria-labelledby="task-activity-in-progress" className="space-y-3">
+            <div className="flex items-center justify-between px-1">
+              <h3 id="task-activity-in-progress" className="text-[11px] font-medium uppercase tracking-[0.12em] text-wg-text-muted">In progress</h3>
+              <span className="text-[11px] text-wg-text-faint">{runningTasks.length}</span>
+            </div>
+            {runningTasks.map((session) => {
+              const projectName = projects.find((project) => project.id === session.projectId)?.name;
+              const opening = trackedOpenInFlight === session.runId;
+              return (
+                <div key={`active:${session.runId}`} data-task-activity-kind="running" aria-busy={opening} className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-medium text-wg-text-primary">{session.title}</div>
+                      {projectName && <div className="mt-1 truncate text-xs text-wg-text-secondary">{projectName}</div>}
+                      <div className={cn('text-xs text-wg-text-muted', projectName ? 'mt-0.5' : 'mt-1')}>Continuing on the Control Plane</div>
+                    </div>
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded border border-wg-honey/30 bg-wg-honey/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-honey"><LoaderCircle size={10} className="animate-spin" aria-hidden="true" />Running</span>
+                  </div>
+                  {developerMode && <div className="mt-2 font-mono text-[10px] text-wg-text-faint">runId={session.runId} · updated={session.updatedAt}</div>}
+                  <div className="mt-4 flex justify-end"><button type="button" aria-busy={opening} disabled={trackedOpenInFlight !== null} onClick={() => void openTrackedTask(session)} className="min-h-8 rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-60">{opening ? 'Checking…' : 'Open task'}</button></div>
+                </div>
+              );
+            })}
+          </section>
+        )}
+        {runningTasks.length > 0 && attentionCount > 0 && <div className="border-t border-wg-border-subtle" aria-hidden="true" />}
+        {attentionCount > 0 && <h3 className="px-1 text-[11px] font-medium uppercase tracking-[0.12em] text-wg-text-muted">Updates &amp; review</h3>}
         {backgroundApprovalSessions.map((session) => (
-          <div key={`approval:${session.id}`} data-task-attention-kind="approval" className="rounded-xl border border-wg-honey/30 bg-wg-honey/5 p-4">
+          <div key={`approval:${session.id}`} data-task-attention-kind="approval" aria-busy={trackedOpenInFlight === session.runId} className="rounded-xl border border-wg-honey/30 bg-wg-honey/5 p-4">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0"><div className="truncate text-sm font-medium text-wg-text-primary">{session.title}</div><div className="mt-1 text-xs text-wg-text-muted">The agent is waiting for your review.</div></div>
               <span className="shrink-0 rounded border border-wg-honey/30 bg-wg-honey/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-honey">Action required</span>
             </div>
-            <div className="mt-4 flex justify-end"><button type="button" onClick={() => openTask(session.projectId, session.id, session.runId)} className="rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">Open task</button></div>
+            <div className="mt-4 flex justify-end"><button type="button" aria-busy={trackedOpenInFlight === session.runId} disabled={trackedOpenInFlight !== null} onClick={() => void openTrackedTask(session)} className="min-h-8 rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-60">{trackedOpenInFlight === session.runId ? 'Checking…' : 'Open task'}</button></div>
           </div>
         ))}
         {pendingActions.map((action) => {
@@ -156,7 +221,7 @@ export function TaskActivityDrawer() {
             </div>
           );
         })}
-        {attentionCount === 0 && <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4 text-sm text-wg-text-muted">No task updates need your attention.</div>}
+        {attentionCount === 0 && runningTasks.length === 0 && <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4 text-sm text-wg-text-muted">No active tasks or updates need your attention.</div>}
       </div>
     </DrawerShell>
   );
