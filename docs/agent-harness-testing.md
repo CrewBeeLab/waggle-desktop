@@ -157,6 +157,15 @@ acceptance Run explicitly use the Desktop's Low reasoning option instead of a
 persisted user/default setting. This drives the real composer selector and does
 not bypass normal Run creation.
 
+Set `WAGGLE_DESKTOP_LIVE_EVENT_PREFERENCE=polling` to verify the restrictive-
+network path. The runner changes the preference through Settings, verifies the
+pressed/persisted state, then records only redacted request paths and query-key
+names through CDP. The exact new Run must issue ordered `/events` replay
+requests and must issue zero `/events:stream` or `/events/stream` requests.
+Ordinary mode intentionally keeps the low-noise `Live updates ready` label, so
+the gate does not mistake the absence of the Developer Mode label `Polling
+live` for a transport failure.
+
 To exercise a real confirmation decision through the Desktop UI:
 
 ```powershell

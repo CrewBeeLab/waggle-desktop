@@ -94,6 +94,12 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(liveUiSendScript, /waitRunSubmission/);
   assert.match(liveUiSendScript, /Run submission did not navigate or expose the user message/);
   assert.match(liveUiSendScript, /Run reached \$\{observedTerminalRunStatus\} before realtime completion/);
+  assert.match(liveUiSendScript, /Network\.requestWillBeSent/);
+  assert.match(liveUiSendScript, /redactedNetworkTarget/);
+  assert.match(liveUiSendScript, /Polling-only transport did not issue ordered RunEvent replay requests/);
+  assert.match(liveUiSendScript, /Polling-only transport opened \$\{streamCount\} SSE request/);
+  assert.doesNotMatch(liveUiSendScript, /await h\.waitText\('Polling live'/);
+  assert.doesNotMatch(liveUiSendScript, /message\.params\?\.request\?\.(?:headers|postData)/);
   assert.match(liveUiSendScript, /WAGGLE_DESKTOP_LIVE_VERIFY_SESSION_RENAME/);
   assert.match(liveUiSendScript, /sessionRenameVerified/);
   assert.match(liveUiSendScript, /WAGGLE_DESKTOP_LIVE_VERIFY_SESSION_ARCHIVE/);

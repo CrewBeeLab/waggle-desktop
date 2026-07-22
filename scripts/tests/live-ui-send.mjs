@@ -52,6 +52,16 @@ const approvalTimeoutMs = Math.max(30_000, Number(process.env.WAGGLE_DESKTOP_LIV
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const redactedNetworkTarget = (rawUrl) => {
+  try {
+    const url = new URL(rawUrl);
+    const queryKeys = [...new Set(url.searchParams.keys())].sort();
+    return `${url.pathname}${queryKeys.length > 0 ? `?${queryKeys.join('&')}` : ''}`;
+  } catch {
+    return '<invalid-url>';
+  }
+};
+
 function normalizedHostPath(value) {
   return typeof value === 'string' ? value.replaceAll('\\', '/').replace(/\/$/, '').toLowerCase() : '';
 }
@@ -119,6 +129,7 @@ class CdpClient {
     this.socket = socket;
     this.nextId = 1;
     this.pending = new Map();
+    this.networkRequests = [];
     this.socket.addEventListener('message', (event) => {
       const message = JSON.parse(event.data);
       if (message.id && this.pending.has(message.id)) {
@@ -127,6 +138,12 @@ class CdpClient {
         clearTimeout(timer);
         if (message.error) reject(new Error(message.error.message));
         else resolve(message.result);
+      } else if (message.method === 'Network.requestWillBeSent') {
+        this.networkRequests.push({
+          target: redactedNetworkTarget(message.params?.request?.url),
+          resourceType: typeof message.params?.type === 'string' ? message.params.type : 'Other',
+        });
+        if (this.networkRequests.length > 10_000) this.networkRequests.splice(0, this.networkRequests.length - 10_000);
       }
     });
     const rejectPending = (reason) => {
@@ -440,6 +457,7 @@ async function main() {
     cdp = await CdpClient.connect(page.webSocketDebuggerUrl);
     await cdp.send('Runtime.enable');
     await cdp.send('Page.enable');
+    await cdp.send('Network.enable');
     const call = (body) => cdp.eval(`(async () => { const h = ${pageHelpers}; ${body} })()`);
 
     await call(`await h.waitAppReady(); if (h.textOf().includes('Connecting')) await h.waitNotConnecting(); if (!document.querySelector('button[title="Connection & Runtime"], button[title="Connection & Runtime diagnostics"]')) { await h.setFirstTextInput(${JSON.stringify(baseUrl)}); await h.clickText('Save & Connect'); } await h.waitSelector('button[title="Connection & Runtime"], button[title="Connection & Runtime diagnostics"]', 30000); ${
@@ -447,6 +465,7 @@ async function main() {
         ? "window.location.hash = '#/start'; await h.waitText('Recent Projects', 30000); await h.clickText('New Workspace');"
         : resolvedProjectId ? `window.location.hash = ${JSON.stringify(`#/workbench/${resolvedProjectId}`)};` : 'await h.openProjectIfNeeded();'
     } await h.waitWorkbenchReady(30000); return true;`);
+    let eventTransportNetworkMarker = cdp.networkRequests.length;
     if (requestedEventPreference === 'polling') {
       const workbenchHash = await call(`return location.hash;`);
       await call(`
@@ -462,10 +481,11 @@ async function main() {
           || localStorage.getItem('waggle.desktop.eventPreference') !== 'polling') {
           throw new Error('Polling-only preference did not apply');
         }
-        window.location.hash = ${JSON.stringify(String(workbenchHash))};
-        await h.waitWorkbenchReady(30000);
+        await h.sleep(500);
         return true;
       `);
+      eventTransportNetworkMarker = cdp.networkRequests.length;
+      await call(`window.location.hash = ${JSON.stringify(String(workbenchHash))}; await h.waitWorkbenchReady(30000); return true;`);
     }
     if (forceNewSession) {
       await call(`await h.clickText('New Session'); await h.sleep(500); await h.waitWorkbenchReady(30000); return true;`);
@@ -498,8 +518,31 @@ async function main() {
     let routeRunId = routeMatch ? decodeURIComponent(routeMatch[3]) : undefined;
     let realtimeSnapshots = 0;
     let observedRunningToolCallId;
+    let pollingTransportVerified = false;
     if (requestedEventPreference === 'polling') {
-      await call(`await h.waitText('Polling live', 30000); return true;`);
+      if (!routeRunId) throw new Error(`Polling transport assertion requires a Run route: ${routeHash}`);
+      const replayTarget = `/waggle/v1/runs/${encodeURIComponent(routeRunId)}/events`;
+      const colonStreamTarget = `${replayTarget}:stream`;
+      const slashStreamTarget = `${replayTarget}/stream`;
+      const networkDeadline = Date.now() + 30_000;
+      let runRequests = [];
+      while (Date.now() < networkDeadline) {
+        runRequests = cdp.networkRequests.slice(eventTransportNetworkMarker).filter((request) => (
+          request.target.split('?')[0] === replayTarget
+          || request.target.split('?')[0] === colonStreamTarget
+          || request.target.split('?')[0] === slashStreamTarget
+        ));
+        if (runRequests.some((request) => request.target.split('?')[0] === replayTarget)) break;
+        await sleep(100);
+      }
+      const replayCount = runRequests.filter((request) => request.target.split('?')[0] === replayTarget).length;
+      const streamCount = runRequests.filter((request) => {
+        const path = request.target.split('?')[0];
+        return path === colonStreamTarget || path === slashStreamTarget;
+      }).length;
+      if (replayCount < 1) throw new Error('Polling-only transport did not issue ordered RunEvent replay requests.');
+      if (streamCount > 0) throw new Error(`Polling-only transport opened ${streamCount} SSE request(s).`);
+      pollingTransportVerified = true;
     }
     if (requireRealtimeUi) {
       if (!routeSessionId || !routeRunId) throw new Error(`Realtime UI assertion requires a Session/Run route: ${routeHash}`);
@@ -1013,7 +1056,7 @@ async function main() {
       sessionArchiveVerified = true;
     }
 
-    console.log('[live-ui] desktop UI send test passed', JSON.stringify({ projectId: createdProjectId, sessionId, runId, streamEventCount, realtimeSnapshots, observedRunningToolCallId, sessionRenameVerified, sessionArchiveVerified, submissionFeedback, submissionMethod: sendReceipt?.method, timing, eventPreference: requestedEventPreference ?? 'auto', decision: liveDecision, shellToolCallId, shellTerminalStatus, shellTerminalEventType, shellExitCode, shellStdoutPreview: Boolean(expectedAssistantShellStdout), shellStderrPreview: Boolean(shellStderrPreview), title: created.metadata.title, assistantPreview: assistantMessage.content.slice(0, 80) }));
+    console.log('[live-ui] desktop UI send test passed', JSON.stringify({ projectId: createdProjectId, sessionId, runId, streamEventCount, realtimeSnapshots, observedRunningToolCallId, sessionRenameVerified, sessionArchiveVerified, submissionFeedback, submissionMethod: sendReceipt?.method, timing, eventPreference: requestedEventPreference ?? 'auto', pollingTransportVerified, decision: liveDecision, shellToolCallId, shellTerminalStatus, shellTerminalEventType, shellExitCode, shellStdoutPreview: Boolean(expectedAssistantShellStdout), shellStderrPreview: Boolean(shellStderrPreview), title: created.metadata.title, assistantPreview: assistantMessage.content.slice(0, 80) }));
   } finally {
     cdp?.close();
     if (electron && !electron.killed) {
