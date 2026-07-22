@@ -1,15 +1,41 @@
 import assert from 'node:assert/strict';
 import type { ModelCatalog, ModelConnection } from '@crewbeelab/waggle-sdk/contracts';
+import type { ClientRunEvent } from '@crewbeelab/waggle-sdk/interactive';
 import { demoProviderAvailability, demoRunModelSurface, demoRunProviderSurface } from '../../../src/shared/fixtures/demo-workspace.ts';
 import { evaluateConfirmationReview } from '../../../src/features/runs/confirmation-review.ts';
 import { createComposerRunOptions, createRunModelRequest, resolveComposerModel } from '../../../src/features/runs/composer-run-request.ts';
 import { isModelProviderInScope, mergeModelProviderSources, type ModelProviderViewModel } from '../../../src/features/models/model-provider-catalog.ts';
 import { validateModelConnectionBaseURL } from '../../../src/features/models/components/ServerModelConnectionDialog.tsx';
-import { createRuntimeClient, readSseChunkWithDeadline, runEventPollingDelayMs, runEventReconnectDelayMs, sseSilenceDeadlineMs, waitForAbortableDelay } from '../../../src/shared/waggle/runtime-connection.ts';
+import { createRuntimeClient, fetchSseWithDeadline, readSseChunkWithDeadline, runEventPollingDelayMs, runEventReconnectDelayMs, runEventReplayDeadlineMs, sseConnectDeadlineMs, sseSilenceDeadlineMs, waitForAbortableDelay } from '../../../src/shared/waggle/runtime-connection.ts';
+import { defaultConcurrentRunEventReplayLimit, RunEventReplayCoordinator } from '../../../src/shared/waggle/run-event-replay-coordinator.ts';
 import { collectDiffReferences, collectPathCandidates, extractLatestRunStatus, extractLatestRunUpdatedAt, extractPackageList, mapConfirmation, mapConfirmationToChange, mapProject, mapRunDiffFile, mapSession, mergeSessionRunState, resolveAgentPackageIdForSession, terminalSessionStatusFromRunStatus, titleFromFirstUserMessage } from '../../../src/shared/waggle/runtime-projections.ts';
 import { readProjectFile } from '../helpers/project.ts';
 
 export const verifyRuntimeControlPlaneSmoke = async () => {
+  const replayCoordinator = new RunEventReplayCoordinator();
+  const firstBackground = await replayCoordinator.acquire('background');
+  const secondBackground = await replayCoordinator.acquire('background');
+  assert.ok(firstBackground && secondBackground);
+  const thirdBackground = replayCoordinator.acquire('background');
+  const foreground = replayCoordinator.acquire('foreground');
+  assert.deepEqual(replayCoordinator.snapshot(), {
+    active: defaultConcurrentRunEventReplayLimit,
+    waiting: 2,
+    maxObservedActive: defaultConcurrentRunEventReplayLimit,
+  });
+  firstBackground();
+  const foregroundRelease = await foreground;
+  assert.ok(foregroundRelease, 'a queued foreground replay must run before older background recovery work');
+  const queuedAbort = new AbortController();
+  const abortedReplay = replayCoordinator.acquire('background', queuedAbort.signal);
+  queuedAbort.abort();
+  assert.equal(await abortedReplay, undefined, 'aborting a queued replay must release it without issuing network work');
+  foregroundRelease();
+  const thirdBackgroundRelease = await thirdBackground;
+  assert.ok(thirdBackgroundRelease);
+  secondBackground();
+  thirdBackgroundRelease();
+  assert.equal(replayCoordinator.snapshot().active, 0, 'all replay permits must be released exactly once');
   assert.deepEqual(
     Array.from({ length: 6 }, (_, index) => runEventReconnectDelayMs(index + 1, 0.5)),
     [750, 1500, 3000, 6000, 12000, 15000],
@@ -26,6 +52,8 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   assert.equal(terminalSessionStatusFromRunStatus('failed'), 'failed');
   assert.equal(terminalSessionStatusFromRunStatus('worker_scheduled'), undefined, 'non-terminal authority checks must not stop a live event stream');
   assert.equal(sseSilenceDeadlineMs, 5_000, 'a foreground SSE must periodically yield data or reconcile through replay');
+  assert.equal(sseConnectDeadlineMs, 5_000, 'an SSE request waiting for response headers must not occupy a browser connection forever');
+  assert.equal(runEventReplayDeadlineMs, 5_000, 'an ordered replay waiting for response headers must release its global permit');
   let silentStreamCancelled = 0;
   const silentReader = new ReadableStream<Uint8Array>({
     cancel: () => { silentStreamCancelled += 1; },
@@ -39,6 +67,16 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
     },
   }).getReader();
   assert.equal((await readSseChunkWithDeadline(liveReader, 100)).done, false, 'live SSE data must not wait for the reconciliation deadline');
+
+  const originalFetchForDeadline = globalThis.fetch;
+  try {
+    globalThis.fetch = async (_input, init) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    });
+    await assert.rejects(fetchSseWithDeadline('http://127.0.0.1:8787/events:stream', {}, undefined, 20), /no response for 20ms/);
+  } finally {
+    globalThis.fetch = originalFetchForDeadline;
+  }
 
   const originalFetch = globalThis.fetch;
   const originalDebug = console.debug;
@@ -69,6 +107,33 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
     assert.ok(Date.now() - abortStartedAt < 200, 'abort must interrupt the pending reconnect delay promptly');
     await new Promise((resolve) => globalThis.setTimeout(resolve, 30));
     assert.equal(replayRequests, requestsAtAbort, 'no replay request may fire after the stream is aborted');
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.debug = originalDebug;
+  }
+
+  const initialFailureModes: string[] = [];
+  const requestedUrls: string[] = [];
+  try {
+    console.debug = () => undefined;
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (requestedUrls.length === 1) return new Response('{"error":"temporary_unavailable"}', { status: 503 });
+      return new Response(JSON.stringify({ events: [{
+        id: 'event-recovered', runId: 'run-initial-recovery', sequence: 1, type: 'run.succeeded',
+        timestamp: '2026-07-22T00:00:00.000Z', visibility: 'product', payload: {},
+      }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const client = createRuntimeClient('http://127.0.0.1:8787', '', 'auto');
+    const recoveredEvents: ClientRunEvent[] = [];
+    for await (const recoveredEvent of client.streamRunWithStatus('run-initial-recovery', {
+      onTransportStatus: (status) => initialFailureModes.push(status.mode),
+    })) recoveredEvents.push(recoveredEvent);
+    assert.equal(recoveredEvents.length, 1);
+    assert.deepEqual(initialFailureModes, ['connecting', 'polling', 'polling']);
+    assert.equal(requestedUrls.length, 2, 'an initial replay failure must recover through one ordered replay without opening an SSE request');
+    assert.ok(requestedUrls.every((url) => !url.includes('/stream') && !url.includes('events:stream')));
   } finally {
     globalThis.fetch = originalFetch;
     console.debug = originalDebug;

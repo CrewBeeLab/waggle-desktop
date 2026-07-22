@@ -2,6 +2,7 @@ import { createWaggleInteractiveClient, type ClientRunEvent } from '@crewbeelab/
 import type { JsonObject } from '@crewbeelab/waggle-sdk/contracts';
 import { demoServer } from '@/shared/fixtures/demo-workspace';
 import type { RuntimeEventPreference, RuntimeRunEventTransportStatus, RuntimeServer, WaggleDesktopRuntimeClient } from '@/shared/waggle/runtime-models';
+import { RunEventReplayCoordinator, type RunEventReplayPriority } from '@/shared/waggle/run-event-replay-coordinator';
 
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 
@@ -149,6 +150,39 @@ const authHeaders = (authToken: string, accept: string) => {
 };
 
 export const sseSilenceDeadlineMs = 5_000;
+export const sseConnectDeadlineMs = 5_000;
+export const runEventReplayDeadlineMs = 5_000;
+
+const fetchWithDeadline = async (
+  url: string,
+  init: RequestInit,
+  signal?: AbortSignal,
+  timeoutMs = sseConnectDeadlineMs,
+  timeoutDescription = 'SSE connection',
+) => {
+  const controller = new AbortController();
+  let timedOut = false;
+  const onAbort = () => controller.abort(signal?.reason);
+  if (signal?.aborted) controller.abort(signal.reason);
+  else signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = globalThis.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (timedOut) throw new Error(`${timeoutDescription} produced no response for ${timeoutMs}ms; reconciling through ordered replay.`);
+    throw error;
+  } finally {
+    globalThis.clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+};
+
+export const fetchSseWithDeadline = (url: string, init: RequestInit, signal?: AbortSignal, timeoutMs = sseConnectDeadlineMs) => (
+  fetchWithDeadline(url, init, signal, timeoutMs, 'SSE connection')
+);
 
 export const readSseChunkWithDeadline = async (
   reader: Pick<ReadableStreamDefaultReader<Uint8Array>, 'read' | 'cancel'>,
@@ -181,10 +215,9 @@ async function* streamRunEventsFromSse(
 ): AsyncIterable<ClientRunEvent> {
   let response: Response | undefined;
   for (const variant of ['colon', 'slash'] as const) {
-    response = await fetch(eventStreamUrl(apiBaseUrl, runId, afterSequence, variant), {
+    response = await fetchSseWithDeadline(eventStreamUrl(apiBaseUrl, runId, afterSequence, variant), {
       headers: authHeaders(authToken, 'text/event-stream'),
-      signal,
-    });
+    }, signal);
     if (response.ok) break;
     if (response.status !== 404 && response.status !== 405) {
       throw new Error(`Run event stream failed: ${response.status} ${await response.text().catch(() => '')}`);
@@ -262,14 +295,22 @@ async function* replayRunEvents(
   authToken: string,
   runId: string,
   afterSequence: number,
+  coordinator: RunEventReplayCoordinator,
+  priority: RunEventReplayPriority,
   signal?: AbortSignal,
 ): AsyncIterable<ClientRunEvent> {
-  const response = await fetch(eventsReplayUrl(apiBaseUrl, runId, afterSequence), {
-    headers: authHeaders(authToken, 'application/json'),
-    signal,
-  });
-  if (!response.ok) throw new Error(`Run event replay failed: ${response.status} ${await response.text().catch(() => '')}`);
-  const payload = await response.json();
+  const release = await coordinator.acquire(priority, signal);
+  if (!release) return;
+  let payload: unknown;
+  try {
+    const response = await fetchWithDeadline(eventsReplayUrl(apiBaseUrl, runId, afterSequence), {
+      headers: authHeaders(authToken, 'application/json'),
+    }, signal, runEventReplayDeadlineMs, 'Run event replay');
+    if (!response.ok) throw new Error(`Run event replay failed: ${response.status} ${await response.text().catch(() => '')}`);
+    payload = await response.json();
+  } finally {
+    release();
+  }
   const record = isRecord(payload) ? payload : undefined;
   const events = Array.isArray(record?.events) ? record.events : Array.isArray(payload) ? payload : [];
   for (const event of events) {
@@ -282,19 +323,23 @@ async function* streamRunViaSdk(
   authToken: string,
   runId: string,
   eventPreference: RuntimeEventPreference,
+  replayCoordinator: RunEventReplayCoordinator,
   options?: {
     readonly afterSequence?: number;
     readonly signal?: AbortSignal;
     readonly onTransportStatus?: (status: RuntimeRunEventTransportStatus) => void;
     readonly eventPreference?: RuntimeEventPreference;
     readonly pollingIntervalMs?: number;
+    readonly replayPriority?: RunEventReplayPriority;
   },
 ): AsyncIterable<ClientRunEvent> {
   let lastSequence = options?.afterSequence ?? 0;
   let sawTerminal = false;
+  let initialReplayFailed = false;
   let consecutiveFailures = 0;
   let deliveredSinceYield = 0;
   const isAborted = () => options?.signal?.aborted === true;
+  const replayPriority = options?.replayPriority ?? 'foreground';
   const yieldEvent = async () => {
     deliveredSinceYield += 1;
     if (deliveredSinceYield < rendererDeliveryBatchSize) return;
@@ -316,7 +361,7 @@ async function* streamRunViaSdk(
     let replayed = 0;
     do {
       replayed = 0;
-      for await (const event of replayRunEvents(apiBaseUrl, authToken, runId, lastSequence, options?.signal)) {
+      for await (const event of replayRunEvents(apiBaseUrl, authToken, runId, lastSequence, replayCoordinator, replayPriority, options?.signal)) {
         const sequence = eventSequence(event);
         if (sequence !== undefined && sequence <= lastSequence) continue;
         if (sequence !== undefined) lastSequence = sequence;
@@ -328,13 +373,14 @@ async function* streamRunViaSdk(
     } while (!sawTerminal && replayed >= 500 && !isAborted());
   } catch (error) {
     if (isAborted()) return;
+    initialReplayFailed = true;
     console.debug('Initial Waggle run event replay stopped.', error);
   }
 
   if (sawTerminal || isAborted()) return;
 
   const effectiveEventPreference = options?.eventPreference ?? eventPreference;
-  if (effectiveEventPreference === 'auto') {
+  if (effectiveEventPreference === 'auto' && !initialReplayFailed) {
     report('connecting', 'Connecting to the live SSE event stream.');
     try {
       for await (const event of streamRunEventsFromSse(apiBaseUrl, authToken, runId, lastSequence, options?.signal, () => report('sse', 'Receiving live updates over SSE.'))) {
@@ -355,13 +401,15 @@ async function* streamRunViaSdk(
     if (!sawTerminal && !isAborted()) {
       report('polling', 'SSE ended before the run completed. Continuing with ordered event replay.');
     }
+  } else if (initialReplayFailed) {
+    report('polling', 'Initial history restore was unavailable. Continuing with ordered event replay.');
   } else {
     report('polling', 'Polling-only live updates are active.');
   }
   while (!isAborted() && !sawTerminal) {
     try {
       let received = 0;
-      for await (const event of replayRunEvents(apiBaseUrl, authToken, runId, lastSequence, options?.signal)) {
+      for await (const event of replayRunEvents(apiBaseUrl, authToken, runId, lastSequence, replayCoordinator, replayPriority, options?.signal)) {
         const sequence = eventSequence(event);
         if (sequence !== undefined && sequence <= lastSequence) continue;
         if (sequence !== undefined) lastSequence = sequence;
@@ -386,14 +434,15 @@ async function* streamRunViaSdk(
 }
 
 export const createRuntimeClient = (apiBaseUrl: string, authToken = defaultAuthToken, eventPreference = readEventPreference()): WaggleDesktopRuntimeClient => {
+  const replayCoordinator = new RunEventReplayCoordinator();
   const client = createWaggleInteractiveClient({
     apiBaseUrl,
     auth: authToken ? { type: 'bearer', token: authToken } : { type: 'none' },
     stream: { preferred: eventPreference === 'polling' ? 'polling' : 'sse', pollingIntervalMs: 750 },
   });
 
-  const stream = (runId: string, options?: { readonly afterSequence?: number; readonly signal?: AbortSignal; readonly onTransportStatus?: (status: RuntimeRunEventTransportStatus) => void; readonly eventPreference?: RuntimeEventPreference; readonly pollingIntervalMs?: number }) =>
-    streamRunViaSdk(apiBaseUrl, authToken, runId, eventPreference, options);
+  const stream = (runId: string, options?: { readonly afterSequence?: number; readonly signal?: AbortSignal; readonly onTransportStatus?: (status: RuntimeRunEventTransportStatus) => void; readonly eventPreference?: RuntimeEventPreference; readonly pollingIntervalMs?: number; readonly replayPriority?: RunEventReplayPriority }) =>
+    streamRunViaSdk(apiBaseUrl, authToken, runId, eventPreference, replayCoordinator, options);
   return {
     ...client,
     streamRun: (runId, options) => stream(runId, options),

@@ -107,6 +107,21 @@ export const verifyRunWatchRegistry = async () => {
   assert.equal(recoveredPreference, 'polling', 'cold-start recovery must not reserve one persistent SSE connection per snapshot item');
   assert.equal(recoveredPollingInterval, 5_000, 'snapshot polling must remain low frequency at the 24-task device bound');
 
+  let sseFallbackPollingInterval: number | undefined;
+  const sseFallbackRegistry = new BackgroundRunWatchRegistry({
+    stream: async function* (sseRunId, options) {
+      sseFallbackPollingInterval = options.pollingIntervalMs;
+      yield event(sseRunId, 1, 'run.succeeded');
+    },
+    lastSequence: () => 0,
+    onCursor: () => undefined,
+    onTransport: () => undefined,
+    onSessionUpdate: () => undefined,
+  });
+  sseFallbackRegistry.reconcile([{ runId: 'run-sse-fallback', sessionId: 'session-sse-fallback' }]);
+  await waitFor(() => sseFallbackRegistry.watchedRunIds().length === 0);
+  assert.equal(sseFallbackPollingInterval, 5_000, 'a background SSE reader must retain low-frequency polling after a disconnect storm');
+
   const highFrequencyCursorUpdates: number[] = [];
   const highFrequencySessionUpdates: string[] = [];
   const highFrequencyRegistry = new BackgroundRunWatchRegistry({

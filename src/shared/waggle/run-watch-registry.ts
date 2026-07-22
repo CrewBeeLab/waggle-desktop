@@ -2,6 +2,7 @@ import { reduceRunViewState, type ClientRunEvent, type RunViewState } from '@cre
 import type { ActiveTaskStatus } from '@crewbeelab/waggle-sdk/contracts';
 import type { RuntimeRunEventTransportStatus, RuntimeSession } from '@/shared/waggle/runtime-models';
 import type { BackgroundRunWatchTarget } from '@/shared/waggle/run-watch-allocation';
+import type { RunEventReplayPriority } from '@/shared/waggle/run-event-replay-coordinator';
 
 export interface BackgroundRunWatchOptions {
   afterSequence?: number;
@@ -9,6 +10,7 @@ export interface BackgroundRunWatchOptions {
   onTransportStatus: (status: RuntimeRunEventTransportStatus) => void;
   eventPreference?: 'auto' | 'polling';
   pollingIntervalMs?: number;
+  replayPriority?: RunEventReplayPriority;
 }
 
 export type BackgroundRunStream = (
@@ -165,7 +167,9 @@ export class BackgroundRunWatchRegistry {
       for await (const event of this.options.stream(runId, {
         afterSequence: state.lastSequence,
         signal: watcher.controller.signal,
-        ...(watcher.target.pollingOnly ? { eventPreference: 'polling', pollingIntervalMs: 5_000 } : {}),
+        replayPriority: 'background',
+        pollingIntervalMs: 5_000,
+        ...(watcher.target.pollingOnly ? { eventPreference: 'polling' } : {}),
         onTransportStatus: (status) => {
           if (!watcher.controller.signal.aborted) this.options.onTransport(runId, status);
         },

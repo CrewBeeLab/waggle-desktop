@@ -8,6 +8,7 @@ import type {
   ModelProviderKind,
 } from '@crewbeelab/waggle-sdk/contracts';
 import type { RuntimeProjectLocation } from '@/shared/waggle/project-location';
+import type { RunEventReplayPriority } from '@/shared/waggle/run-event-replay-coordinator';
 
 export type ConnectionMode = 'live' | 'fixture' | 'offline';
 export type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'degraded' | 'disconnected';
@@ -32,6 +33,7 @@ export interface WaggleDesktopRuntimeClient extends WaggleInteractiveClient {
     readonly onTransportStatus?: (status: RuntimeRunEventTransportStatus) => void;
     readonly eventPreference?: RuntimeEventPreference;
     readonly pollingIntervalMs?: number;
+    readonly replayPriority?: RunEventReplayPriority;
   }) => AsyncIterable<ClientRunEvent>;
 }
 

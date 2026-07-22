@@ -32,6 +32,8 @@ const recoveredRunIds = ['run_harness_recovered_a', 'run_harness_recovered_b', '
 const recoveredSessionIds = ['desktop_session_harness_recovered_a', 'desktop_session_harness_recovered_b', 'desktop_session_harness_recovered_c'];
 const recoveredEventSequences = [41, 57, 73];
 const soakEventIntervalsMs = [250, 500, 1_000, 2_000, 4_000];
+const soakOutageStartMs = Math.min(30_000, Math.max(10_000, Math.floor(soakDurationMs / 10)));
+const soakOutageDurationMs = 8_000;
 const retryableTask = 'Retry the exact harness task after a temporary timeout';
 const outputLimitTask = 'Produce a long report that exceeded the configured output budget';
 const staleModelTask = 'Keep this task while the server model changes';
@@ -87,6 +89,12 @@ const state = {
   backgroundCompletionDelayMs: 700,
   soakRuns: new Map(),
   soakEventRequests: [],
+  soakStartedAt: 0,
+  soakReplayActive: 0,
+  soakReplayMaxActive: 0,
+  soakOutageFailures: 0,
+  soakOutageStreamDisconnects: 0,
+  soakRecoveredRunIndexes: new Set(),
   crossProjectRunCompleted: false,
   crossProjectEventRequests: [],
   crossProjectGetRequests: 0,
@@ -264,6 +272,12 @@ const soakSessionView = (index) => {
 
 const initializeSoakRuns = () => {
   state.soakRuns.clear();
+  state.soakStartedAt = Date.now();
+  state.soakReplayActive = 0;
+  state.soakReplayMaxActive = 0;
+  state.soakOutageFailures = 0;
+  state.soakOutageStreamDisconnects = 0;
+  state.soakRecoveredRunIndexes.clear();
   for (let index = 0; index < soakRunCount; index += 1) {
     const runIdValue = soakRunId(index);
     const sessionIdValue = soakSessionId(index);
@@ -272,7 +286,7 @@ const initializeSoakRuns = () => {
       runId: runIdValue,
       sessionId: sessionIdValue,
       intervalMs: soakEventIntervalsMs[index % soakEventIntervalsMs.length],
-      startedAt: Date.now(),
+      startedAt: state.soakStartedAt,
       completed: false,
       completedAt: undefined,
       events: [{
@@ -287,6 +301,16 @@ const initializeSoakRuns = () => {
       }],
     });
   }
+};
+
+const soakOutageWindow = () => ({
+  startsAt: state.soakStartedAt + soakOutageStartMs,
+  endsAt: state.soakStartedAt + soakOutageStartMs + soakOutageDurationMs,
+});
+
+const isSoakOutageActive = (time = Date.now()) => {
+  const window = soakOutageWindow();
+  return time >= window.startsAt && time < window.endsAt;
 };
 
 const completeSoakRun = (run) => {
@@ -1233,9 +1257,23 @@ function createMockControlPlane() {
         const soakRun = state.soakRuns.get(soakEventRoute[1]);
         if (!soakRun) return json(response, 404, { error: 'run_not_found' });
         const isStream = Boolean(soakEventRoute[2] || soakEventRoute[3]);
-        state.soakEventRequests.push({ runIndex: soakRun.index, kind: isStream ? 'stream' : 'replay' });
         let afterSequence = Number(url.searchParams.get('afterSequence') ?? url.searchParams.get('fromSequence') ?? 0);
-        if (!isStream) return json(response, 200, { events: materializeSoakEvents(soakRun).filter((event) => event.sequence > afterSequence) });
+        state.soakEventRequests.push({ runIndex: soakRun.index, kind: isStream ? 'stream' : 'replay', afterSequence });
+        if (!isStream) {
+          state.soakReplayActive += 1;
+          state.soakReplayMaxActive = Math.max(state.soakReplayMaxActive, state.soakReplayActive);
+          try {
+            await new Promise((resolve) => setTimeout(resolve, 125));
+            if (isSoakOutageActive()) {
+              state.soakOutageFailures += 1;
+              return json(response, 503, { error: 'harness_soak_control_plane_unavailable' });
+            }
+            if (Date.now() >= soakOutageWindow().endsAt && state.soakOutageFailures > 0) state.soakRecoveredRunIndexes.add(soakRun.index);
+            return json(response, 200, { events: materializeSoakEvents(soakRun).filter((event) => event.sequence > afterSequence) });
+          } finally {
+            state.soakReplayActive -= 1;
+          }
+        }
 
         response.writeHead(200, {
           'access-control-allow-origin': '*',
@@ -1248,6 +1286,11 @@ function createMockControlPlane() {
         while (!closed && Date.now() - soakRun.startedAt < soakDurationMs) {
           await new Promise((resolve) => setTimeout(resolve, soakRun.intervalMs));
           if (closed || Date.now() - soakRun.startedAt >= soakDurationMs) break;
+          if (isSoakOutageActive()) {
+            state.soakOutageStreamDisconnects += 1;
+            response.end();
+            return;
+          }
           const pending = materializeSoakEvents(soakRun).filter((event) => event.sequence > afterSequence);
           for (const progress of pending) {
             response.write(`id: ${progress.sequence}\n`);
@@ -1703,7 +1746,11 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     await call(`await h.waitText('Review @${changedPath} and identify the key entry points', 12000); if (!location.href.includes('runId=')) throw new Error('Run route did not include runId: ' + location.href); return true;`);
   });
   await runUserFlowStep(['FE-CHAT-01', 'FE-CHAT-05', 'FE-CHAT-09', 'FE-APP-01', 'FE-SES-07'], 'Recover an interrupted SSE stream through ordered polling', async () => {
-    await call(`const transientText = h.textOf(); if (transientText.includes('harness_transient_event_replay_failure')) throw new Error('An initial replay failure produced a high-noise error banner'); const transportDeadline = Date.now() + 20000; let liveUpdateStatus; while (Date.now() < transportDeadline) { liveUpdateStatus = document.querySelector('[data-live-update-status]'); if (liveUpdateStatus?.dataset.liveUpdateStatus === 'Using backup updates') break; await new Promise((resolve) => setTimeout(resolve, 80)); } if (liveUpdateStatus?.dataset.liveUpdateStatus !== 'Using backup updates') throw new Error('Fallback transport status did not converge: ' + JSON.stringify(liveUpdateStatus?.dataset)); if (liveUpdateStatus?.dataset.liveUpdateTechnicalStatus !== 'Polling fallback') throw new Error('Fallback transport truth was not preserved for Developer Mode: ' + JSON.stringify(liveUpdateStatus?.dataset)); if (document.querySelector('[data-run-live-update-status]')) throw new Error('Normal mode duplicated live-update transport state in both Run Header and Status Bar'); window.__waggleHarnessOriginalRaf = window.requestAnimationFrame; window.requestAnimationFrame = () => 424242; await h.waitText('I will inspect the project and use the governed workspace tools', 20000); await h.waitText('Approve file modification', 20000); if (document.querySelector('[data-run-visible-update-freshness]')) throw new Error('Approval pause was incorrectly labeled Still running'); const originalRaf = window.__waggleHarnessOriginalRaf; if (typeof originalRaf !== 'function') throw new Error('Harness rAF pause was not installed'); window.requestAnimationFrame = originalRaf; delete window.__waggleHarnessOriginalRaf; await h.waitText('Review diff', 20000); await h.waitText('${changedPath}', 20000); await h.waitText('+95 more files', 12000); const deadline = Date.now() + 12000; let selectedSession; while (Date.now() < deadline) { selectedSession = document.querySelector('[aria-current="page"]'); if (selectedSession?.textContent?.includes('1 action required')) return true; await new Promise((resolve) => setTimeout(resolve, 100)); } throw new Error('Sidebar Session status did not follow the latest Run approval state: ' + selectedSession?.textContent);`);
+    try {
+      await call(`const transientText = h.textOf(); if (transientText.includes('harness_transient_event_replay_failure')) throw new Error('An initial replay failure produced a high-noise error banner'); const transportDeadline = Date.now() + 20000; let liveUpdateStatus; while (Date.now() < transportDeadline) { liveUpdateStatus = document.querySelector('[data-live-update-status]'); if (liveUpdateStatus?.dataset.liveUpdateStatus === 'Using backup updates') break; await new Promise((resolve) => setTimeout(resolve, 80)); } if (liveUpdateStatus?.dataset.liveUpdateStatus !== 'Using backup updates') throw new Error('Fallback transport status did not converge: ' + JSON.stringify(liveUpdateStatus?.dataset)); if (liveUpdateStatus?.dataset.liveUpdateTechnicalStatus !== 'Polling fallback') throw new Error('Fallback transport truth was not preserved for Developer Mode: ' + JSON.stringify(liveUpdateStatus?.dataset)); if (document.querySelector('[data-run-live-update-status]')) throw new Error('Normal mode duplicated live-update transport state in both Run Header and Status Bar'); window.__waggleHarnessOriginalRaf = window.requestAnimationFrame; window.requestAnimationFrame = () => 424242; await h.waitText('I will inspect the project and use the governed workspace tools', 20000); await h.waitText('Approve file modification', 20000); if (document.querySelector('[data-run-visible-update-freshness]')) throw new Error('Approval pause was incorrectly labeled Still running'); const originalRaf = window.__waggleHarnessOriginalRaf; if (typeof originalRaf !== 'function') throw new Error('Harness rAF pause was not installed'); window.requestAnimationFrame = originalRaf; delete window.__waggleHarnessOriginalRaf; await h.waitText('Review diff', 20000); await h.waitText('${changedPath}', 20000); await h.waitText('+95 more files', 12000); const deadline = Date.now() + 12000; let selectedSession; while (Date.now() < deadline) { selectedSession = document.querySelector('[aria-current="page"]'); if (selectedSession?.textContent?.includes('1 action required')) return true; await new Promise((resolve) => setTimeout(resolve, 100)); } throw new Error('Sidebar Session status did not follow the latest Run approval state: ' + selectedSession?.textContent);`);
+    } catch (error) {
+      throw new Error(`${error instanceof Error ? error.message : String(error)}; eventRequests=${JSON.stringify(state.eventRequests)}; replayAttempts=${state.eventReplayAttempts}`);
+    }
     await call(`const text = h.textOf(); const phrase = 'I will inspect the project and use the governed workspace tools'; const count = text.split(phrase).length - 1; if (count !== 1) throw new Error('Assistant streaming text repeated full partial content: ' + count + ' -- ' + text.slice(0, 2000)); return true;`);
     await call(`for (let i = 0; i < 12; i += 1) { const text = h.textOf(); if (text.includes('Composing')) throw new Error('Synthetic Composing bubble appeared in conversation: ' + text.slice(0, 2000)); const thinkingIndex = text.indexOf('Thinking'); const answerIndex = text.indexOf('I will inspect the project'); if (thinkingIndex >= 0 && answerIndex >= 0 && thinkingIndex > answerIndex) throw new Error('Thinking appeared after assistant answer: ' + text.slice(0, 2000)); await new Promise((resolve) => setTimeout(resolve, 100)); } return true;`);
   });
@@ -3511,8 +3558,11 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
 }
 
 const soakBudgets = {
-  workingSetMb: 540,
-  workingSetP95Mb: 535,
+  // Windows aggregate working set double-counts shared Chromium pages and is
+  // intentionally wider than the cold/restore gate. Private bytes, Renderer
+  // heap, peak growth, and retained growth remain the primary soak leak gates.
+  workingSetMb: 570,
+  workingSetP95Mb: 565,
   privateMemoryMb: 250,
   rendererJsHeapMb: 64,
   workingSetGrowthMb: 48,
@@ -3524,6 +3574,7 @@ const soakBudgets = {
   cdpP95Ms: 750,
   requestsPerRun: Math.max(16, Math.ceil(soakDurationMs / 5_000) + 6),
   sseRunCount: 2,
+  maxConcurrentReplays: 2,
 };
 
 const percentileMetric = (values, fraction) => {
@@ -3568,6 +3619,10 @@ async function writeLongRunningWatcherSoakReport({ baseline, samples, responsive
   if (cdpP95Ms > soakBudgets.cdpP95Ms) failures.push(`cdpP95Ms=${cdpP95Ms}`);
   if (requestCounts.some((count) => count > soakBudgets.requestsPerRun)) failures.push(`requestsPerRun=${Math.max(...requestCounts)}`);
   if (streamCounts.filter((count) => count > 0).length > soakBudgets.sseRunCount) failures.push(`sseRunCount=${streamCounts.filter((count) => count > 0).length}`);
+  if (state.soakReplayMaxActive > soakBudgets.maxConcurrentReplays) failures.push(`maxConcurrentReplays=${state.soakReplayMaxActive}`);
+  if (state.soakOutageFailures < soakRunCount - soakBudgets.sseRunCount) failures.push(`outageFailures=${state.soakOutageFailures}`);
+  if (state.soakOutageStreamDisconnects !== soakBudgets.sseRunCount) failures.push(`outageStreamDisconnects=${state.soakOutageStreamDisconnects}`);
+  if (state.soakRecoveredRunIndexes.size !== soakRunCount) failures.push(`recoveredRunCount=${state.soakRecoveredRunIndexes.size}`);
   if (progressCounts.some((count, index) => count < Math.floor(expectedProgress[index] * 0.7))) failures.push('publicProgressDelivery<70%');
   if ([...state.soakRuns.values()].some((run) => !run.completed)) failures.push('terminalRunsIncomplete');
   const report = {
@@ -3590,6 +3645,14 @@ async function writeLongRunningWatcherSoakReport({ baseline, samples, responsive
     rendererVisibility: { hiddenSampleCount, totalSamples: responsivenessMs.length },
     eventDelivery: { progressCounts, expectedProgress },
     requestFanout: { requestCounts, streamCounts, maxPerRun: Math.max(...requestCounts) },
+    reconnectStorm: {
+      outageStartMs: soakOutageStartMs,
+      outageDurationMs: soakOutageDurationMs,
+      failedReplayCount: state.soakOutageFailures,
+      disconnectedStreamCount: state.soakOutageStreamDisconnects,
+      maxConcurrentReplays: state.soakReplayMaxActive,
+      recoveredRunCount: state.soakRecoveredRunIndexes.size,
+    },
     terminalRunCount: [...state.soakRuns.values()].filter((run) => run.completed).length,
     passed: failures.length === 0,
   };
@@ -3601,7 +3664,7 @@ async function writeLongRunningWatcherSoakReport({ baseline, samples, responsive
   await mkdir(reportDir, { recursive: true });
   await writeFile(path.join(reportDir, 'latest.json'), `${JSON.stringify(report, null, 2)}\n`);
   if (failures.length > 0) throw new Error(`Long-running watcher soak budget exceeded: ${failures.join(', ')}`);
-  console.log(`[harness:long-running-soak] ${JSON.stringify({ durationMs: soakDurationMs, runCount: soakRunCount, maxima, workingSetP95Mb, growth, finalGrowth, cdpP95Ms, maxRequestsPerRun: Math.max(...requestCounts) })}`);
+  console.log(`[harness:long-running-soak] ${JSON.stringify({ durationMs: soakDurationMs, runCount: soakRunCount, maxima, workingSetP95Mb, growth, finalGrowth, cdpP95Ms, maxRequestsPerRun: Math.max(...requestCounts), reconnectStorm: report.reconnectStorm })}`);
 }
 
 async function runLongRunningWatcherSoak({ call, cdp, electronPid }) {
