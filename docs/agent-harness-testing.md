@@ -352,6 +352,19 @@ The Windows release budgets are: CDP ready within 1 s, cold interactive within 2
 
 Use `WAGGLE_DESKTOP_PERF_SAMPLES` to change repetition, `WAGGLE_CONTROL_PLANE_URL` for a different server, and `WAGGLE_DESKTOP_PERF_COLLECT_ONLY=1` only when establishing a new documented hardware baseline. The performance gate stays outside ordinary `npm run ci` because it requires Windows Electron and a live service.
 
+### 6.1 Higher-cardinality watcher soak
+
+Use the optional production Electron soak after changing background Run ownership, ordered replay, Session projection, notification delivery, or long-running resource behavior:
+
+```powershell
+npm run test:desktop:soak:quick
+npm run test:desktop:soak
+```
+
+The quick gate holds eight independent Session/Run readers for two minutes; the standard gate holds them for ten. Public `run.progress` events arrive at five different rates. The foreground Session must remain selected and interactive, every background Session must converge through its own public terminal event, per-Run replay/stream fanout stays bounded, and the Electron process tree/Renderer heap remain within absolute and retained-growth budgets. Because the soak starts after the full Harness has loaded Settings, Markdown, Diff, Artifact, Developer, and other lazy chunks, its fully exercised Workbench budget is ≤540 MB maximum and ≤535 MB p95 working set, ≤250 MB private memory, and ≤64 MB Renderer heap. Peak growth is ≤48/48/8 MB and final retained growth is ≤24/24/4 MB respectively. The separate startup/restore gate keeps the stricter ≤525 MB working-set budget for its lighter product state. To run a scheduled multi-hour gate, invoke `node scripts/desktop-harness-smoke.mjs --soak-ms=<duration>` through npm so the Harness can build the production target first.
+
+Only two prioritized background readers may reserve SSE; approval and visited tasks win that budget, while overflow and Snapshot recovery use five-second ordered polling. With the separate foreground reader, this leaves connection-pool and native-buffer capacity for ordinary Control Plane requests without creating a second Run authority. Background consumption keeps an exact reducer-local cursor, but only publishes the first cursor, 32-Event checkpoints, terminal, and stop to global state. Unchanged Session activity reaches React at most every 15 seconds; status, approval, and terminal changes remain immediate. The report at `.local/desktop-long-running-soak-artifacts/latest.json` is scanned for known identifiers, task text, paths, and the Harness token before writing. Active/complete screenshots remain separate visual evidence and must be inspected after the run.
+
 ## 7. Which layer should I run?
 
 | Change | Minimum useful checks |

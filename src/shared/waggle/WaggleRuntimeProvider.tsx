@@ -1,21 +1,22 @@
 import { type ReactNode, useEffect, useRef } from 'react';
 import { useUIStore, type TaskAttentionKind } from '@/app/state/ui-store';
-import type { BackgroundRunWatchRegistry, BackgroundRunWatchTarget } from '@/shared/waggle/run-watch-registry';
+import { allocateBackgroundRunWatchTargets } from '@/shared/waggle/run-watch-allocation';
+import type { BackgroundRunWatchRegistry } from '@/shared/waggle/run-watch-registry';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
-const backgroundTargets = (): BackgroundRunWatchTarget[] => {
+const backgroundTargets = () => {
   const selection = useUIStore.getState();
   const runtime = useWaggleRuntimeStore.getState();
   const sessions = [...runtime.sessions, ...runtime.backgroundSessions];
-  const byRunId = new Map(sessions.flatMap((session) => (
-    session.runId
-    && session.id !== selection.selectedSessionId
-    && session.runId !== selection.selectedRunId
-    && (session.status === 'running' || session.status === 'waiting_approval')
-      ? [[session.runId, { runId: session.runId, sessionId: session.id, pollingOnly: session.backgroundSource === 'snapshot' }] as const]
-      : []
-  )));
-  return [...byRunId.values()];
+  return allocateBackgroundRunWatchTargets(sessions.flatMap((session) => session.runId ? [{
+    runId: session.runId,
+    sessionId: session.id,
+    status: session.status,
+    backgroundSource: session.backgroundSource,
+  }] : []), {
+    sessionId: selection.selectedSessionId,
+    runId: selection.selectedRunId,
+  });
 };
 
 const terminalAttentionKind = (status: string): TaskAttentionKind | undefined => {

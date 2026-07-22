@@ -44,6 +44,8 @@
     "test:frontend:matrix": "tsx scripts/tests/frontend-feature-matrix.ts",
     "test:frontend:user-flows": "node scripts/desktop-harness-smoke.mjs",
     "test:desktop:harness": "node scripts/desktop-harness-smoke.mjs",
+    "test:desktop:soak:quick": "node scripts/desktop-harness-smoke.mjs --soak-ms=120000",
+    "test:desktop:soak": "node scripts/desktop-harness-smoke.mjs --soak-ms=600000",
     "test:desktop:performance": "node scripts/tests/desktop-performance.mjs",
     "test:desktop:attention-recovery": "npm run build && node scripts/tests/desktop-attention-recovery.mjs",
     "test:desktop:live-attention-recovery": "npm run build && node scripts/tests/desktop-live-attention-recovery.mjs",

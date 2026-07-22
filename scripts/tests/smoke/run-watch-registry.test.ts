@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { ClientRunEvent } from '@crewbeelab/waggle-sdk/interactive';
-import { BackgroundRunWatchRegistry } from '../../../src/shared/waggle/run-watch-registry.ts';
+import { allocateBackgroundRunWatchTargets, backgroundSseWatcherBudget } from '../../../src/shared/waggle/run-watch-allocation.ts';
+import { backgroundCursorCheckpointSize, BackgroundRunWatchRegistry } from '../../../src/shared/waggle/run-watch-registry.ts';
 import type { RuntimeRunEventTransportStatus } from '../../../src/shared/waggle/runtime-models.ts';
 
 const event = (runId: string, sequence: number, type: string): ClientRunEvent => ({
@@ -29,6 +30,24 @@ const waitFor = async (condition: () => boolean) => {
 };
 
 export const verifyRunWatchRegistry = async () => {
+  const allocatedTargets = allocateBackgroundRunWatchTargets([
+    { runId: 'run-selected', sessionId: 'session-selected', status: 'running' },
+    { runId: 'run-ordinary-c', sessionId: 'session-ordinary-c', status: 'running' },
+    { runId: 'run-visited', sessionId: 'session-visited', status: 'running', backgroundSource: 'visited' },
+    { runId: 'run-approval', sessionId: 'session-approval', status: 'waiting_approval' },
+    { runId: 'run-ordinary-a', sessionId: 'session-ordinary-a', status: 'running' },
+    { runId: 'run-ordinary-b', sessionId: 'session-ordinary-b', status: 'running' },
+    { runId: 'run-ordinary-d', sessionId: 'session-ordinary-d', status: 'running' },
+    { runId: 'run-snapshot', sessionId: 'session-snapshot', status: 'running', backgroundSource: 'snapshot' },
+    { runId: 'run-terminal', sessionId: 'session-terminal', status: 'done' },
+  ], { sessionId: 'session-selected', runId: 'run-selected' });
+  assert.equal(allocatedTargets.filter((target) => !target.pollingOnly).length, backgroundSseWatcherBudget, 'background SSE use must remain below the browser connection-pool budget');
+  assert.equal(allocatedTargets.find((target) => target.runId === 'run-approval')?.pollingOnly, false, 'approval waits must receive the highest live-update priority');
+  assert.equal(allocatedTargets.find((target) => target.runId === 'run-visited')?.pollingOnly, false, 'visited tasks must retain live-update priority');
+  assert.equal(allocatedTargets.find((target) => target.runId === 'run-snapshot')?.pollingOnly, true, 'snapshot recovery must remain low-frequency polling');
+  assert.equal(allocatedTargets.some((target) => target.runId === 'run-selected'), false, 'the foreground Run owns its separate reader');
+  assert.equal(allocatedTargets.some((target) => target.runId === 'run-terminal'), false, 'terminal Runs must not retain watchers');
+
   const runARelease = deferred();
   const runBRelease = deferred();
   const transports = new Map<string, RuntimeRunEventTransportStatus>();
@@ -87,6 +106,25 @@ export const verifyRunWatchRegistry = async () => {
   await waitFor(() => recoveredRegistry.watchedRunIds().length === 0);
   assert.equal(recoveredPreference, 'polling', 'cold-start recovery must not reserve one persistent SSE connection per snapshot item');
   assert.equal(recoveredPollingInterval, 5_000, 'snapshot polling must remain low frequency at the 24-task device bound');
+
+  const highFrequencyCursorUpdates: number[] = [];
+  const highFrequencySessionUpdates: string[] = [];
+  const highFrequencyRegistry = new BackgroundRunWatchRegistry({
+    stream: async function* (highFrequencyRunId) {
+      yield event(highFrequencyRunId, 1, 'run.started');
+      for (let sequence = 2; sequence <= 100; sequence += 1) yield event(highFrequencyRunId, sequence, 'run.progress');
+      yield event(highFrequencyRunId, 101, 'run.succeeded');
+    },
+    lastSequence: () => 0,
+    onCursor: (_runId, sequence) => highFrequencyCursorUpdates.push(sequence),
+    onTransport: () => undefined,
+    onSessionUpdate: (_sessionId, update) => highFrequencySessionUpdates.push(update.status),
+  });
+  highFrequencyRegistry.reconcile([{ runId: 'run-high-frequency', sessionId: 'session-high-frequency' }]);
+  await waitFor(() => highFrequencyRegistry.watchedRunIds().length === 0);
+  assert.equal(highFrequencyCursorUpdates.at(-1), 101, 'terminal consumption must force the exact final cursor checkpoint');
+  assert.ok(highFrequencyCursorUpdates.length <= Math.ceil(101 / backgroundCursorCheckpointSize) + 1, 'high-frequency progress must not publish one global store cursor update per Event');
+  assert.deepEqual(highFrequencySessionUpdates, ['running', 'done'], 'unchanged high-frequency progress must not repeatedly rerender the Session surface');
 
   const churnCycles = 50;
   const cursorByRun = new Map<string, number>();

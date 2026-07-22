@@ -11,6 +11,9 @@ import { captureScreenshotWithRetry } from '../.codex/skills/frontend-ui-interac
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const configuredMockPort = process.env.WAGGLE_DESKTOP_HARNESS_PORT ? Number(process.env.WAGGLE_DESKTOP_HARNESS_PORT) : 0;
 const debugPort = Number(process.env.WAGGLE_DESKTOP_DEBUG_PORT ?? 19223);
+const soakArgument = process.argv.find((argument) => argument.startsWith('--soak-ms='));
+const soakDurationMs = Math.max(0, Number(soakArgument?.slice('--soak-ms='.length) ?? process.env.WAGGLE_DESKTOP_HARNESS_SOAK_MS ?? 0));
+const soakRunCount = Math.min(16, Math.max(2, Number(process.env.WAGGLE_DESKTOP_HARNESS_SOAK_RUNS ?? 8)));
 let baseUrl = 'http://127.0.0.1:0';
 
 const now = () => new Date().toISOString();
@@ -28,6 +31,7 @@ const crossProjectRunId = 'run_harness_cross';
 const recoveredRunIds = ['run_harness_recovered_a', 'run_harness_recovered_b', 'run_harness_recovered_c'];
 const recoveredSessionIds = ['desktop_session_harness_recovered_a', 'desktop_session_harness_recovered_b', 'desktop_session_harness_recovered_c'];
 const recoveredEventSequences = [41, 57, 73];
+const soakEventIntervalsMs = [250, 500, 1_000, 2_000, 4_000];
 const retryableTask = 'Retry the exact harness task after a temporary timeout';
 const outputLimitTask = 'Produce a long report that exceeded the configured output budget';
 const staleModelTask = 'Keep this task while the server model changes';
@@ -81,6 +85,8 @@ const state = {
   backgroundEventRequests: [],
   backgroundRunCompleted: false,
   backgroundCompletionDelayMs: 700,
+  soakRuns: new Map(),
+  soakEventRequests: [],
   crossProjectRunCompleted: false,
   crossProjectEventRequests: [],
   crossProjectGetRequests: 0,
@@ -239,6 +245,98 @@ const backgroundRunEvents = () => [
     payload: {},
   }] : []),
 ];
+
+const soakSessionId = (index) => `desktop_session_harness_soak_${index + 1}`;
+const soakRunId = (index) => `run_harness_soak_${index + 1}`;
+
+const soakSessionView = (index) => {
+  const run = state.soakRuns.get(soakRunId(index));
+  return {
+    ...sessionView(soakSessionId(index), `Long-running task ${index + 1}`),
+    latestRunSummary: {
+      runId: soakRunId(index),
+      status: run?.completed ? 'succeeded' : 'running',
+      pendingConfirmationCount: 0,
+      updatedAt: run?.completed ? run.completedAt : historicalRunActivityAt,
+    },
+  };
+};
+
+const initializeSoakRuns = () => {
+  state.soakRuns.clear();
+  for (let index = 0; index < soakRunCount; index += 1) {
+    const runIdValue = soakRunId(index);
+    const sessionIdValue = soakSessionId(index);
+    state.soakRuns.set(runIdValue, {
+      index,
+      runId: runIdValue,
+      sessionId: sessionIdValue,
+      intervalMs: soakEventIntervalsMs[index % soakEventIntervalsMs.length],
+      startedAt: Date.now(),
+      completed: false,
+      completedAt: undefined,
+      events: [{
+        id: `event_harness_soak_${index + 1}_started`,
+        runId: runIdValue,
+        sessionId: sessionIdValue,
+        sequence: 1,
+        type: 'run.started',
+        timestamp: now(),
+        visibility: 'product',
+        payload: {},
+      }],
+    });
+  }
+};
+
+const completeSoakRun = (run) => {
+  if (run.completed) return run.events.at(-1);
+  run.completed = true;
+  run.completedAt = now();
+  const terminal = {
+    id: `event_harness_soak_${run.index + 1}_succeeded`,
+    runId: run.runId,
+    sessionId: run.sessionId,
+    sequence: run.events.length + 1,
+    type: 'run.succeeded',
+    timestamp: run.completedAt,
+    visibility: 'product',
+    payload: {},
+  };
+  run.events.push(terminal);
+  state.sessions = state.sessions.map((session) => session.sessionId === run.sessionId ? soakSessionView(run.index) : session);
+  return terminal;
+};
+
+const appendSoakProgress = (run) => {
+  const progress = {
+    id: `event_harness_soak_${run.index + 1}_progress_${run.events.length}`,
+    runId: run.runId,
+    sessionId: run.sessionId,
+    sequence: run.events.length + 1,
+    type: 'run.progress',
+    timestamp: now(),
+    visibility: 'product',
+    payload: {
+      phase: ['preparing', 'model', 'tool', 'finalizing'][(run.events.length - 1) % 4],
+      lastProgressAt: now(),
+    },
+  };
+  run.events.push(progress);
+  return progress;
+};
+
+const materializeSoakEvents = (run) => {
+  const elapsedMs = Math.max(0, Date.now() - run.startedAt);
+  const targetProgressCount = Math.floor(Math.min(elapsedMs, Math.max(0, soakDurationMs - 1)) / run.intervalMs);
+  let progressCount = run.events.filter((event) => event.type === 'run.progress').length;
+  while (!run.completed && progressCount < targetProgressCount) {
+    appendSoakProgress(run);
+    progressCount += 1;
+  }
+  if (elapsedMs >= soakDurationMs) completeSoakRun(run);
+  return run.events;
+};
 
 const crossProjectSessionView = () => ({
   id: crossProjectSessionId,
@@ -1040,7 +1138,7 @@ function createMockControlPlane() {
       if (request.method === 'GET' && recoveredRunIds.some((candidate) => pathname === `/waggle/v1/runs/${candidate}/events`)) {
         state.recoveredEventRequests.push({ pathname, search: url.search, at: now() });
         const recoveredRunId = recoveredRunIds.find((candidate) => pathname === `/waggle/v1/runs/${candidate}/events`);
-        const afterSequence = Number(url.searchParams.get('afterSequence') ?? url.searchParams.get('fromSequence') ?? 0);
+        let afterSequence = Number(url.searchParams.get('afterSequence') ?? url.searchParams.get('fromSequence') ?? 0);
         const index = recoveredRunIds.indexOf(recoveredRunId);
         const sequence = recoveredEventSequences[index] + 1;
         const cancelled = recoveredRunId && state.recoveredRunStatuses.get(recoveredRunId) === 'cancelled';
@@ -1129,6 +1227,45 @@ function createMockControlPlane() {
           return json(response, 500, { error: 'HARNESS_CANCEL_REJECTED', message: 'Harness kept the task running.' });
         }
         return json(response, 200, { runId, status: 'cancelled' });
+      }
+      const soakEventRoute = pathname.match(/^\/waggle\/v1\/runs\/(run_harness_soak_\d+)\/events(?:(:stream)|(\/stream))?$/);
+      if (request.method === 'GET' && soakEventRoute) {
+        const soakRun = state.soakRuns.get(soakEventRoute[1]);
+        if (!soakRun) return json(response, 404, { error: 'run_not_found' });
+        const isStream = Boolean(soakEventRoute[2] || soakEventRoute[3]);
+        state.soakEventRequests.push({ runIndex: soakRun.index, kind: isStream ? 'stream' : 'replay' });
+        let afterSequence = Number(url.searchParams.get('afterSequence') ?? url.searchParams.get('fromSequence') ?? 0);
+        if (!isStream) return json(response, 200, { events: materializeSoakEvents(soakRun).filter((event) => event.sequence > afterSequence) });
+
+        response.writeHead(200, {
+          'access-control-allow-origin': '*',
+          'cache-control': 'no-cache',
+          connection: 'keep-alive',
+          'content-type': 'text/event-stream; charset=utf-8',
+        });
+        let closed = false;
+        response.once('close', () => { closed = true; });
+        while (!closed && Date.now() - soakRun.startedAt < soakDurationMs) {
+          await new Promise((resolve) => setTimeout(resolve, soakRun.intervalMs));
+          if (closed || Date.now() - soakRun.startedAt >= soakDurationMs) break;
+          const pending = materializeSoakEvents(soakRun).filter((event) => event.sequence > afterSequence);
+          for (const progress of pending) {
+            response.write(`id: ${progress.sequence}\n`);
+            response.write(`event: ${progress.type}\n`);
+            response.write(`data: ${JSON.stringify(progress)}\n\n`);
+            afterSequence = progress.sequence;
+          }
+        }
+        if (!closed) {
+          const terminal = completeSoakRun(soakRun);
+          if (terminal.sequence > afterSequence) {
+            response.write(`id: ${terminal.sequence}\n`);
+            response.write(`event: ${terminal.type}\n`);
+            response.write(`data: ${JSON.stringify(terminal)}\n\n`);
+          }
+          response.end();
+        }
+        return;
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${backgroundRunId}/events`) {
         state.backgroundEventRequests.push({ method: request.method, pathname, search: url.search, at: now() });
@@ -3366,6 +3503,188 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     const executeRequestsAfterStop = state.requestLog.filter((entry) => entry.method === 'POST' && entry.pathname.endsWith('/execute')).length;
     if (executeRequestsAfterStop !== executeRequestsBefore || state.cancelRequests !== cancelRequestsBefore + 2) throw new Error('Global Stop executed a Run or did not issue exactly one cancel per explicit attempt.');
     state.activeTaskSnapshotFlowConfirmationListRequests = state.confirmationListRequests - confirmationRequestsBefore;
+  });
+
+  if (soakDurationMs > 0) {
+    await runLongRunningWatcherSoak({ call, cdp, electronPid });
+  }
+}
+
+const soakBudgets = {
+  workingSetMb: 540,
+  workingSetP95Mb: 535,
+  privateMemoryMb: 250,
+  rendererJsHeapMb: 64,
+  workingSetGrowthMb: 48,
+  privateMemoryGrowthMb: 48,
+  rendererHeapGrowthMb: 8,
+  finalWorkingSetGrowthMb: 24,
+  finalPrivateMemoryGrowthMb: 24,
+  finalRendererHeapGrowthMb: 4,
+  cdpP95Ms: 750,
+  requestsPerRun: Math.max(16, Math.ceil(soakDurationMs / 5_000) + 6),
+  sseRunCount: 2,
+};
+
+const percentileMetric = (values, fraction) => {
+  const sorted = [...values].sort((left, right) => left - right);
+  return sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * fraction))] ?? 0;
+};
+
+async function writeLongRunningWatcherSoakReport({ baseline, samples, responsivenessMs, hiddenSampleCount }) {
+  const final = samples.at(-1) ?? baseline;
+  const maxima = {
+    workingSetMb: Math.max(baseline.workingSetMb ?? 0, ...samples.map((sample) => sample.workingSetMb ?? 0)),
+    privateMemoryMb: Math.max(baseline.privateMemoryMb ?? 0, ...samples.map((sample) => sample.privateMemoryMb ?? 0)),
+    rendererJsHeapMb: Math.max(baseline.rendererJsHeapMb ?? 0, ...samples.map((sample) => sample.rendererJsHeapMb ?? 0)),
+  };
+  const growth = {
+    workingSetMb: roundMetric(maxima.workingSetMb - (baseline.workingSetMb ?? 0)),
+    privateMemoryMb: roundMetric(maxima.privateMemoryMb - (baseline.privateMemoryMb ?? 0)),
+    rendererJsHeapMb: roundMetric(maxima.rendererJsHeapMb - (baseline.rendererJsHeapMb ?? 0)),
+  };
+  const finalGrowth = {
+    workingSetMb: roundMetric((final.workingSetMb ?? 0) - (baseline.workingSetMb ?? 0)),
+    privateMemoryMb: roundMetric((final.privateMemoryMb ?? 0) - (baseline.privateMemoryMb ?? 0)),
+    rendererJsHeapMb: roundMetric((final.rendererJsHeapMb ?? 0) - (baseline.rendererJsHeapMb ?? 0)),
+  };
+  const workingSetP95Mb = roundMetric(percentileMetric(samples.map((sample) => sample.workingSetMb ?? 0), 0.95));
+  const requestCounts = Array.from({ length: soakRunCount }, (_, runIndex) => state.soakEventRequests.filter((request) => request.runIndex === runIndex).length);
+  const streamCounts = Array.from({ length: soakRunCount }, (_, runIndex) => state.soakEventRequests.filter((request) => request.runIndex === runIndex && request.kind === 'stream').length);
+  const progressCounts = [...state.soakRuns.values()].map((run) => run.events.filter((event) => event.type === 'run.progress').length);
+  const expectedProgress = [...state.soakRuns.values()].map((run) => Math.floor(Math.max(0, soakDurationMs - 1) / run.intervalMs));
+  const cdpP95Ms = roundMetric(percentileMetric(responsivenessMs, 0.95));
+  const failures = [];
+  if (maxima.workingSetMb > soakBudgets.workingSetMb) failures.push(`workingSetMb=${maxima.workingSetMb}`);
+  if (workingSetP95Mb > soakBudgets.workingSetP95Mb) failures.push(`workingSetP95Mb=${workingSetP95Mb}`);
+  if (maxima.privateMemoryMb > soakBudgets.privateMemoryMb) failures.push(`privateMemoryMb=${maxima.privateMemoryMb}`);
+  if (maxima.rendererJsHeapMb > soakBudgets.rendererJsHeapMb) failures.push(`rendererJsHeapMb=${maxima.rendererJsHeapMb}`);
+  if (growth.workingSetMb > soakBudgets.workingSetGrowthMb) failures.push(`workingSetGrowthMb=${growth.workingSetMb}`);
+  if (growth.privateMemoryMb > soakBudgets.privateMemoryGrowthMb) failures.push(`privateMemoryGrowthMb=${growth.privateMemoryMb}`);
+  if (growth.rendererJsHeapMb > soakBudgets.rendererHeapGrowthMb) failures.push(`rendererHeapGrowthMb=${growth.rendererJsHeapMb}`);
+  if (finalGrowth.workingSetMb > soakBudgets.finalWorkingSetGrowthMb) failures.push(`finalWorkingSetGrowthMb=${finalGrowth.workingSetMb}`);
+  if (finalGrowth.privateMemoryMb > soakBudgets.finalPrivateMemoryGrowthMb) failures.push(`finalPrivateMemoryGrowthMb=${finalGrowth.privateMemoryMb}`);
+  if (finalGrowth.rendererJsHeapMb > soakBudgets.finalRendererHeapGrowthMb) failures.push(`finalRendererHeapGrowthMb=${finalGrowth.rendererJsHeapMb}`);
+  if (cdpP95Ms > soakBudgets.cdpP95Ms) failures.push(`cdpP95Ms=${cdpP95Ms}`);
+  if (requestCounts.some((count) => count > soakBudgets.requestsPerRun)) failures.push(`requestsPerRun=${Math.max(...requestCounts)}`);
+  if (streamCounts.filter((count) => count > 0).length > soakBudgets.sseRunCount) failures.push(`sseRunCount=${streamCounts.filter((count) => count > 0).length}`);
+  if (progressCounts.some((count, index) => count < Math.floor(expectedProgress[index] * 0.7))) failures.push('publicProgressDelivery<70%');
+  if ([...state.soakRuns.values()].some((run) => !run.completed)) failures.push('terminalRunsIncomplete');
+  const report = {
+    schemaVersion: 1,
+    measuredAt: new Date().toISOString(),
+    platform: process.platform,
+    architecture: process.arch,
+    durationMs: soakDurationMs,
+    runCount: soakRunCount,
+    eventIntervalsMs: soakEventIntervalsMs,
+    budgets: soakBudgets,
+    baseline,
+    samples,
+    final,
+    maxima,
+    workingSetP95Mb,
+    growth,
+    finalGrowth,
+    cdpResponsivenessMs: { p50: roundMetric(percentileMetric(responsivenessMs, 0.5)), p95: cdpP95Ms, max: roundMetric(Math.max(...responsivenessMs)) },
+    rendererVisibility: { hiddenSampleCount, totalSamples: responsivenessMs.length },
+    eventDelivery: { progressCounts, expectedProgress },
+    requestFanout: { requestCounts, streamCounts, maxPerRun: Math.max(...requestCounts) },
+    terminalRunCount: [...state.soakRuns.values()].filter((run) => run.completed).length,
+    passed: failures.length === 0,
+  };
+  const reportDir = path.join(root, '.local', 'desktop-long-running-soak-artifacts');
+  const serialized = JSON.stringify(report);
+  for (const forbidden of [projectId, sessionId, runId, changedPath, harnessBearerToken, 'Long-running task']) {
+    if (serialized.includes(forbidden)) throw new Error(`Long-running watcher soak report leaked task data: ${forbidden}`);
+  }
+  await mkdir(reportDir, { recursive: true });
+  await writeFile(path.join(reportDir, 'latest.json'), `${JSON.stringify(report, null, 2)}\n`);
+  if (failures.length > 0) throw new Error(`Long-running watcher soak budget exceeded: ${failures.join(', ')}`);
+  console.log(`[harness:long-running-soak] ${JSON.stringify({ durationMs: soakDurationMs, runCount: soakRunCount, maxima, workingSetP95Mb, growth, finalGrowth, cdpP95Ms, maxRequestsPerRun: Math.max(...requestCounts) })}`);
+}
+
+async function runLongRunningWatcherSoak({ call, cdp, electronPid }) {
+  await runUserFlowStep(['FE-PERF-08', 'FE-SES-15'], 'Keep higher-cardinality Sessions responsive across sustained public updates', async () => {
+    const baseSession = state.sessions.find((session) => session.projectId === projectId && !session.sessionId.startsWith('desktop_session_harness_soak_')) ?? sessionView();
+    await call(`
+      document.querySelector('[role="dialog"] button[aria-label="Close"]')?.click();
+      location.hash = ${JSON.stringify(`#/workbench/${projectId}/session/${baseSession.sessionId}`)};
+      await h.waitSelector('textarea', 12000);
+      return true;
+    `);
+    const foregroundHref = await call('return location.href;');
+    const baseline = await runWatchResourceSample(cdp, electronPid);
+    initializeSoakRuns();
+    state.soakEventRequests = [];
+    state.sessions = [
+      ...state.sessions.filter((session) => !session.sessionId.startsWith('desktop_session_harness_soak_')),
+      ...Array.from({ length: soakRunCount }, (_, index) => soakSessionView(index)),
+    ];
+    await call(`
+      await h.clickSelector('button[title="Refresh workbench"]');
+      const deadline = Date.now() + 20000;
+      while (Date.now() < deadline) {
+        const working = document.querySelectorAll('button[data-session-id^="desktop_session_harness_soak_"][data-session-status-label="Working"]').length;
+        if (working === ${soakRunCount}) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const working = document.querySelectorAll('button[data-session-id^="desktop_session_harness_soak_"][data-session-status-label="Working"]').length;
+      if (working !== ${soakRunCount}) throw new Error('Not every long-running Session entered Working: ' + working);
+      if (location.href !== ${JSON.stringify(foregroundHref)}) throw new Error('Adding long-running Sessions stole the foreground route: ' + location.href);
+      return true;
+    `);
+    const watcherDeadline = Date.now() + 20_000;
+    while (Date.now() < watcherDeadline && new Set(state.soakEventRequests.map((request) => request.runIndex)).size < soakRunCount) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (new Set(state.soakEventRequests.map((request) => request.runIndex)).size !== soakRunCount) {
+      throw new Error(`Not every long-running Run opened an ordered reader: ${JSON.stringify(state.soakEventRequests)}`);
+    }
+    await captureHarnessArtifact(cdp, 'fe-perf-08-long-running-sessions-active', 'button[data-session-id^="desktop_session_harness_soak_"][data-session-status-label="Working"]');
+
+    const samples = [];
+    const responsivenessMs = [];
+    let hiddenSampleCount = 0;
+    const sampleIntervalMs = Math.min(15_000, Math.max(2_000, Math.floor(soakDurationMs / 6)));
+    const terminalDeadline = Date.now() + soakDurationMs + 30_000;
+    let nextSampleAt = Date.now() + sampleIntervalMs;
+    while (Date.now() < terminalDeadline && [...state.soakRuns.values()].some((run) => !run.completed)) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(500, Math.max(1, nextSampleAt - Date.now()))));
+      if (Date.now() < nextSampleAt) continue;
+      const responsivenessStartedAt = performance.now();
+      const rendererState = await cdp.eval('({ visible: document.visibilityState === "visible", composerAvailable: Boolean(document.querySelector("textarea")) })');
+      responsivenessMs.push(performance.now() - responsivenessStartedAt);
+      if (!rendererState?.composerAvailable) throw new Error('The production renderer lost the foreground Composer during the soak sample.');
+      if (!rendererState.visible) hiddenSampleCount += 1;
+      samples.push(await runWatchResourceSample(cdp, electronPid));
+      await call(`if (location.href !== ${JSON.stringify(foregroundHref)}) throw new Error('A background update stole the foreground route: ' + location.href); return true;`);
+      nextSampleAt += sampleIntervalMs;
+    }
+    if ([...state.soakRuns.values()].some((run) => !run.completed)) throw new Error('Long-running Sessions did not all reach a public terminal event.');
+    const finalResponsivenessStartedAt = performance.now();
+    const finalRendererState = await cdp.eval('({ visible: document.visibilityState === "visible", composerAvailable: Boolean(document.querySelector("textarea")) })');
+    responsivenessMs.push(performance.now() - finalResponsivenessStartedAt);
+    if (!finalRendererState?.composerAvailable) throw new Error('The production renderer lost the foreground Composer after terminal convergence.');
+    if (!finalRendererState.visible) hiddenSampleCount += 1;
+    samples.push(await runWatchResourceSample(cdp, electronPid));
+    await call(`
+      const deadline = Date.now() + 15000;
+      let done = 0;
+      while (Date.now() < deadline) {
+        done = document.querySelectorAll('button[data-session-id^="desktop_session_harness_soak_"][data-session-status-label="Done"]').length;
+        if (done === ${soakRunCount}) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      if (done !== ${soakRunCount}) throw new Error('Not every long-running Session converged to Done: ' + done);
+      if (location.href !== ${JSON.stringify(foregroundHref)}) throw new Error('Terminal convergence stole the foreground route: ' + location.href);
+      const taskActivity = document.querySelector('[role="dialog"][aria-labelledby="drawer-task-activity"]');
+      if (taskActivity) taskActivity.scrollTop = 0;
+      await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+      return true;
+    `);
+    await captureHarnessArtifact(cdp, 'fe-perf-08-long-running-sessions-complete', 'button[data-session-id^="desktop_session_harness_soak_"][data-session-status-label="Done"]');
+    await writeLongRunningWatcherSoakReport({ baseline, samples, responsivenessMs, hiddenSampleCount });
   });
 }
 

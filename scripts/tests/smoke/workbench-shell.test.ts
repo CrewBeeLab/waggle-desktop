@@ -299,7 +299,8 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(runConsolePage, /runTransports\[runId\]/);
   assert.match(statusBar, /selectRunTransport\(runTransports, selectedRunId\)/);
   assert.match(runtimeProvider, /useUIStore\.getState\(\)\.selectedRunId !== runId/);
-  assert.match(runtimeProvider, /session\.id !== selection\.selectedSessionId/);
+  assert.match(runtimeProvider, /allocateBackgroundRunWatchTargets/);
+  assert.match(runtimeProvider, /sessionId: selection\.selectedSessionId/);
   assert.match(runtimeProvider, /recordTaskAttention/);
   assert.match(runtimeProvider, /markSessionAttentionRead/);
   assert.match(uiStore, /taskAttentionReadStorageKey/);

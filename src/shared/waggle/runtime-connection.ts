@@ -238,6 +238,10 @@ export const runEventReconnectDelayMs = (failures: number, randomValue = Math.ra
   Math.round(Math.min(15_000, 750 * (2 ** Math.max(0, failures - 1))) * (0.8 + (randomValue * 0.4))),
 );
 
+export const runEventPollingDelayMs = (received: number, pollingIntervalMs: number) => (
+  received >= 500 ? 50 : pollingIntervalMs
+);
+
 export const waitForAbortableDelay = (delayMs: number, signal?: AbortSignal) => new Promise<boolean>((resolve) => {
   if (signal?.aborted) return resolve(false);
   const timer = globalThis.setTimeout(() => {
@@ -369,7 +373,7 @@ async function* streamRunViaSdk(
       consecutiveFailures = 0;
       report('polling', received > 0 ? 'Polling fallback received new ordered events.' : 'Polling fallback is active.');
       if (sawTerminal) break;
-      if (!await waitForAbortableDelay(received > 0 ? 50 : (options?.pollingIntervalMs ?? 750), options?.signal)) return;
+      if (!await waitForAbortableDelay(runEventPollingDelayMs(received, options?.pollingIntervalMs ?? 750), options?.signal)) return;
     } catch (error) {
       if (isAborted()) return;
       consecutiveFailures += 1;

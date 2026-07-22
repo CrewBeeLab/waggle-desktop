@@ -1,12 +1,7 @@
 import { reduceRunViewState, type ClientRunEvent, type RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import type { ActiveTaskStatus } from '@crewbeelab/waggle-sdk/contracts';
 import type { RuntimeRunEventTransportStatus, RuntimeSession } from '@/shared/waggle/runtime-models';
-
-export interface BackgroundRunWatchTarget {
-  runId: string;
-  sessionId: string;
-  pollingOnly?: boolean;
-}
+import type { BackgroundRunWatchTarget } from '@/shared/waggle/run-watch-allocation';
 
 export interface BackgroundRunWatchOptions {
   afterSequence?: number;
@@ -32,7 +27,15 @@ export interface BackgroundRunSessionUpdate {
 interface ActiveWatcher {
   controller: AbortController;
   target: BackgroundRunWatchTarget;
+  lastSequence: number;
+  lastPublishedCursor: number;
+  cursorPublished: boolean;
+  lastSessionUpdate?: BackgroundRunSessionUpdate;
+  lastSessionPublishedAt: number;
 }
+
+export const backgroundCursorCheckpointSize = 32;
+export const backgroundSessionHeartbeatMs = 15_000;
 
 const emptyRunState = (runId: string, lastSequence = 0): RunViewState => ({
   runId,
@@ -113,7 +116,15 @@ export class BackgroundRunWatchRegistry {
 
   private start(target: BackgroundRunWatchTarget) {
     const controller = new AbortController();
-    const watcher = { controller, target };
+    const lastSequence = this.options.lastSequence(target.runId);
+    const watcher: ActiveWatcher = {
+      controller,
+      target,
+      lastSequence,
+      lastPublishedCursor: lastSequence,
+      cursorPublished: false,
+      lastSessionPublishedAt: 0,
+    };
     this.watchers.set(target.runId, watcher);
     void this.consume(watcher);
   }
@@ -122,13 +133,34 @@ export class BackgroundRunWatchRegistry {
     const watcher = this.watchers.get(runId);
     if (!watcher) return;
     this.watchers.delete(runId);
+    this.publishCursor(watcher, true);
     watcher.controller.abort();
     this.options.onTransport(runId, undefined);
   }
 
+  private publishCursor(watcher: ActiveWatcher, force = false) {
+    if (watcher.lastSequence <= watcher.lastPublishedCursor) return;
+    if (!force && watcher.cursorPublished && watcher.lastSequence - watcher.lastPublishedCursor < backgroundCursorCheckpointSize) return;
+    watcher.cursorPublished = true;
+    watcher.lastPublishedCursor = watcher.lastSequence;
+    this.options.onCursor(watcher.target.runId, watcher.lastSequence);
+  }
+
+  private publishSessionUpdate(watcher: ActiveWatcher, update: BackgroundRunSessionUpdate, terminal: boolean) {
+    const previous = watcher.lastSessionUpdate;
+    const changed = !previous
+      || previous.status !== update.status
+      || previous.pendingActions !== update.pendingActions
+      || previous.activeTaskStatus !== update.activeTaskStatus;
+    if (!changed && !terminal && Date.now() - watcher.lastSessionPublishedAt < backgroundSessionHeartbeatMs) return;
+    watcher.lastSessionUpdate = update;
+    watcher.lastSessionPublishedAt = Date.now();
+    this.options.onSessionUpdate(watcher.target.sessionId, update);
+  }
+
   private async consume(watcher: ActiveWatcher) {
-    const { runId, sessionId } = watcher.target;
-    let state = emptyRunState(runId, this.options.lastSequence(runId));
+    const { runId } = watcher.target;
+    let state = emptyRunState(runId, watcher.lastSequence);
     try {
       for await (const event of this.options.stream(runId, {
         afterSequence: state.lastSequence,
@@ -140,13 +172,15 @@ export class BackgroundRunWatchRegistry {
       })) {
         if (watcher.controller.signal.aborted) break;
         state = reduceWithoutHistory(state, event);
-        this.options.onCursor(runId, state.lastSequence);
-        this.options.onSessionUpdate(sessionId, sessionUpdateFromRunState(state, event));
+        watcher.lastSequence = state.lastSequence;
+        this.publishCursor(watcher, state.completed || state.failed);
+        this.publishSessionUpdate(watcher, sessionUpdateFromRunState(state, event), state.completed || state.failed);
         if (state.completed || state.failed) break;
       }
     } catch (error) {
       if (!watcher.controller.signal.aborted) this.options.onWatchError?.(runId, error);
     } finally {
+      this.publishCursor(watcher, true);
       if (this.watchers.get(runId) === watcher) {
         this.watchers.delete(runId);
         this.options.onTransport(runId, undefined);
