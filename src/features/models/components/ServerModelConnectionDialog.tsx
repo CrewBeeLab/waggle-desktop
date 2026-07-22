@@ -10,6 +10,7 @@ import type {
 } from '@crewbeelab/waggle-sdk';
 import { WaggleAPIError } from '@crewbeelab/waggle-sdk';
 import { useUIStore, type ServerModelConnectionDialogTarget } from '@/app/state/ui-store';
+import { UnsavedChangesPrompt } from '@/shared/components/UnsavedChangesPrompt';
 import { useModalFocus } from '@/shared/hooks/use-modal-focus';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
@@ -133,7 +134,6 @@ export function ServerModelConnectionDialog({
   const credentialRefInput = useRef<HTMLInputElement>(null);
   const credentialTypeRef = useRef<HTMLSelectElement>(null);
   const alertRef = useRef<HTMLDivElement>(null);
-  const keepEditingRef = useRef<HTMLButtonElement>(null);
 
   const initialConnection = target?.mode === 'edit' ? target.connection : undefined;
   const initialProvider = firstCatalogProvider(catalog, target?.mode === 'create' ? target.providerId : initialConnection?.providerId);
@@ -178,11 +178,6 @@ export function ServerModelConnectionDialog({
   const { containerRef, onKeyDown } = useModalFocus<HTMLDivElement>({
     open: Boolean(target),
     onClose: requestClose,
-  });
-  const { containerRef: discardPromptRef, onKeyDown: onDiscardPromptKeyDown } = useModalFocus<HTMLDivElement>({
-    open: discardPromptOpen,
-    onClose: () => setDiscardPromptOpen(false),
-    initialFocusRef: keepEditingRef,
   });
 
   const catalogProvider = useMemo(() => catalog?.providers.find((provider) => provider.id === providerId), [catalog, providerId]);
@@ -535,18 +530,14 @@ export function ServerModelConnectionDialog({
           </div>
         </form>
       </div>
-      {discardPromptOpen && (
-        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/55 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setDiscardPromptOpen(false); }}>
-          <div ref={discardPromptRef} role="alertdialog" aria-modal="true" aria-labelledby="discard-server-connection-title" aria-describedby="discard-server-connection-description" tabIndex={-1} onKeyDown={onDiscardPromptKeyDown} className="w-full max-w-sm rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5 shadow-2xl">
-            <h3 id="discard-server-connection-title" className="text-base font-medium text-wg-text-primary">Discard connection changes?</h3>
-            <p id="discard-server-connection-description" className="mt-2 text-sm leading-relaxed text-wg-text-muted">Your unsaved endpoint, model, scope, and credential reference changes will be lost.</p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button ref={keepEditingRef} type="button" data-keep-server-connection-editing onClick={() => setDiscardPromptOpen(false)} className="rounded border border-wg-border-default px-3 py-1.5 text-xs font-medium text-wg-text-primary hover:bg-wg-bg-surface">Keep editing</button>
-              <button type="button" data-discard-server-connection-changes onClick={discardChanges} className="rounded border border-wg-danger/45 bg-wg-danger/10 px-3 py-1.5 text-xs font-medium text-wg-danger hover:bg-wg-danger/15">Discard changes</button>
-            </div>
-          </div>
-        </div>
-      )}
+      <UnsavedChangesPrompt
+        open={discardPromptOpen}
+        context="server-model-connection"
+        title="Discard connection changes?"
+        description="Your unsaved endpoint, model, scope, and credential reference changes will be lost."
+        onKeepEditing={() => setDiscardPromptOpen(false)}
+        onDiscard={discardChanges}
+      />
     </div>
   );
 }

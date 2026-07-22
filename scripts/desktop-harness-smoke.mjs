@@ -2079,8 +2079,13 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       if (!location.hash.includes('${crossProjectSessionId}')) throw new Error('Cross-project outcome did not open its exact Session: ' + location.href);
       history.back();
       const returnDeadline = Date.now() + 8000;
-      while (Date.now() < returnDeadline && (!location.hash.includes('${state.currentSessionId}') || !location.hash.includes('runId=${runId}'))) await new Promise((resolve) => setTimeout(resolve, 50));
-      if (!location.hash.includes('${state.currentSessionId}') || !location.hash.includes('runId=${runId}')) throw new Error('Cross-project task return did not restore the original foreground route: ' + location.href);
+      let restoredSession;
+      while (Date.now() < returnDeadline) {
+        restoredSession = document.querySelector('button[data-session-id="${state.currentSessionId}"][aria-current="page"]');
+        if (location.hash.includes('${state.currentSessionId}') && location.hash.includes('runId=${runId}') && restoredSession) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!location.hash.includes('${state.currentSessionId}') || !location.hash.includes('runId=${runId}') || !restoredSession) throw new Error('Cross-project task return did not restore the original foreground Session authority: ' + JSON.stringify({ href: location.href, restored: Boolean(restoredSession) }));
       delete window.__waggleHarnessMainProjectHref;
       return true;
     `);
@@ -2711,8 +2716,30 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     await captureHarnessArtifact(cdp, 'fe-set-04-env-ref', '[role="dialog"][aria-labelledby="model-provider-dialog-title"]');
     await call(`
       const dialog = document.querySelector('[role="dialog"][aria-labelledby="model-provider-dialog-title"]');
-      const close = dialog?.querySelector('button[aria-label="Close model provider dialog"]');
-      close?.click();
+      await h.setInput('input[aria-label="Device provider display name"]', 'Unsaved device provider draft');
+      const cancel = dialog?.querySelector('button[data-cancel-device-provider]');
+      if (!cancel) throw new Error('Device provider form has no visible Cancel action');
+      cancel.click();
+      await h.waitText('Discard provider changes?', 5000);
+      const prompt = document.querySelector('[role="alertdialog"][data-unsaved-changes-context="device-model-provider"]');
+      const keepEditing = prompt?.querySelector('button[data-unsaved-changes-keep]');
+      if (!prompt || document.activeElement !== keepEditing) throw new Error('Changed device provider form did not default to keeping unsaved values');
+      return true;
+    `);
+    await captureHarnessArtifact(cdp, 'fe-set-11-device-provider-unsaved-changes', '[role="alertdialog"][data-unsaved-changes-context="device-model-provider"]');
+    await call(`
+      let prompt = document.querySelector('[role="alertdialog"][data-unsaved-changes-context="device-model-provider"]');
+      prompt?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      const dialog = document.querySelector('[role="dialog"][aria-labelledby="model-provider-dialog-title"]');
+      const displayName = dialog?.querySelector('input[aria-label="Device provider display name"]');
+      if (!dialog || displayName?.value !== 'Unsaved device provider draft' || document.querySelector('[role="alertdialog"][data-unsaved-changes-context="device-model-provider"]')) throw new Error('Escape did not preserve the changed device provider form');
+      dialog.querySelector('button[data-cancel-device-provider]')?.click();
+      await h.waitText('Discard provider changes?', 5000);
+      prompt = document.querySelector('[role="alertdialog"][data-unsaved-changes-context="device-model-provider"]');
+      const discard = prompt?.querySelector('button[data-unsaved-changes-discard]');
+      if (!discard) throw new Error('Device provider form has no explicit discard action');
+      discard.click();
       await new Promise((resolve) => setTimeout(resolve, 140));
       const trigger = Array.from(document.querySelectorAll('[data-settings-page] button')).find((button) => button.textContent?.trim() === 'Add device provider');
       if (dialog?.isConnected || document.activeElement !== trigger) throw new Error('Provider dialog did not close and restore Add provider focus');
@@ -2720,6 +2747,8 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       if (!settingsText.includes('Environment variable') || !settingsText.includes('Selected for new runs: Z.ai Coding Plan / GLM-5.2')) throw new Error('Settings did not reflect the saved Env-ref provider: ' + settingsText);
       return true;
     `);
+    const envConfigAfterDiscard = await readFile(path.join(configHome, 'waggle', 'config.json'), 'utf8');
+    if (envConfigAfterDiscard !== envConfigText) throw new Error('Discarding an unsaved device provider draft changed the persisted model config.');
   });
   await runUserFlowStep(['FE-CHAT-07', 'FE-A11Y-01'], 'Expose a failed task start and open Diagnostics without losing the draft', async () => {
     await call(`
