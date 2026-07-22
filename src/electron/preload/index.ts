@@ -33,6 +33,12 @@ const desktopApi: WaggleDesktopAPI = {
     openDirectory: () => ipcRenderer.invoke('dialog:openDirectory'),
     saveFile: (options) => ipcRenderer.invoke('dialog:saveFile', options),
   },
+  artifactDownload: {
+    begin: (options) => ipcRenderer.invoke('artifactDownload:begin', options),
+    append: (downloadId, base64) => ipcRenderer.invoke('artifactDownload:append', downloadId, base64),
+    finish: (downloadId) => ipcRenderer.invoke('artifactDownload:finish', downloadId),
+    cancel: (downloadId) => ipcRenderer.invoke('artifactDownload:cancel', downloadId),
+  },
   shell: {
     openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
     openPath: (targetPath) => ipcRenderer.invoke('shell:openPath', targetPath),

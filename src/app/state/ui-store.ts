@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { ModelCatalog, ModelConnection, ModelConnectionsResponse } from '@crewbeelab/waggle-sdk/contracts';
+import type { ModelCatalog, ModelConnection, ModelConnectionsResponse, ProjectArtifactView } from '@crewbeelab/waggle-sdk/contracts';
 import {
   defaultModelProviders,
   mergeModelProviderSources,
@@ -91,7 +91,7 @@ export type SelectedObject =
   | { type: 'confirmation'; projectId: string; sessionId: string; runId: string; confirmationId: string }
   | { type: 'boundary'; projectId: string; sessionId: string; runId: string; boundaryId: string }
   | { type: 'traceEvent'; projectId: string; sessionId: string; runId: string; eventId: string }
-  | { type: 'artifact'; projectId: string; path: string }
+  | { type: 'artifact'; projectId: string; path: string; artifact?: ProjectArtifactView }
   | { type: 'file'; projectId: string; path: string };
 
 interface UIState {

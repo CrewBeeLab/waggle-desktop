@@ -14,6 +14,8 @@ import { verifyBackgroundSessionTracking } from './smoke/background-session-trac
 import { verifyActiveTaskSnapshot } from './smoke/active-task-snapshot.test.ts';
 import { verifyComposerPreferences } from './smoke/composer-preferences.test.ts';
 import { verifyComposerDraftStorage } from './smoke/composer-drafts.test.ts';
+import { verifyArtifactDownloadStore } from './smoke/artifact-download-store.test.ts';
+import { verifyArtifactContent } from './smoke/artifact-content.test.ts';
 
 await verifyBuildAndPackagingSmoke();
 await verifyFrontendFeatureMatrix();
@@ -23,6 +25,8 @@ verifyBackgroundSessionTracking();
 await verifyActiveTaskSnapshot();
 verifyComposerPreferences();
 verifyComposerDraftStorage();
+await verifyArtifactDownloadStore();
+verifyArtifactContent();
 await verifyTaskNotifications();
 await verifyActiveTaskExit();
 await verifyAttentionFeed();

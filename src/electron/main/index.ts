@@ -5,6 +5,7 @@ import { ServerProfileStore } from './server-profile-store';
 import { WaggleModelConfigStore } from './waggle-model-config-store';
 import { ActiveTaskExitCoordinator } from './active-task-exit';
 import { ComposerDraftStore } from './composer-draft-store';
+import { ArtifactDownloadStore } from './artifact-download-store';
 import type { ComposerDraftScope, DesktopNotificationRequest, ServerProfile } from '../shared/desktop-api';
 import { normalizeAllowedExternalUrl } from '../../shared/security/external-url';
 
@@ -18,7 +19,9 @@ const waggleModelConfigStore = new WaggleModelConfigStore();
 const activeNotifications = new Map<string, Notification>();
 const activeTaskExit = new ActiveTaskExitCoordinator();
 const composerDraftStore = new ComposerDraftStore();
+const artifactDownloads = new ArtifactDownloadStore();
 let mainWindow: BrowserWindow | undefined;
+let completingArtifactDownloadCleanup = false;
 
 const boundedNotificationText = (value: unknown, maxLength: number) => {
   if (typeof value !== 'string') return '';
@@ -79,6 +82,13 @@ function createWindow() {
 
   mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
     console.log(`[renderer:${level}] ${message} (${sourceId}:${line})`);
+  });
+
+  mainWindow.webContents.on('did-start-loading', () => {
+    void artifactDownloads.cancelAll();
+  });
+  mainWindow.webContents.on('render-process-gone', () => {
+    void artifactDownloads.cancelAll();
   });
 
   mainWindow.on('closed', () => {
@@ -203,6 +213,33 @@ function registerIpc() {
     notification.show();
     return { status: 'shown' as const };
   });
+
+  ipcMain.handle('artifactDownload:begin', async (event, options: { suggestedName?: string }) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('artifact_download_sender_not_allowed');
+    const suggestedLeaf = typeof options?.suggestedName === 'string'
+      ? path.basename(options.suggestedName.replace(/[\u0000-\u001f\u007f]/g, '').trim()).slice(0, 180)
+      : '';
+    const suggestedName = suggestedLeaf === '.' || suggestedLeaf === '..' ? '' : suggestedLeaf;
+    const result = await dialog.showSaveDialog({
+      title: 'Save output',
+      buttonLabel: 'Save',
+      defaultPath: suggestedName || 'waggle-output',
+    });
+    if (result.canceled || !result.filePath) return undefined;
+    return { downloadId: await artifactDownloads.begin(result.filePath) };
+  });
+  ipcMain.handle('artifactDownload:append', async (event, downloadId: string, base64: string) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('artifact_download_sender_not_allowed');
+    return { bytesWritten: await artifactDownloads.append(downloadId, base64) };
+  });
+  ipcMain.handle('artifactDownload:finish', async (event, downloadId: string) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('artifact_download_sender_not_allowed');
+    return artifactDownloads.finish(downloadId);
+  });
+  ipcMain.handle('artifactDownload:cancel', async (event, downloadId: string) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('artifact_download_sender_not_allowed');
+    await artifactDownloads.cancel(downloadId);
+  });
   ipcMain.handle('lifecycle:setActiveTaskCount', (event, count: number) => {
     if (event.sender !== mainWindow?.webContents) throw new Error('lifecycle_sender_not_allowed');
     return activeTaskExit.setActiveTaskCount(count);
@@ -229,7 +266,13 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('before-quit', () => activeTaskExit.reset());
+app.on('before-quit', (event) => {
+  activeTaskExit.reset();
+  if (!artifactDownloads.hasActiveDownloads() || completingArtifactDownloadCleanup) return;
+  event.preventDefault();
+  completingArtifactDownloadCleanup = true;
+  void artifactDownloads.cancelAll().finally(() => app.quit());
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

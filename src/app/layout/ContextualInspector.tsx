@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ComponentType } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ComponentType } from 'react';
 import type { RunEvidenceBundle } from '@crewbeelab/waggle-sdk/interactive';
 import type { JsonObject, ProjectFileContentResponse, RunModelSurface, RunPermissionBoundaryView, RunProviderSurface } from '@crewbeelab/waggle-sdk/contracts';
 import { Activity, Braces, Check, Copy, Download, FileCode2, GitPullRequest, ShieldQuestion, X } from 'lucide-react';
@@ -10,6 +10,8 @@ import { compactWorkbenchQuery, useMediaQuery } from '@/shared/hooks/use-media-q
 import { cn } from '@/shared/lib/cn';
 import { demoProviderAvailability, demoRunModelSurface, demoRunProviderSurface } from '@/shared/fixtures/demo-workspace';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
+
+const ArtifactDetailsPanel = lazy(() => import('@/features/workbench/components/ArtifactDetailsPanel'));
 
 interface InspectorTabDefinition {
   id: InspectorTab;
@@ -127,9 +129,10 @@ export function ContextualInspector() {
   }, [activeTab, availableTabs, setActiveTab]);
 
   const selectedPath = selectedObject.type === 'file' || selectedObject.type === 'artifact' ? selectedObject.path : undefined;
+  const selectedArtifact = selectedObject.type === 'artifact' ? selectedObject.artifact : undefined;
   const selectedFile = selectedPath ? projectFiles.nodes.find((file) => file.path === selectedPath) : undefined;
   const selectedChange = selectedPath ? projectChanges.changes.find((change) => change.path === selectedPath) : undefined;
-  const selectedRunId = 'runId' in selectedObject ? selectedObject.runId : selectedChange?.runId;
+  const selectedRunId = selectedArtifact?.runId ?? ('runId' in selectedObject ? selectedObject.runId : selectedChange?.runId);
   const selectedIdentifiers = [
     'projectId' in selectedObject ? ['projectId', selectedObject.projectId] : undefined,
     'sessionId' in selectedObject ? ['sessionId', selectedObject.sessionId] : undefined,
@@ -138,6 +141,7 @@ export function ContextualInspector() {
     selectedObject.type === 'confirmation' ? ['confirmationId', selectedObject.confirmationId] : undefined,
     selectedObject.type === 'boundary' ? ['boundaryId', selectedObject.boundaryId] : undefined,
     selectedObject.type === 'traceEvent' ? ['eventId', selectedObject.eventId] : undefined,
+    selectedArtifact ? ['artifactId', selectedArtifact.artifactId] : undefined,
     selectedChange?.diffId ? ['diffId', selectedChange.diffId] : undefined,
   ].filter((entry): entry is string[] => Boolean(entry?.[1]));
   const activeApproval = selectedRunId ? pendingActions.find((action) => action.runId === selectedRunId) : pendingActions[0];
@@ -160,7 +164,7 @@ export function ContextualInspector() {
   }, [activeTab, loadProjectChangeDiff, selectedChange]);
 
   useEffect(() => {
-    if (!selectedPath || (selectedObject.type !== 'file' && selectedObject.type !== 'artifact') || selectedFile?.kind !== 'file' || server.mode !== 'live' || server.status !== 'connected') {
+    if (!selectedPath || selectedArtifact || (selectedObject.type !== 'file' && selectedObject.type !== 'artifact') || selectedFile?.kind !== 'file' || server.mode !== 'live' || server.status !== 'connected') {
       setFileContent(null);
       setFileContentError(null);
       setFileContentLoading(false);
@@ -185,7 +189,7 @@ export function ContextualInspector() {
       if (!cancelled) setFileContentLoading(false);
     });
     return () => { cancelled = true; };
-  }, [client, selectedFile?.kind, selectedObject, selectedPath, server.mode, server.status, sessions]);
+  }, [client, selectedArtifact, selectedFile?.kind, selectedObject, selectedPath, server.mode, server.status, sessions]);
   const copySelectedPath = async () => {
     if (!selectedPath) return;
     try {
@@ -542,7 +546,11 @@ export function ContextualInspector() {
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
         {activeTab === 'details' && (
           <div className="space-y-3 text-sm">
-            {selectedPath ? (
+            {selectedArtifact ? (
+              <Suspense fallback={<div role="status" className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted">Loading output details...</div>}>
+                <ArtifactDetailsPanel key={selectedArtifact.artifactId} artifact={selectedArtifact} />
+              </Suspense>
+            ) : selectedPath ? (
               <>
                 <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
                   <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-wg-text-muted">File</div>

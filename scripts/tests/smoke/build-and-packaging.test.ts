@@ -4,7 +4,7 @@ import { readPackageJson, readProjectFile } from '../helpers/project.ts';
 export const verifyBuildAndPackagingSmoke = async () => {
   const packageJson = await readPackageJson();
 
-  assert.equal(packageJson.dependencies?.['@crewbeelab/waggle-sdk'], '0.8.18');
+  assert.equal(packageJson.dependencies?.['@crewbeelab/waggle-sdk'], '0.8.19');
   assert.equal(packageJson.scripts?.test, 'tsx scripts/tests/desktop-smoke.ts');
   assert.equal(packageJson.scripts?.ci, 'npm run typecheck && npm test && npm run test:ui-toolkit && npm run build && npm run build:web && npm run test:bundle');
   assert.equal(packageJson.scripts?.['test:bundle'], 'node scripts/tests/bundle-budget.mjs');
@@ -133,6 +133,12 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(electronPreload, /ipcRenderer\.on\('lifecycle:exitRequested'/);
   assert.match(electronPreload, /lifecycle:requestWindowClose/);
   assert.match(electronPreload, /respondToExitRequest/);
+  assert.match(desktopApi, /artifactDownload:/);
+  assert.match(desktopApi, /append\(downloadId: string, base64: string\)/);
+  assert.match(electronPreload, /artifactDownload:append/);
+  assert.match(electronMain, /artifact_download_sender_not_allowed/);
+  assert.match(electronMain, /artifactDownloads\.cancelAll\(\)\.finally\(\(\) => app\.quit\(\)\)/);
+  assert.match(electronMain, /webContents\.on\('render-process-gone'/);
 
   const ciWorkflow = await readProjectFile('.github/workflows/ci.yml');
   const developmentWorkflow = await readProjectFile('.github/workflows/package-development.yml');

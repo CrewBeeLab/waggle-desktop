@@ -101,6 +101,9 @@ const state = {
   projectArtifactListRequests: 0,
   failedProjectArtifactRequests: 0,
   denyProjectArtifacts: false,
+  artifactContentRequests: [],
+  artifactPreviewUnsupportedRequests: 0,
+  artifactPreviewFailuresRemaining: 0,
   failNextSessionRun: false,
   failedSessionRunRequests: 0,
   runFixture: 'approval',
@@ -675,7 +678,17 @@ function createMockControlPlane() {
         }
         return json(response, 200, {
           server: { version: 'harness-1.0.0', protocolVersion: 'v1.3' },
-          capabilities: { eventStream: 'sse', confirmation: true, permissionExplain: true, activeTaskSnapshot: true },
+          capabilities: {
+            eventStream: 'sse',
+            confirmation: true,
+            permissionExplain: true,
+            activeTaskSnapshot: true,
+            artifactCenter: true,
+            artifactContent: true,
+            artifactDownload: true,
+            artifactRichPreview: false,
+            artifactExport: false,
+          },
         });
       }
       if (request.method === 'GET' && pathname === '/waggle/v1/client/compatibility') {
@@ -784,7 +797,59 @@ function createMockControlPlane() {
           state.failedProjectArtifactRequests += 1;
           return json(response, 503, { error: 'HARNESS_PROJECT_ARTIFACTS_UNAVAILABLE', message: 'Harness Project outputs are temporarily unavailable.' });
         }
-        return json(response, 200, { projectId, artifacts: [{ artifactId: 'artifact_harness_auth', path: changedPath, runId, toolCallId: 'tool_harness_patch', packageRef: { id: 'pkg_harness_default', version: '1.0.0' }, contentHash: 'sha256:harness-auth', createdAt: now() }] });
+        const cursor = url.searchParams.get('cursor');
+        const commonSecurity = { activeContent: 'blocked', scripts: 'blocked', externalResources: 'blocked' };
+        if (!cursor) return json(response, 200, {
+          projectId,
+          artifacts: [{
+            artifactId: 'artifact_harness_auth', projectId, path: changedPath, runId, toolCallId: 'tool_harness_patch',
+            displayName: 'Authentication report', kind: 'document', mediaType: 'text/markdown', sizeBytes: 87, revision: 1, status: 'available',
+            preview: { mode: 'safe_text', maxBytes: 65_536, ...commonSecurity }, download: { available: true, maxChunkBytes: 4_194_304 },
+            provenance: { agentPackage: { id: 'pkg_harness_default', version: '1.0.0', displayName: 'Harness Default Agent' }, runSummary: { status: 'succeeded', createdAt: now(), completedAt: now() }, runRef: { runId }, toolCallRef: { runId, toolCallId: 'tool_harness_patch' }, evidenceRef: { runId, artifactId: 'artifact_harness_auth' } },
+            packageRef: { id: 'pkg_harness_default', version: '1.0.0' }, contentHash: 'sha256:harness-artifact-auth', createdAt: now(),
+          }],
+          truncated: true,
+          nextCursor: 'harness-artifacts-page-2',
+        });
+        if (cursor === 'harness-artifacts-page-2') return json(response, 200, {
+          projectId,
+          artifacts: [{
+            artifactId: 'artifact_harness_html', projectId, path: 'artifacts/dashboard.html', runId, toolCallId: 'tool_harness_dashboard',
+            displayName: 'Interactive dashboard', kind: 'document', mediaType: 'text/html', sizeBytes: 128, revision: 1, status: 'available',
+            preview: { mode: 'download_only', ...commonSecurity }, download: { available: true, maxChunkBytes: 4_194_304 },
+            provenance: { agentPackage: { id: 'pkg_harness_default', version: '1.0.0', displayName: 'Harness Default Agent' }, runSummary: { status: 'succeeded', createdAt: now(), completedAt: now() }, runRef: { runId }, toolCallRef: { runId, toolCallId: 'tool_harness_dashboard' }, evidenceRef: { runId, artifactId: 'artifact_harness_html' } },
+            contentHash: 'sha256:harness-artifact-html', createdAt: new Date(Date.now() - 1000).toISOString(),
+          }],
+          truncated: false,
+        });
+        return json(response, 400, { error: 'artifact_cursor_invalid', message: 'Harness artifact cursor is invalid.' });
+      }
+      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/artifacts/artifact_harness_auth/content`) {
+        const purpose = url.searchParams.get('purpose') ?? 'preview';
+        const offset = Number(url.searchParams.get('offset') ?? '0');
+        const content = Buffer.from('# Authentication report\n\nexport async function authenticate(request) {\n  return request;\n}\n', 'utf8');
+        const length = Math.min(40, content.byteLength - offset);
+        const endOffset = offset + length;
+        state.artifactContentRequests.push({ artifactId: 'artifact_harness_auth', purpose, offset, actorRef: url.searchParams.get('actorRef') });
+        if (purpose === 'preview' && state.artifactPreviewFailuresRemaining > 0) {
+          state.artifactPreviewFailuresRemaining -= 1;
+          return json(response, 503, { error: 'HARNESS_ARTIFACT_PREVIEW_UNAVAILABLE', message: 'Harness Artifact preview is temporarily unavailable.' });
+        }
+        return json(response, 200, {
+          projectId, artifactId: 'artifact_harness_auth', displayName: 'Authentication report', kind: 'document', mediaType: 'text/markdown', revision: 1,
+          purpose, encoding: 'base64', content: content.subarray(offset, endOffset).toString('base64'), contentHash: 'sha256:harness-artifact-auth',
+          range: { offset, endOffset: Math.max(offset, endOffset - 1), length, totalBytes: content.byteLength, truncated: endOffset < content.byteLength, ...(endOffset < content.byteLength ? { nextOffset: endOffset } : {}) },
+          contentDisposition: { type: purpose === 'download' ? 'attachment' : 'inline', filename: 'authentication-report.md' },
+          security: { rendering: purpose === 'download' ? 'download_only' : 'text_only', activeContent: 'blocked', scripts: 'blocked', externalResources: 'blocked' },
+        });
+      }
+      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/artifacts/artifact_harness_html/content`) {
+        const purpose = url.searchParams.get('purpose') ?? 'preview';
+        if (purpose === 'preview') {
+          state.artifactPreviewUnsupportedRequests += 1;
+          return json(response, 415, { error: 'artifact_preview_unsupported', message: 'HTML preview is blocked.' });
+        }
+        return json(response, 500, { error: 'HARNESS_DOWNLOAD_NOT_EXPECTED', message: 'Native download is not exercised by this UI checkpoint.' });
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}/agent-packages`) {
         state.agentPackageRequests += 1;
@@ -1927,28 +1992,57 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       return true;
     `);
     state.denyProjectArtifacts = false;
+    state.artifactPreviewFailuresRemaining = 3;
     await call(`
       const retry = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Retry outputs');
       if (!retry) throw new Error('Output retry action disappeared before recovery');
       retry.click();
-      await h.waitSelector('button[aria-label="Output ${changedPath}"]', 12000);
-      const output = document.querySelector('button[aria-label="Output ${changedPath}"]');
+      await h.waitSelector('button[aria-label="Output Authentication report"]', 12000);
+      const output = document.querySelector('button[aria-label="Output Authentication report"]');
       const asideText = output?.closest('aside')?.textContent ?? '';
-      if (!output || !asideText.includes('pkg_harness_default@1.0.0') || !asideText.includes('newest first')) throw new Error('Recovered output did not show path, source, and ordering context: ' + asideText);
-      for (const identifier of ['artifact_harness_auth', '${runId}', 'tool_harness_patch', 'sha256:harness-auth']) if (asideText.includes(identifier)) throw new Error('Ordinary Outputs leaked internal provenance: ' + identifier);
+      if (!output || !asideText.includes('Harness Default Agent') || !asideText.includes('document') || !asideText.includes('87 B') || !asideText.includes('2 outputs') || !asideText.includes('newest first')) throw new Error('Recovered Artifact Center did not show authoritative metadata and ordering context: ' + asideText);
+      for (const identifier of ['artifact_harness_auth', 'artifact_harness_html', '${runId}', 'tool_harness_patch', 'sha256:harness-artifact-auth']) if (asideText.includes(identifier)) throw new Error('Ordinary Outputs leaked internal provenance: ' + identifier);
       await h.setInput('input[aria-label="Search outputs"]', 'missing-output');
       await h.waitText('No outputs match', 5000);
       document.querySelector('button[aria-label="Clear search"]')?.click();
-      await h.waitSelector('button[aria-label="Output ${changedPath}"]', 5000);
-      document.querySelector('button[aria-label="Output ${changedPath}"]')?.click();
+      await h.setInput('input[aria-label="Search outputs"]', 'text/html');
+      if (!document.querySelector('button[aria-label="Output Interactive dashboard"]') || document.querySelector('button[aria-label="Output Authentication report"]')) throw new Error('Output search did not match authoritative media type');
+      document.querySelector('button[aria-label="Clear search"]')?.click();
+      await h.waitSelector('button[aria-label="Output Authentication report"]', 5000);
+      const href = location.href;
+      const draft = document.querySelector('textarea')?.value ?? '';
+      document.querySelector('button[aria-label="Output Authentication report"]')?.click();
+      await h.waitText('HARNESS_ARTIFACT_PREVIEW_UNAVAILABLE', 12000);
+      const previewAlert = Array.from(document.querySelectorAll('[role="alert"]')).find((element) => element.textContent?.includes('HARNESS_ARTIFACT_PREVIEW_UNAVAILABLE'));
+      const retryPreview = Array.from(previewAlert?.querySelectorAll('button') ?? []).find((button) => button.textContent?.includes('Retry preview'));
+      if (!previewAlert?.textContent?.includes('503') || !retryPreview || !previewAlert.textContent.includes('Diagnostics') || document.querySelector('pre[aria-label="Text preview of Authentication report"]')) throw new Error('Artifact preview failure was not fail-closed and recoverable: ' + previewAlert?.textContent);
+      retryPreview.click();
+      await h.waitText('Safe text preview', 12000);
+      const preview = document.querySelector('pre[aria-label="Text preview of Authentication report"]');
+      if (!preview?.textContent?.includes('# Authentication report') || preview.querySelector('h1, a, script, iframe, object, embed')) throw new Error('Safe Artifact preview was not rendered as inert text: ' + preview?.innerHTML);
+      const loadMore = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.includes('Load more preview'));
+      loadMore?.click();
       await h.waitText('export async function authenticate(request)', 12000);
-      if (document.querySelector('button[aria-label="Output ${changedPath}"]')?.getAttribute('aria-current') !== 'true') throw new Error('Selected output has no semantic selected state');
+      preview.focus();
+      if (document.activeElement !== preview) throw new Error('Artifact text preview was not keyboard-scrollable');
+      if (location.href !== href || document.querySelector('textarea')?.value !== draft) throw new Error('Inspecting an Artifact changed the active task or draft');
+      if (document.querySelector('button[aria-label="Output Authentication report"]')?.getAttribute('aria-current') !== 'true') throw new Error('Selected output has no semantic selected state');
+      const ordinaryText = document.querySelector('[data-artifact-details]')?.textContent ?? '';
+      for (const identifier of ['artifact_harness_auth', '${runId}', 'tool_harness_patch', 'sha256:harness-artifact-auth']) if (ordinaryText.includes(identifier)) throw new Error('Artifact details leaked internal provenance: ' + identifier);
+      document.querySelector('button[aria-label="Output Interactive dashboard"]')?.click();
+      await h.waitText('Preview blocked', 5000);
+      const blockedDetails = document.querySelector('[data-artifact-details]');
+      if (!blockedDetails?.textContent?.includes('download-only') || !blockedDetails.textContent.includes('Download output') || blockedDetails.querySelector('iframe, object, embed, script')) throw new Error('Download-only Artifact did not stay inert: ' + blockedDetails?.textContent);
+      document.querySelector('button[aria-label="Output Authentication report"]')?.click();
+      await h.waitText('Safe text preview', 5000);
       return true;
     `);
     const requestDelta = state.projectArtifactListRequests - requestsBefore;
     const failedRequestDelta = state.failedProjectArtifactRequests - failedRequestsBefore;
-    if (requestDelta > 5 || requestDelta < 4 || failedRequestDelta !== 3) throw new Error(`Output failure/retry escaped the bounded SDK retry policy. requests=${requestDelta} failed=${failedRequestDelta}`);
-    await captureHarnessArtifact(cdp, 'fe-art-01-project-outputs', `button[aria-label="Output ${changedPath}"]`);
+    if (requestDelta !== 5 || failedRequestDelta !== 3) throw new Error(`Artifact pagination or failure/retry escaped its bounded policy. requests=${requestDelta} failed=${failedRequestDelta}`);
+    if (state.artifactPreviewUnsupportedRequests !== 0) throw new Error('Desktop attempted to preview download-only active content.');
+    if (state.artifactContentRequests.length < 5 || state.artifactContentRequests.some((entry) => entry.purpose !== 'preview' || entry.actorRef !== 'desktop:user')) throw new Error(`Artifact preview did not use actor-scoped bounded retries and sequential content ranges: ${JSON.stringify(state.artifactContentRequests)}`);
+    await captureHarnessArtifact(cdp, 'fe-art-02-artifact-center-preview', '[data-artifact-details]');
   });
   await runUserFlowStep(['FE-APP-02', 'FE-FILE-04', 'FE-CHG-02'], 'Review requested change', async () => {
     await call(`await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Changes"]'); await h.waitText('100 changes', 12000); const change = document.querySelector('button[aria-label="Change ${changedPath}"]'); if (!change) throw new Error('Governed changed file is missing from Changes'); change.click(); const deadline = Date.now() + 12000; let inspector; let error; while (Date.now() < deadline) { inspector = document.querySelector('[data-workbench-inspector-mode]'); error = inspector?.querySelector('[role="alert"]'); if (error?.textContent?.includes('Could not load governed diff')) break; await new Promise((resolve) => setTimeout(resolve, 100)); } const retry = Array.from(inspector?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Retry diff'); if (!error?.textContent?.includes('Could not load governed diff') || !error.textContent.includes('503 HARNESS_DIFF_TEMPORARILY_UNAVAILABLE') || !retry) throw new Error('Transient diff failure did not expose an understandable retry state: ' + JSON.stringify({ inspector: inspector?.textContent, alerts: Array.from(inspector?.querySelectorAll('[role="alert"]') ?? []).map((item) => item.textContent), currentChange: change.getAttribute('aria-current') })); const reviewApproval = Array.from(inspector.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Review approval'); if (!reviewApproval) throw new Error('Diff failure did not preserve the related approval'); reviewApproval.click(); await h.waitText('The governed diff could not be reviewed', 5000); const approve = Array.from(inspector.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Approve once'); if (!approve?.disabled) throw new Error('Diff-required approval was enabled before a reviewable diff loaded'); const changesTab = Array.from(inspector.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Changes'); if (!changesTab) throw new Error('Inspector Changes tab is unavailable'); changesTab.click(); await new Promise((resolve) => setTimeout(resolve, 100)); if (!Array.from(inspector.querySelectorAll('button')).some((button) => button.textContent?.trim() === 'Retry diff')) throw new Error('Retry diff action disappeared after returning to Changes'); return true;`);

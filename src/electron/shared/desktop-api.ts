@@ -115,6 +115,12 @@ export interface WaggleDesktopAPI {
     openDirectory(): Promise<string | undefined>;
     saveFile(options: { defaultPath?: string; content: string }): Promise<string | undefined>;
   };
+  artifactDownload: {
+    begin(options: { suggestedName: string }): Promise<{ downloadId: string } | undefined>;
+    append(downloadId: string, base64: string): Promise<{ bytesWritten: number }>;
+    finish(downloadId: string): Promise<{ fileName: string; bytesWritten: number }>;
+    cancel(downloadId: string): Promise<void>;
+  };
   shell: {
     openExternal(url: string): Promise<void>;
     openPath(path: string): Promise<void>;
