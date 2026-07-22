@@ -32,7 +32,9 @@ const zaiEndpointFromBaseURL = (baseURL: string): ZaiDeviceEndpoint => {
 
 export function ConnectModelProviderDialog() {
   const open = useUIStore((state) => state.connectProviderOpen);
-  const setOpen = useUIStore((state) => state.setConnectProviderOpen);
+  const target = useUIStore((state) => state.deviceModelProviderTarget);
+  const deviceModelProviders = useUIStore((state) => state.deviceModelProviders);
+  const setTarget = useUIStore((state) => state.setDeviceModelProviderTarget);
   const setSelectedModel = useUIStore((state) => state.setSelectedModel);
   const setDefaultModel = useUIStore((state) => state.setDefaultModel);
   const refreshModelProvidersFromWaggleConfig = useUIStore((state) => state.refreshModelProvidersFromWaggleConfig);
@@ -42,7 +44,7 @@ export function ConnectModelProviderDialog() {
   const [baseURL, setBaseURL] = useState<string>(zaiDeviceEndpoints.coding_plan.baseURL);
   const [modelId, setModelId] = useState('glm-5.2');
   const [modelName, setModelName] = useState('GLM-5.2');
-  const [credentialMode, setCredentialMode] = useState<'env' | 'local_api_key'>('local_api_key');
+  const [credentialMode, setCredentialMode] = useState<'preserve' | 'env' | 'local_api_key' | 'none'>('local_api_key');
   const [envKey, setEnvKey] = useState('ZAI_API_KEY');
   const [localSecret, setLocalSecret] = useState('');
   const [message, setMessage] = useState<string | null>(null);
@@ -52,10 +54,15 @@ export function ConnectModelProviderDialog() {
   const [discardPromptOpen, setDiscardPromptOpen] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<DeviceProviderField, string>>>({});
   const providerIdRef = useRef<HTMLInputElement>(null);
+  const displayNameRef = useRef<HTMLInputElement>(null);
   const baseURLRef = useRef<HTMLInputElement>(null);
   const modelIdRef = useRef<HTMLInputElement>(null);
   const credentialRef = useRef<HTMLInputElement>(null);
-  const close = useCallback(() => setOpen(false), [setOpen]);
+  const editingProvider = target?.mode === 'edit'
+    ? deviceModelProviders.find((provider) => provider.id === target.providerId)
+    : undefined;
+  const editing = target?.mode === 'edit';
+  const close = useCallback(() => setTarget(null), [setTarget]);
   const requestClose = useCallback(() => {
     if (saving) return;
     if (dirty) {
@@ -69,17 +76,41 @@ export function ConnectModelProviderDialog() {
     setDiscardPromptOpen(false);
     close();
   }, [close]);
-  const { containerRef: dialogRef, onKeyDown: onDialogKeyDown } = useModalFocus<HTMLDivElement>({ open, onClose: requestClose, initialFocusRef: providerIdRef });
+  const { containerRef: dialogRef, onKeyDown: onDialogKeyDown } = useModalFocus<HTMLDivElement>({ open, onClose: requestClose, initialFocusRef: editing ? displayNameRef : providerIdRef });
   const showZaiEndpointPreset = providerId.trim().toLowerCase() === 'zai' && kind === 'openai-compatible';
   const zaiEndpoint = zaiEndpointFromBaseURL(baseURL);
 
   useEffect(() => {
     if (!open) return;
+    if (editingProvider) {
+      const model = editingProvider.models[0];
+      setProviderId(editingProvider.providerId);
+      setKind(editingProvider.kind);
+      setDisplayName(editingProvider.name);
+      setBaseURL(editingProvider.baseURL ?? '');
+      setModelId(model?.modelId ?? '');
+      setModelName(model?.displayName ?? model?.modelId ?? '');
+      if (editingProvider.credentialSource === 'waggle_auth') setCredentialMode('preserve');
+      else if (editingProvider.credentialSource === 'env') setCredentialMode('env');
+      else setCredentialMode('none');
+      setEnvKey(editingProvider.credentialEnvKey ?? 'ZAI_API_KEY');
+      setLocalSecret('');
+    } else {
+      setProviderId('zai');
+      setKind('openai-compatible');
+      setDisplayName(zaiDeviceEndpoints.coding_plan.displayName);
+      setBaseURL(zaiDeviceEndpoints.coding_plan.baseURL);
+      setModelId('glm-5.2');
+      setModelName('GLM-5.2');
+      setCredentialMode('local_api_key');
+      setEnvKey('ZAI_API_KEY');
+      setLocalSecret('');
+    }
     setMessage(null);
     setDirty(false);
     setDiscardPromptOpen(false);
     setFieldErrors({});
-  }, [open]);
+  }, [open, target]);
 
   const clearFieldError = (field: DeviceProviderField) => {
     const clearsLastError = Boolean(fieldErrors[field]) && Object.keys(fieldErrors).length === 1;
@@ -112,7 +143,7 @@ export function ConnectModelProviderDialog() {
     if (credentialMode === 'env') {
       if (!envKey.trim()) errors.credential = 'Environment variable name is required.';
       else if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(envKey.trim())) errors.credential = 'Environment variable must start with a letter or underscore and contain only letters, numbers, and underscores.';
-    } else if (!localSecret.trim()) {
+    } else if (credentialMode === 'local_api_key' && !localSecret.trim()) {
       errors.credential = 'API key is required.';
     }
     const firstError = (Object.keys(errors) as DeviceProviderField[])[0];
@@ -147,7 +178,11 @@ export function ConnectModelProviderDialog() {
         modelName: modelName.trim(),
         credential: credentialMode === 'env'
           ? { mode: 'env', envKey: envKey.trim() }
-          : { mode: 'local_api_key', secret: localSecret.trim() },
+          : credentialMode === 'local_api_key'
+            ? { mode: 'local_api_key', secret: localSecret.trim() }
+            : credentialMode === 'preserve'
+              ? { mode: 'preserve', providerId: providerId.trim() }
+              : { mode: 'none' },
         setDefault: true,
       });
       await refreshModelProvidersFromWaggleConfig();
@@ -159,7 +194,11 @@ export function ConnectModelProviderDialog() {
       setFieldErrors({});
       setMessage(credentialMode === 'env'
         ? `Saved. New tasks will read the API key from ${envKey.trim()}; no key was stored by Waggle Desktop.`
-        : 'Saved. The API key is kept in local Waggle credentials and is not written to project configuration.');
+        : credentialMode === 'none'
+          ? 'Saved. This provider does not require a credential.'
+          : credentialMode === 'preserve'
+            ? 'Saved. The existing device credential was retained without exposing or rewriting it.'
+            : 'Saved. The API key is kept in local Waggle credentials and is not written to project configuration.');
     } catch (error) {
       setMessageKind('error');
       setMessage(error instanceof Error ? error.message : 'Unable to save Waggle model config.');
@@ -173,7 +212,7 @@ export function ConnectModelProviderDialog() {
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-hidden={discardPromptOpen || undefined} aria-labelledby="model-provider-dialog-title" tabIndex={-1} onKeyDown={onDialogKeyDown} className="flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-wg-border-subtle bg-wg-bg-panel shadow-2xl">
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-wg-border-subtle px-5 py-4">
           <div>
-            <h2 id="model-provider-dialog-title" className="text-lg font-medium text-wg-text-primary">Model provider settings</h2>
+            <h2 id="model-provider-dialog-title" className="text-lg font-medium text-wg-text-primary">{editing ? 'Edit device provider' : 'Add device provider'}</h2>
             <p className="mt-1 text-sm text-wg-text-muted">Configure the model provider used for new tasks. Credentials stay on this device and are never added to project files.</p>
           </div>
           <button type="button" onClick={requestClose} disabled={saving} aria-label="Close model provider dialog" title="Close" className="min-h-7 min-w-7 rounded text-wg-text-muted hover:bg-wg-bg-surface hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">×</button>
@@ -182,16 +221,17 @@ export function ConnectModelProviderDialog() {
         <div data-device-provider-form-scroll className="min-h-0 overflow-y-auto px-5 py-4 custom-scrollbar">
         <div className="grid gap-3">
           <label className="text-xs text-wg-text-muted">Provider id
-            <input ref={providerIdRef} value={providerId} aria-invalid={Boolean(fieldErrors.providerId)} aria-describedby={fieldErrors.providerId ? 'device-provider-id-error' : undefined} onChange={(event) => { setDirty(true); setProviderId(event.target.value); clearFieldError('providerId'); }} placeholder="zai" className={cn('mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary', fieldErrors.providerId && invalidControlClass)} />
+            <input ref={providerIdRef} value={providerId} readOnly={editing} aria-readonly={editing} aria-invalid={Boolean(fieldErrors.providerId)} aria-describedby={fieldErrors.providerId ? 'device-provider-id-error' : editing ? 'device-provider-id-help' : undefined} onChange={(event) => { setDirty(true); setProviderId(event.target.value); clearFieldError('providerId'); }} placeholder="zai" className={cn('mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary read-only:cursor-not-allowed read-only:text-wg-text-muted', fieldErrors.providerId && invalidControlClass)} />
             {fieldErrors.providerId && <span id="device-provider-id-error" className={fieldErrorClass}>{fieldErrors.providerId}</span>}
+            {editing && <span id="device-provider-id-help" className="mt-1 block text-[11px] leading-relaxed text-wg-text-faint">Provider id is the stable credential identity and cannot be changed.</span>}
           </label>
           <label className="text-xs text-wg-text-muted">Provider type
-            <select value={kind} onChange={(event) => { setDirty(true); const next = event.target.value as ModelProviderKind; setKind(next); setDisplayName(modelProviderKindLabels[next]); setBaseURL(next === 'ollama' ? 'http://localhost:11434/v1' : next === 'openai-compatible' ? '' : baseURL); clearFieldError('baseURL'); }} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary">
+            <select value={kind} onChange={(event) => { setDirty(true); const next = event.target.value as ModelProviderKind; setKind(next); setDisplayName(modelProviderKindLabels[next]); setBaseURL(next === 'ollama' ? 'http://localhost:11434/v1' : next === 'openai-compatible' ? '' : baseURL); if (next === 'ollama') setCredentialMode('none'); else if (credentialMode === 'none') setCredentialMode('local_api_key'); clearFieldError('baseURL'); clearFieldError('credential'); }} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary">
               {Object.entries(modelProviderKindLabels).filter(([id]) => id !== 'control-plane').map(([id, label]) => <option key={id} value={id}>{label}</option>)}
             </select>
           </label>
           <label className="text-xs text-wg-text-muted">Display name
-            <input aria-label="Device provider display name" value={displayName} onChange={(event) => { setDirty(true); setDisplayName(event.target.value); }} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary" />
+            <input ref={displayNameRef} aria-label="Device provider display name" value={displayName} onChange={(event) => { setDirty(true); setDisplayName(event.target.value); }} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary" />
           </label>
           {showZaiEndpointPreset && (
             <label className="text-xs text-wg-text-muted">Z.ai endpoint
@@ -235,10 +275,16 @@ export function ConnectModelProviderDialog() {
           <div className={cn('rounded-md border border-wg-border-subtle bg-wg-bg-surface p-3', fieldErrors.credential && 'border-wg-danger/70')}>
             <div className="mb-2 text-[11px] font-medium text-wg-text-secondary">Credential mode</div>
             <div className="mb-3 flex gap-2" role="group" aria-label="Credential mode">
-              <button type="button" aria-pressed={credentialMode === 'local_api_key'} onClick={() => { setDirty(true); setCredentialMode('local_api_key'); clearFieldError('credential'); }} className={credentialMode === 'local_api_key' ? 'rounded border border-wg-honey/40 bg-wg-honey/10 px-2 py-1 text-xs text-wg-honey' : 'rounded border border-wg-border-subtle px-2 py-1 text-xs text-wg-text-muted'}>Local API key</button>
+              {editingProvider?.credentialSource === 'waggle_auth' && <button type="button" aria-pressed={credentialMode === 'preserve'} onClick={() => { setDirty(true); setCredentialMode('preserve'); setLocalSecret(''); clearFieldError('credential'); }} className={credentialMode === 'preserve' ? 'rounded border border-wg-honey/40 bg-wg-honey/10 px-2 py-1 text-xs text-wg-honey' : 'rounded border border-wg-border-subtle px-2 py-1 text-xs text-wg-text-muted'}>Stored key</button>}
+              <button type="button" aria-pressed={credentialMode === 'local_api_key'} onClick={() => { setDirty(true); setCredentialMode('local_api_key'); setLocalSecret(''); clearFieldError('credential'); }} className={credentialMode === 'local_api_key' ? 'rounded border border-wg-honey/40 bg-wg-honey/10 px-2 py-1 text-xs text-wg-honey' : 'rounded border border-wg-border-subtle px-2 py-1 text-xs text-wg-text-muted'}>{editingProvider?.credentialSource === 'waggle_auth' ? 'Replace key' : 'Local API key'}</button>
               <button type="button" aria-pressed={credentialMode === 'env'} onClick={() => { setDirty(true); setCredentialMode('env'); clearFieldError('credential'); }} className={credentialMode === 'env' ? 'rounded border border-wg-honey/40 bg-wg-honey/10 px-2 py-1 text-xs text-wg-honey' : 'rounded border border-wg-border-subtle px-2 py-1 text-xs text-wg-text-muted'}>Env ref</button>
+              {kind === 'ollama' && <button type="button" aria-pressed={credentialMode === 'none'} onClick={() => { setDirty(true); setCredentialMode('none'); clearFieldError('credential'); }} className={credentialMode === 'none' ? 'rounded border border-wg-honey/40 bg-wg-honey/10 px-2 py-1 text-xs text-wg-honey' : 'rounded border border-wg-border-subtle px-2 py-1 text-xs text-wg-text-muted'}>No key</button>}
             </div>
-            {credentialMode === 'env' ? (
+            {credentialMode === 'preserve' ? (
+              <div data-stored-device-credential className="rounded border border-wg-border-subtle bg-wg-bg-panel px-3 py-2 text-xs text-wg-text-secondary">Keep the existing credential stored on this device{editingProvider?.keyFingerprint ? ` (${editingProvider.keyFingerprint})` : ''}. Its value is never loaded into this window.</div>
+            ) : credentialMode === 'none' ? (
+              <div className="rounded border border-wg-border-subtle bg-wg-bg-panel px-3 py-2 text-xs text-wg-text-secondary">No credential will be attached. Use this only for a trusted local endpoint such as Ollama.</div>
+            ) : credentialMode === 'env' ? (
               <label className="text-xs text-wg-text-muted">Environment variable
                 <input ref={credentialRef} value={envKey} aria-invalid={Boolean(fieldErrors.credential)} aria-describedby={fieldErrors.credential ? 'device-provider-credential-error' : undefined} onChange={(event) => { setDirty(true); setEnvKey(event.target.value); clearFieldError('credential'); }} placeholder="ZAI_API_KEY" aria-label="Environment variable" className={cn('mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-panel px-3 py-2 font-mono text-xs text-wg-text-primary', fieldErrors.credential && invalidControlClass)} />
               </label>
@@ -266,7 +312,7 @@ export function ConnectModelProviderDialog() {
         <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-wg-border-subtle px-5 py-4">
           <button type="button" onClick={() => { setMessageKind('status'); setMessage('The API key is attached only when a task starts and is not retained with run history or evidence.'); }} className="mr-auto rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary hover:bg-wg-bg-surface">Credential security</button>
           <button type="button" data-cancel-device-provider onClick={requestClose} disabled={saving} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary hover:bg-wg-bg-surface disabled:cursor-not-allowed disabled:opacity-50">Cancel</button>
-          <button type="submit" disabled={saving} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-60">{saving ? 'Saving…' : 'Save provider'}</button>
+          <button type="submit" disabled={saving} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-60">{saving ? 'Saving…' : editing ? 'Save changes' : 'Save provider'}</button>
         </div>
         </form>
       </div>

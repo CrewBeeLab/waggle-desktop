@@ -81,6 +81,19 @@ export class WaggleModelConfigStore {
 
     const config = await this.readConfig();
     const auth = await this.readAuth();
+    const existingProvider = config.provider?.[providerId];
+    const existingCredentialRef = stringValue(existingProvider?.options?.apiKey);
+    if (request.credential.mode === 'preserve') {
+      const preservedProviderId = request.credential.providerId.trim();
+      if (preservedProviderId !== providerId) throw new Error('Stored credentials can only be preserved for the same provider id.');
+      if (!existingProvider || credentialSourceFromRef(existingCredentialRef) !== 'waggle_auth') {
+        throw new Error('No stored device credential is available to preserve for this provider.');
+      }
+      const authProviderId = credentialTargetFromRef(existingCredentialRef);
+      if (authProviderId !== providerId || !stringValue(auth.providers?.[providerId]?.apiKey)) {
+        throw new Error('The stored device credential is missing. Choose Replace key and enter it again.');
+      }
+    }
     config.$schema = 'https://waggle.dev/config.json';
     config.provider ??= {};
 
@@ -88,6 +101,8 @@ export class WaggleModelConfigStore {
       ? `{env:${envKey}}`
       : request.credential.mode === 'local_api_key'
         ? `{waggle_auth:${providerId}}`
+        : request.credential.mode === 'preserve'
+          ? existingCredentialRef
         : undefined;
 
     config.provider[providerId] = {
@@ -113,7 +128,7 @@ export class WaggleModelConfigStore {
       auth.providers ??= {};
       auth.providers[providerId] = { apiKey: request.credential.secret.trim(), updatedAt: new Date().toISOString() };
       await this.writeAuth(auth);
-    } else if (auth.providers?.[providerId]) {
+    } else if (request.credential.mode !== 'preserve' && auth.providers?.[providerId]) {
       delete auth.providers[providerId];
       await this.writeAuth(auth);
     }

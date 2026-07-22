@@ -2264,7 +2264,8 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     await call(`const inspector = document.querySelector('[data-workbench-inspector-mode]'); const retry = Array.from(inspector?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Retry diff'); if (!retry) throw new Error('Retry diff action is unavailable after service recovery'); retry.click(); await h.waitText("-import fetch from 'node-fetch';", 12000); await h.waitText('+const response = await fetch(requestUrl);', 12000); await h.waitText('Copy path', 12000); const trigger = document.querySelector('button[title="Open task activity"]'); trigger?.click(); await h.waitText('Task activity', 5000); const dialog = document.querySelector('[role="dialog"][aria-labelledby="drawer-task-activity"]'); const approve = Array.from(dialog?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Approve Once'); if (!approve || approve.disabled) throw new Error('Task activity approval did not unlock after governed diff review: ' + JSON.stringify({ dialog: dialog?.textContent, approveFound: Boolean(approve), disabled: approve?.disabled })); const close = dialog?.querySelector('button[aria-label="Close Task activity"]'); close?.click(); await new Promise((resolve) => setTimeout(resolve, 120)); await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Sessions"]'); return true;`);
   });
   await runUserFlowStep(['FE-CHG-04'], 'Copy a selected changed path with honest feedback', async () => {
-    await call(`await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Changes"]'); const first = document.querySelector('button[aria-label="Change ${changedPath}"]'); if (!first) throw new Error('Primary changed path is unavailable'); first.click(); await h.waitText('Copy path', 12000); const nativeClipboard = navigator.clipboard; const copy = document.querySelector('button[aria-label="Copy path"]'); if (!copy || copy.dataset.copyPathStatus !== 'idle') throw new Error('Copy path did not start idle'); copy.click(); const copiedDeadline = Date.now() + 2000; while (Date.now() < copiedDeadline && copy.dataset.copyPathStatus !== 'copied') await new Promise((resolve) => setTimeout(resolve, 25)); const copied = await nativeClipboard.readText(); if (copied !== '${changedPath}' || copy.dataset.copyPathStatus !== 'copied' || copy.getAttribute('aria-label') !== 'Path copied' || copy.textContent?.trim() !== 'Copied') throw new Error('Successful path copy lacked accurate real-clipboard feedback: ' + JSON.stringify({ copied, status: copy.dataset.copyPathStatus, label: copy.getAttribute('aria-label'), text: copy.textContent })); await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Files"]'); const next = document.querySelector('button[aria-label="File README.md"]'); if (!next) throw new Error('Governed README file is unavailable'); next.click(); const resetDeadline = Date.now() + 2000; let reset; while (Date.now() < resetDeadline) { reset = document.querySelector('button[aria-label="Copy path"]'); if (reset?.dataset.copyPathStatus === 'idle') break; await new Promise((resolve) => setTimeout(resolve, 25)); } if (!reset || reset.dataset.copyPathStatus !== 'idle' || document.querySelector('[data-copy-path-error]')) throw new Error('Copy feedback leaked to a different file path'); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('harness_clipboard_unavailable'); } } }); reset.click(); await h.waitText('Clipboard unavailable. Select the path above and copy it manually.', 3000); if (reset.dataset.copyPathStatus !== 'error' || !document.querySelector('[role="alert"][data-copy-path-error]')) throw new Error('Clipboard failure did not expose an actionable alert'); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: nativeClipboard }); reset.click(); const retryDeadline = Date.now() + 2000; while (Date.now() < retryDeadline && reset.dataset.copyPathStatus !== 'copied') await new Promise((resolve) => setTimeout(resolve, 25)); if (reset.dataset.copyPathStatus !== 'copied' || document.querySelector('[data-copy-path-error]') || await nativeClipboard.readText() !== 'README.md') throw new Error('File path copy did not recover through the real clipboard after access returned'); return true;`);
+    await cdp.send('Page.bringToFront');
+    await call(`window.focus(); await new Promise((resolve) => setTimeout(resolve, 80)); await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Changes"]'); const first = document.querySelector('button[aria-label="Change ${changedPath}"]'); if (!first) throw new Error('Primary changed path is unavailable'); first.click(); await h.waitText('Copy path', 12000); const nativeClipboard = navigator.clipboard; const copy = document.querySelector('button[aria-label="Copy path"]'); if (!copy || copy.dataset.copyPathStatus !== 'idle') throw new Error('Copy path did not start idle'); copy.click(); const copiedDeadline = Date.now() + 2000; while (Date.now() < copiedDeadline && copy.dataset.copyPathStatus !== 'copied') await new Promise((resolve) => setTimeout(resolve, 25)); const copied = await nativeClipboard.readText(); if (copied !== '${changedPath}' || copy.dataset.copyPathStatus !== 'copied' || copy.getAttribute('aria-label') !== 'Path copied' || copy.textContent?.trim() !== 'Copied') throw new Error('Successful path copy lacked accurate real-clipboard feedback: ' + JSON.stringify({ copied, status: copy.dataset.copyPathStatus, label: copy.getAttribute('aria-label'), text: copy.textContent })); await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Files"]'); const next = document.querySelector('button[aria-label="File README.md"]'); if (!next) throw new Error('Governed README file is unavailable'); next.click(); const resetDeadline = Date.now() + 2000; let reset; while (Date.now() < resetDeadline) { reset = document.querySelector('button[aria-label="Copy path"]'); if (reset?.dataset.copyPathStatus === 'idle') break; await new Promise((resolve) => setTimeout(resolve, 25)); } if (!reset || reset.dataset.copyPathStatus !== 'idle' || document.querySelector('[data-copy-path-error]')) throw new Error('Copy feedback leaked to a different file path'); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('harness_clipboard_unavailable'); } } }); reset.click(); await h.waitText('Clipboard unavailable. Select the path above and copy it manually.', 3000); if (reset.dataset.copyPathStatus !== 'error' || !document.querySelector('[role="alert"][data-copy-path-error]')) throw new Error('Clipboard failure did not expose an actionable alert'); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: nativeClipboard }); reset.click(); const retryDeadline = Date.now() + 2000; while (Date.now() < retryDeadline && reset.dataset.copyPathStatus !== 'copied') await new Promise((resolve) => setTimeout(resolve, 25)); if (reset.dataset.copyPathStatus !== 'copied' || document.querySelector('[data-copy-path-error]') || await nativeClipboard.readText() !== 'README.md') throw new Error('File path copy did not recover through the real clipboard after access returned'); return true;`);
     await captureHarnessArtifact(cdp, 'fe-chg-04-copy-path', 'button[data-copy-path-status="copied"]');
     await call(`await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Sessions"]'); return true;`);
   });
@@ -2523,6 +2524,10 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
         throw new Error('Unsafe server Connection error did not preserve and focus the Base URL field');
       }
       await h.setInput('input[aria-label="Server connection Base URL"]', 'https://gateway.example.test/v1');
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      serverConnectionDialog = document.querySelector('[role="dialog"][aria-labelledby="server-model-connection-title"]');
+      saveServerConnection = Array.from(serverConnectionDialog?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Save connection');
+      if (!saveServerConnection?.isConnected) throw new Error('Server Connection save action was not restored after field recovery');
       saveServerConnection.click();
       await h.waitText('Harness Created', 12000);
       let createdRow = Array.from(settings.querySelectorAll('[data-model-provider-source="server-connection"]')).find((row) => row.textContent?.includes('Harness Created'));
@@ -2649,6 +2654,61 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       return true;
     `);
   });
+  await runUserFlowStep(['FE-SET-04', 'FE-SET-11', 'FE-SEC-03', 'FE-A11Y-01'], 'Edit a device provider while preserving its stored credential', async () => {
+    const authPath = path.join(dataHome, 'waggle', 'auth.json');
+    const authBeforeEdit = await readFile(authPath, 'utf8');
+    await call(`
+      const settings = document.querySelector('[data-settings-page]');
+      const deviceRow = settings?.querySelector('[data-model-provider-source="device"][data-model-provider-id="zai"]');
+      const edit = Array.from(deviceRow?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Edit');
+      if (!deviceRow || !edit) throw new Error('Device provider row-level Edit action is unavailable');
+      edit.focus();
+      edit.click();
+      await h.waitText('Edit device provider', 12000);
+      const storedDeadline = Date.now() + 3000;
+      let dialog;
+      let storedMode;
+      while (Date.now() < storedDeadline) {
+        dialog = document.querySelector('[role="dialog"][aria-labelledby="model-provider-dialog-title"]');
+        storedMode = Array.from(dialog?.querySelectorAll('[role="group"][aria-label="Credential mode"] button') ?? []).find((button) => button.textContent?.trim() === 'Stored key');
+        if (storedMode?.getAttribute('aria-pressed') === 'true' && !dialog?.querySelector('input[type="password"]')) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      const providerId = dialog?.querySelector('input[placeholder="zai"]');
+      const replaceMode = Array.from(dialog?.querySelectorAll('[role="group"][aria-label="Credential mode"] button') ?? []).find((button) => button.textContent?.trim() === 'Replace key');
+      if (!dialog || !providerId || !providerId.readOnly || providerId.value !== 'zai') throw new Error('Edit mode did not preserve and lock the provider credential identity');
+      if (!storedMode || storedMode.getAttribute('aria-pressed') !== 'true' || !replaceMode || dialog.querySelector('input[type="password"]')) throw new Error('Stored-key edit mode exposed a secret input or lacked explicit replacement');
+      if (!dialog.querySelector('[data-stored-device-credential]')?.textContent?.includes('never loaded into this window')) throw new Error('Stored credential preservation is not clearly disclosed');
+      if (dialog.textContent?.includes('harness-zai-secret') || Object.values(localStorage).some((value) => String(value).includes('harness-zai-secret'))) throw new Error('Raw device model credential reached the renderer');
+      const baseURL = dialog.querySelector('input[aria-label="Device provider Base URL"]');
+      const modelId = dialog.querySelector('input[aria-label="Device provider model ID"]');
+      if (baseURL?.value !== 'https://open.bigmodel.cn/api/coding/paas/v4' || modelId?.value !== 'glm-5.2') throw new Error('Device provider edit form did not prefill its safe endpoint and model fields');
+      await h.setInput('input[aria-label="Device provider display name"]', 'Z.ai Coding Plan preserved');
+      const save = Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Save changes');
+      if (!save) throw new Error('Device provider edit form has no Save changes action');
+      save.click();
+      await h.waitText('The existing device credential was retained without exposing or rewriting it.', 5000);
+      if (dialog.querySelector('input[type="password"]') || dialog.textContent?.includes('harness-zai-secret')) throw new Error('Credential material appeared after preserving the stored key');
+      return true;
+    `);
+    const authAfterEdit = await readFile(authPath, 'utf8');
+    if (authAfterEdit !== authBeforeEdit) throw new Error('Preserving a stored device credential rewrote the auth file.');
+    const preservedConfigText = await readFile(path.join(configHome, 'waggle', 'config.json'), 'utf8');
+    const preservedConfig = JSON.parse(preservedConfigText);
+    if (preservedConfig.provider?.zai?.name !== 'Z.ai Coding Plan preserved' || preservedConfig.provider?.zai?.options?.apiKey !== '{waggle_auth:zai}' || preservedConfigText.includes('harness-zai-secret')) {
+      throw new Error(`Stored-key edit did not preserve a reference-only model config: ${preservedConfigText}`);
+    }
+    await captureHarnessArtifact(cdp, 'fe-set-11-device-provider-preserve-key', '[role="dialog"][aria-labelledby="model-provider-dialog-title"]');
+    await call(`
+      const dialog = document.querySelector('[role="dialog"][aria-labelledby="model-provider-dialog-title"]');
+      const cancel = dialog?.querySelector('button[data-cancel-device-provider]');
+      if (!cancel) throw new Error('Edited device provider cannot be closed');
+      cancel.click();
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      if (dialog?.isConnected) throw new Error('Edited device provider dialog did not close');
+      return true;
+    `);
+  });
   await runUserFlowStep(['FE-SET-04', 'FE-SET-11', 'FE-SEC-03', 'FE-A11Y-01'], 'Choose the GLM-5.2 endpoint and switch a provider to an environment reference', async () => {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1027, height: 638, deviceScaleFactor: 1, mobile: false });
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -2658,7 +2718,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       if (!trigger) throw new Error('Add provider action is unavailable');
       trigger.focus();
       trigger.click();
-      await h.waitText('Model provider settings', 12000);
+      await h.waitText('Add device provider', 12000);
       const dialog = document.querySelector('[role="dialog"][aria-labelledby="model-provider-dialog-title"]');
       const endpoint = dialog?.querySelector('select[aria-label="Z.ai endpoint"]');
       const baseURL = dialog?.querySelector('input[aria-label="Device provider Base URL"]');
@@ -2833,7 +2893,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       if (!trigger || trigger.disabled) throw new Error('Missing credential did not expose a model recovery action');
       trigger.focus();
       trigger.click();
-      await h.waitText('Model provider settings', 12000);
+      await h.waitText('Add device provider', 12000);
       await h.waitText('Choose or connect a model before starting this task.', 12000);
       const alert = document.querySelector('[role="alert"]');
       const dialog = document.querySelector('[role="dialog"][aria-labelledby="model-provider-dialog-title"]');

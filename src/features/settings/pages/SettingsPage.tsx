@@ -25,6 +25,7 @@ export function SettingsPage() {
   const modelProviders = useUIStore((state) => state.modelProviders);
   const serverModelConnections = useUIStore((state) => state.serverModelConnections);
   const setConnectProviderOpen = useUIStore((state) => state.setConnectProviderOpen);
+  const setDeviceModelProviderTarget = useUIStore((state) => state.setDeviceModelProviderTarget);
   const setServerConnectionTarget = useUIStore((state) => state.setServerModelConnectionTarget);
   const modelDiscoveryStatus = useUIStore((state) => state.modelDiscoveryStatus);
   const modelDiscoveryMessage = useUIStore((state) => state.modelDiscoveryMessage);
@@ -344,7 +345,7 @@ export function SettingsPage() {
                 ? serverModelConnections.find((connection) => connection.id === provider.connectionId)
                 : undefined;
               return (
-              <div key={provider.id} data-model-provider-source={provider.source} className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+              <div key={provider.id} data-model-provider-source={provider.source} data-model-provider-id={provider.providerId} className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="truncate text-sm font-medium text-wg-text-primary">{provider.name}</span>
@@ -370,6 +371,9 @@ export function SettingsPage() {
                   </span>
                   {provider.source === 'server-catalog' && (
                     <button type="button" onClick={() => setServerConnectionTarget({ mode: 'create', providerId: provider.providerId })} className="rounded border border-wg-border-default px-2 py-1 text-wg-honey hover:bg-wg-bg-surface">Connect</button>
+                  )}
+                  {provider.source === 'device' && (
+                    <button type="button" aria-label={`Edit ${provider.name}`} onClick={() => setDeviceModelProviderTarget({ mode: 'edit', providerId: provider.id })} className="rounded border border-wg-border-default px-2 py-1 text-wg-text-secondary hover:bg-wg-bg-surface">Edit</button>
                   )}
                   {serverConnection && (
                     <>

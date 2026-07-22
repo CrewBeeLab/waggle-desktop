@@ -87,6 +87,10 @@ export type ServerModelConnectionDialogTarget =
   | { mode: 'create'; providerId?: string }
   | { mode: 'edit'; connection: ModelConnection };
 
+export type DeviceModelProviderDialogTarget =
+  | { mode: 'create' }
+  | { mode: 'edit'; providerId: string };
+
 export type SelectedObject =
   | { type: 'none' }
   | { type: 'project'; projectId: string }
@@ -109,6 +113,7 @@ interface UIState {
   diagnosticsOpen: boolean;
   connectControlPlaneOpen: boolean;
   connectProviderOpen: boolean;
+  deviceModelProviderTarget: DeviceModelProviderDialogTarget | null;
   serverModelConnectionTarget: ServerModelConnectionDialogTarget | null;
   modelSettingsOpen: boolean;
   sessionAction?: SessionActionRequest;
@@ -141,6 +146,7 @@ interface UIState {
   setDiagnosticsOpen: (open: boolean) => void;
   setConnectControlPlaneOpen: (open: boolean) => void;
   setConnectProviderOpen: (open: boolean) => void;
+  setDeviceModelProviderTarget: (target: DeviceModelProviderDialogTarget | null) => void;
   setServerModelConnectionTarget: (target: ServerModelConnectionDialogTarget | null) => void;
   setModelSettingsOpen: (open: boolean) => void;
   setSessionAction: (action?: SessionActionRequest) => void;
@@ -159,6 +165,7 @@ interface UIState {
   setReasoningEffort: (effort: ReasoningEffort) => void;
   setComposerAuthority: (authority: string) => void;
   upsertModelProvider: (provider: ModelProviderViewModel) => void;
+  upsertServerModelConnection: (connection: ModelConnection) => void;
   refreshModelProvidersFromWaggleConfig: () => Promise<void>;
   refreshModelProvidersFromControlPlane: (client: ModelDiscoveryClient) => Promise<void>;
   markServerModelProvidersStale: (message?: string) => void;
@@ -398,6 +405,7 @@ export const useUIStore = create<UIState>((set) => ({
   diagnosticsOpen: false,
   connectControlPlaneOpen: false,
   connectProviderOpen: false,
+  deviceModelProviderTarget: null,
   serverModelConnectionTarget: null,
   modelSettingsOpen: false,
   sessionAction: undefined,
@@ -440,7 +448,14 @@ export const useUIStore = create<UIState>((set) => ({
   setPendingActionsOpen: (open) => set({ pendingActionsOpen: open, ...(open ? { taskAttentionNotice: undefined } : {}) }),
   setDiagnosticsOpen: (open) => set({ diagnosticsOpen: open }),
   setConnectControlPlaneOpen: (open) => set({ connectControlPlaneOpen: open }),
-  setConnectProviderOpen: (open) => set({ connectProviderOpen: open }),
+  setConnectProviderOpen: (open) => set({
+    connectProviderOpen: open,
+    deviceModelProviderTarget: open ? { mode: 'create' } : null,
+  }),
+  setDeviceModelProviderTarget: (deviceModelProviderTarget) => set({
+    deviceModelProviderTarget,
+    connectProviderOpen: Boolean(deviceModelProviderTarget),
+  }),
   setServerModelConnectionTarget: (serverModelConnectionTarget) => set({ serverModelConnectionTarget }),
   setModelSettingsOpen: (open) => set({ modelSettingsOpen: open }),
   setSessionAction: (sessionAction) => set({ sessionAction }),
@@ -566,6 +581,15 @@ export const useUIStore = create<UIState>((set) => ({
     const modelProviders = mergeModelProviderSources(deviceModelProviders, state.serverModelCatalog, state.serverModelConnections);
     persistModelProviders(modelProviders);
     return { deviceModelProviders, modelProviders };
+  }),
+  upsertServerModelConnection: (connection) => set((state) => {
+    const serverModelConnections = state.serverModelConnections.some((item) => item.id === connection.id)
+      ? state.serverModelConnections.map((item) => (item.id === connection.id ? connection : item))
+      : [...state.serverModelConnections, connection];
+    return {
+      serverModelConnections,
+      modelProviders: mergeModelProviderSources(state.deviceModelProviders, state.serverModelCatalog, serverModelConnections),
+    };
   }),
   refreshModelProvidersFromWaggleConfig: async () => {
     if (!window.waggleDesktop) return;

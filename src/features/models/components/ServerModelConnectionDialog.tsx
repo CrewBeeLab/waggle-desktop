@@ -109,6 +109,7 @@ export function ServerModelConnectionDialog({
   const selectedProjectId = useUIStore((state) => state.selectedProjectId);
   const selectedSessionId = useUIStore((state) => state.selectedSessionId);
   const refresh = useUIStore((state) => state.refreshModelProvidersFromControlPlane);
+  const upsertServerModelConnection = useUIStore((state) => state.upsertServerModelConnection);
   const runtimeClient = useWaggleRuntimeStore((state) => state.client);
   const server = useWaggleRuntimeStore((state) => state.server);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
@@ -361,7 +362,7 @@ export function ServerModelConnectionDialog({
     setMessage(null);
     setFieldErrors({});
     try {
-      await runtimeClient.sdk.models.saveConnection({
+      const savedConnection = await runtimeClient.sdk.models.saveConnection({
         ...(initialConnection ? { id: initialConnection.id } : {}),
         displayName: displayName.trim(),
         providerId: providerId.trim(),
@@ -375,6 +376,7 @@ export function ServerModelConnectionDialog({
         ...(source === 'catalog' && catalog ? { catalogVersion: catalog.version } : {}),
       });
       await refresh(runtimeClient.sdk.models);
+      upsertServerModelConnection(savedConnection);
       setDirty(false);
       onClose();
     } catch (error) {

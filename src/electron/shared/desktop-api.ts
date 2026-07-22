@@ -51,7 +51,11 @@ export interface SaveWaggleModelProviderRequest {
   baseURL?: string;
   modelId: string;
   modelName?: string;
-  credential: { mode: 'env'; envKey: string } | { mode: 'local_api_key'; secret: string } | { mode: 'none' };
+  credential:
+    | { mode: 'env'; envKey: string }
+    | { mode: 'local_api_key'; secret: string }
+    | { mode: 'preserve'; providerId: string }
+    | { mode: 'none' };
   setDefault?: boolean;
 }
 
