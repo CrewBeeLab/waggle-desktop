@@ -28,7 +28,6 @@ function WorkbenchRecovery({ title, detail, retryLabel, onRetry }: { title: stri
 export function WorkbenchPage() {
   const { projectId } = useParams();
   const setProjectId = useUIStore((state) => state.setProjectId);
-  const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
   const server = useWaggleRuntimeStore((state) => state.server);
   const projectsStatus = useWaggleRuntimeStore((state) => state.projectsStatus);
   const projects = useWaggleRuntimeStore((state) => state.projects);
@@ -58,12 +57,11 @@ export function WorkbenchPage() {
 
   return (
     <div className="flex h-full w-full">
-      <Suspense fallback={sidebarCollapsed ? null : <div role="status" aria-label="Loading Workbench navigation" className="w-[348px] flex-shrink-0 border-r border-wg-border-subtle bg-wg-bg-app" />}>
-        <ProjectFilesPane />
+      <Suspense fallback={<div role="status" aria-label="Loading Workbench navigation" className="flex min-w-0 flex-1 bg-wg-bg-app" />}>
+        <ProjectFilesPane>
+          <Outlet />
+        </ProjectFilesPane>
       </Suspense>
-      <div className="flex min-w-0 flex-1 flex-col bg-wg-bg-app">
-        <Outlet />
-      </div>
     </div>
   );
 }

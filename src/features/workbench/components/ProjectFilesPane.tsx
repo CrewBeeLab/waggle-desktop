@@ -1,6 +1,6 @@
-import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Activity, Archive, Braces, ChevronDown, ChevronRight, Code2, Download, Ellipsis, FileText, Files, GitPullRequest, MessageSquare, Pencil, Plus, RefreshCcw, Search, Settings, ShieldQuestion, Wrench, X } from 'lucide-react';
+import { Activity, Archive, ChevronDown, ChevronRight, Code2, Download, Ellipsis, FileText, Files, GitPullRequest, MessageSquare, Pencil, Plus, RefreshCcw, Search, Settings, Wrench, X } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useUIStore, type SidebarTab } from '@/app/state/ui-store';
 import { sessionAttentionDetail, sessionAttentionLabel, sessionNeedsAttention, sessionStatusDotClass, sessionStatusLabel, sessionTimeGroup, sessionTimeGroupLabel, type SessionAttentionKind, type SessionTimeGroup } from '@/features/workbench/session-view-model';
@@ -54,24 +54,15 @@ const ChangeRow = memo(function ChangeRow({ change, selected, virtualize, onSele
   );
 });
 
-const sidebarTabs: Array<{ id: SidebarTab; label: string; icon: typeof MessageSquare; developerOnly?: boolean }> = [
+const sidebarTabs: Array<{ id: SidebarTab; label: string; icon: typeof MessageSquare }> = [
   { id: 'sessions', label: 'Sessions', icon: MessageSquare },
   { id: 'files', label: 'Files', icon: Files },
   { id: 'changes', label: 'Changes', icon: GitPullRequest },
   { id: 'artifacts', label: 'Outputs', icon: Download },
   { id: 'doctor', label: 'Doctor', icon: Activity },
-  { id: 'developer', label: 'Developer', icon: Code2, developerOnly: true },
 ];
 
-const developerRecords = [
-  { tab: 'developer.providerSurface' as const, label: 'Provider Surface', icon: Braces, description: 'RunProviderSurface public view and resolver snapshot.' },
-  { tab: 'developer.boundary' as const, label: 'Permissions & Scope', icon: ShieldQuestion, description: 'RunPermissionBoundary allow, ask, and deny view.' },
-  { tab: 'developer.activityLog' as const, label: 'Activity Log', icon: Activity, description: 'Trace-style event timeline and run activity.' },
-  { tab: 'developer.auditBundle' as const, label: 'Audit Bundle', icon: Download, description: 'Evidence summary and export entry point.' },
-  { tab: 'developer.raw' as const, label: 'Raw', icon: Braces, description: 'Raw JSON for debugging and reproducibility.' },
-];
-
-export function ProjectFilesPane() {
+export function ProjectFilesPane({ children }: { children: ReactNode }) {
   const { projectId } = useParams();
   const navigate = useNavigate();
   const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
@@ -130,10 +121,8 @@ export function ProjectFilesPane() {
   }, [projectId, refreshProjectChanges, refreshProjectFiles, selectedRunId, server.mode]);
 
   useEffect(() => {
-    if (!developerMode && activeSidebarTab === 'developer') {
-      setActiveSidebarTab('sessions');
-    }
-  }, [activeSidebarTab, developerMode, setActiveSidebarTab]);
+    if (activeSidebarTab === 'developer') setActiveSidebarTab('sessions');
+  }, [activeSidebarTab, setActiveSidebarTab]);
 
   useEffect(() => {
     setQuery('');
@@ -167,7 +156,7 @@ export function ProjectFilesPane() {
   }, [sessionActionsMenu]);
 
   const normalizedQuery = query.trim().toLowerCase();
-  const visibleSidebarTabs = useMemo(() => sidebarTabs.filter((tab) => !tab.developerOnly || developerMode), [developerMode]);
+  const visibleSidebarTabs = sidebarTabs;
   const activeActivity = sidebarTabs.find((tab) => tab.id === activeSidebarTab);
   const searchEnabled = activeSidebarTab === 'sessions' || activeSidebarTab === 'files' || activeSidebarTab === 'changes' || activeSidebarTab === 'artifacts';
   const changedPaths = useMemo(() => new Set(projectChanges.changes.map((change) => change.path)), [projectChanges.changes]);
@@ -264,16 +253,10 @@ export function ProjectFilesPane() {
   };
 
   const openSidebarTab = (tab: SidebarTab) => {
-    if (tab === 'developer' && !developerMode) {
-      setDeveloperMode(true);
-    }
     setActiveSidebarTab(tab);
+    if (tab !== 'sessions') setInspectorCollapsed(true);
     if (tab === 'doctor') {
       void refreshDiagnostics();
-    }
-    if (tab === 'developer') {
-      setActiveInspectorTab('developer.providerSurface');
-      setInspectorCollapsed(false);
     }
   };
 
@@ -356,6 +339,7 @@ export function ProjectFilesPane() {
 
   const selectFile = (path: string, hasChange: boolean) => {
     if (!projectId) return;
+    setActiveSidebarTab('sessions');
     setSelectedObject({ type: 'file', projectId, path });
     setActiveInspectorTab(hasChange ? 'changes' : 'details');
     setInspectorCollapsed(false);
@@ -372,17 +356,17 @@ export function ProjectFilesPane() {
 
   const selectChange = (path: string) => {
     if (!projectId) return;
-    setActiveSidebarTab('changes');
+    setActiveSidebarTab('sessions');
     setSelectedObject({ type: 'file', projectId, path });
     setActiveInspectorTab('changes');
     setInspectorCollapsed(false);
   };
 
-  if (sidebarCollapsed) return null;
+  if (sidebarCollapsed) return <div data-workbench-primary className="flex min-h-0 min-w-0 flex-1 flex-col bg-wg-bg-app">{children}</div>;
 
   return (
-    <div className="flex flex-shrink-0 border-r border-wg-border-subtle bg-wg-bg-app">
-      <nav className="flex w-12 flex-shrink-0 flex-col items-center border-r border-wg-border-subtle bg-wg-bg-panel/35 py-2" aria-label="Workbench activities">
+    <div className="flex h-full min-h-0 w-full min-w-0 bg-wg-bg-app">
+      <nav className="order-1 flex w-12 flex-shrink-0 flex-col items-center border-r border-wg-border-subtle bg-wg-bg-panel/35 py-2" aria-label="Workbench activities">
         <div className="flex flex-col gap-1">
           {visibleSidebarTabs.map((tab) => {
             const Icon = tab.icon;
@@ -408,13 +392,13 @@ export function ProjectFilesPane() {
           <Link to="/settings" title="Settings" aria-label="Settings" className="flex h-9 w-9 items-center justify-center rounded-md border border-transparent text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
             <Settings size={16} />
           </Link>
-          <button type="button" onClick={() => developerMode ? toggleDeveloperMode() : openSidebarTab('developer')} title="Developer Mode" aria-label="Developer Mode" aria-pressed={developerMode} className={cn('flex h-9 w-9 items-center justify-center rounded-md border border-transparent text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary', developerMode && 'border-wg-border-default bg-wg-bg-surface text-wg-honey')}>
+          <button type="button" onClick={() => { if (developerMode) toggleDeveloperMode(); else { setDeveloperMode(true); setActiveSidebarTab('sessions'); setActiveInspectorTab('developer.providerSurface'); setInspectorCollapsed(false); } }} title="Developer Mode" aria-label="Developer Mode" aria-pressed={developerMode} className={cn('flex h-9 w-9 items-center justify-center rounded-md border border-transparent text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary', developerMode && 'border-wg-border-default bg-wg-bg-surface text-wg-honey')}>
             <Code2 size={16} />
           </button>
         </div>
       </nav>
 
-    <aside className="flex w-[300px] flex-shrink-0 flex-col bg-wg-bg-app">
+    <aside data-workbench-context-side={activeSidebarTab === 'sessions' ? 'left' : 'right'} className={cn('flex w-[300px] flex-shrink-0 flex-col bg-wg-bg-app', activeSidebarTab === 'sessions' ? 'order-1 border-r border-wg-border-subtle' : 'order-3 border-l border-wg-border-subtle')}>
       <div className="border-b border-wg-border-subtle px-3 py-3">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -599,7 +583,7 @@ export function ProjectFilesPane() {
 
         {activeSidebarTab === 'artifacts' && (
           <Suspense fallback={<div role="status" className="p-3 text-xs text-wg-text-muted">Loading outputs...</div>}>
-            <ProjectOutputsPane projectId={projectId} query={query} refreshRevision={outputsRefreshRevision} />
+            <ProjectOutputsPane projectId={projectId} query={query} refreshRevision={outputsRefreshRevision} onOpenDetail={() => setActiveSidebarTab('sessions')} />
           </Suspense>
         )}
 
@@ -644,27 +628,9 @@ export function ProjectFilesPane() {
           </div>
         )}
 
-        {activeSidebarTab === 'developer' && developerMode && (
-          <div className="space-y-2 px-2">
-            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs leading-relaxed text-wg-text-muted">
-              Developer Mode keeps governance records discoverable without making them the default user path.
-            </div>
-            {developerRecords.map((record) => {
-              const Icon = record.icon;
-              return (
-                <button key={record.tab} type="button" onClick={() => { setActiveInspectorTab(record.tab); setInspectorCollapsed(false); }} className="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
-                  <Icon size={14} className="mt-0.5 flex-shrink-0 text-wg-honey" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-xs font-medium text-wg-text-primary">{record.label}</span>
-                    <span className="mt-1 block text-xs leading-relaxed text-wg-text-muted">{record.description}</span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
     </aside>
+      <div data-workbench-primary className="order-2 flex min-h-0 min-w-0 flex-1 flex-col bg-wg-bg-app">{children}</div>
       {sessionActionsMenu && (() => {
         const session = sessions.find((item) => item.id === sessionActionsMenu.sessionId);
         if (!session) return null;

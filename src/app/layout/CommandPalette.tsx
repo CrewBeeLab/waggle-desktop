@@ -35,10 +35,12 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const [activeIndex, setActiveIndex] = useState(0);
   const selectedProjectId = useUIStore((state) => state.selectedProjectId);
   const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
+  const activeSidebarTab = useUIStore((state) => state.activeSidebarTab);
   const inspectorCollapsed = useUIStore((state) => state.inspectorCollapsed);
   const developerMode = useUIStore((state) => state.developerMode);
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
   const setActiveSidebarTab = useUIStore((state) => state.setActiveSidebarTab);
+  const setInspectorCollapsed = useUIStore((state) => state.setInspectorCollapsed);
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const setConnectControlPlaneOpen = useUIStore((state) => state.setConnectControlPlaneOpen);
   const toggleSidebar = useUIStore((state) => state.toggleSidebar);
@@ -56,6 +58,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const commands = useMemo<PaletteCommand[]>(() => {
     const openActivity = (tab: SidebarTab) => {
       setActiveSidebarTab(tab);
+      if (tab !== 'sessions') setInspectorCollapsed(true);
       if (sidebarCollapsed) toggleSidebar();
     };
     const projectCommands: PaletteCommand[] = selectedProjectId ? [
@@ -87,7 +90,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         id: 'view.sidebar', label: sidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar', group: 'View', icon: PanelLeft, keywords: 'toggle project activity rail', run: toggleSidebar,
       },
       ...(selectedProjectId ? [{
-        id: 'view.inspector', label: inspectorCollapsed ? 'Show Inspector' : 'Hide Inspector', group: 'View' as const, icon: PanelRight, keywords: 'toggle details approval diff', run: toggleInspector,
+        id: 'view.inspector', label: inspectorCollapsed ? 'Show Inspector' : 'Hide Inspector', group: 'View' as const, icon: PanelRight, keywords: 'toggle details approval diff', run: () => { if (activeSidebarTab !== 'sessions') setActiveSidebarTab('sessions'); toggleInspector(); },
       }] : []),
       {
         id: 'view.developer', label: developerMode ? 'Disable Developer Mode' : 'Enable Developer Mode', group: 'View', icon: Code2, keywords: 'trace evidence raw governance', run: toggleDeveloperMode,
@@ -103,7 +106,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         id: 'application.settings', label: 'Open Settings', group: 'Application', icon: Settings, keywords: 'models providers configuration', run: () => navigate('/settings'),
       },
     ];
-  }, [developerMode, inspectorCollapsed, navigate, selectedProjectId, server.status, setActiveSidebarTab, setConnectControlPlaneOpen, setDiagnosticsOpen, setSelectedObject, sidebarCollapsed, toggleDeveloperMode, toggleInspector, toggleSidebar]);
+  }, [activeSidebarTab, developerMode, inspectorCollapsed, navigate, selectedProjectId, server.status, setActiveSidebarTab, setConnectControlPlaneOpen, setDiagnosticsOpen, setInspectorCollapsed, setSelectedObject, sidebarCollapsed, toggleDeveloperMode, toggleInspector, toggleSidebar]);
 
   const filteredCommands = useMemo(() => {
     const normalized = query.trim().toLowerCase();

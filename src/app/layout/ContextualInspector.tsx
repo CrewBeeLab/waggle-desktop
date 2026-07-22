@@ -915,7 +915,7 @@ export function ContextualInspector() {
               </button>
             )}
             {visibleActivityEvents.map((event, index) => (
-              <div key={`${event.kind}-${event.kind === 'run_event' ? event.sequence : activityStart + index}`} className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3" style={{ contentVisibility: 'auto', containIntrinsicSize: '64px' }}>
+              <div data-developer-activity-row key={`${event.kind}-${event.kind === 'run_event' ? event.sequence : activityStart + index}`} className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3" style={{ contentVisibility: 'auto', containIntrinsicSize: '64px' }}>
                 <div className="text-sm text-wg-text-primary">{summarizeRunEvent(event)}</div>
                 <div className="mt-1 font-mono text-[10px] text-wg-text-faint">{event.kind === 'run_event' ? `#${event.sequence} ${event.type}` : 'unknown event'}</div>
               </div>

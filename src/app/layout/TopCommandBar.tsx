@@ -20,6 +20,7 @@ export function TopCommandBar() {
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const setConnectControlPlaneOpen = useUIStore((state) => state.setConnectControlPlaneOpen);
   const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
+  const activeSidebarTab = useUIStore((state) => state.activeSidebarTab);
   const toggleSidebar = useUIStore((state) => state.toggleSidebar);
   const inspectorCollapsed = useUIStore((state) => state.inspectorCollapsed);
   const toggleInspector = useUIStore((state) => state.toggleInspector);
@@ -229,7 +230,7 @@ export function TopCommandBar() {
             >
               {sidebarCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
             </button>
-            {inspectorCollapsed && (
+            {inspectorCollapsed && activeSidebarTab === 'sessions' && (
               <button
                 type="button"
                 onClick={toggleInspector}

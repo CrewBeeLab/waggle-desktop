@@ -9,6 +9,7 @@ interface ProjectOutputsPaneProps {
   projectId?: string;
   query: string;
   refreshRevision: number;
+  onOpenDetail?: () => void;
 }
 
 interface OutputItem {
@@ -31,7 +32,7 @@ interface OutputsState {
   limited?: boolean;
 }
 
-export default function ProjectOutputsPane({ projectId, query, refreshRevision }: ProjectOutputsPaneProps) {
+export default function ProjectOutputsPane({ projectId, query, refreshRevision, onOpenDetail }: ProjectOutputsPaneProps) {
   const client = useWaggleRuntimeStore((state) => state.client);
   const server = useWaggleRuntimeStore((state) => state.server);
   const bootstrap = useWaggleRuntimeStore((state) => state.bootstrap);
@@ -95,6 +96,7 @@ export default function ProjectOutputsPane({ projectId, query, refreshRevision }
   const retry = () => setRetryRevision((current) => current + 1);
   const selectOutput = (output: OutputItem) => {
     if (!projectId) return;
+    onOpenDetail?.();
     setSelectedObject({ type: 'artifact', projectId, path: output.path, ...(output.artifact ? { artifact: output.artifact } : {}) });
     setActiveInspectorTab('details');
     setInspectorCollapsed(false);

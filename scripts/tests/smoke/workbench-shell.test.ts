@@ -103,7 +103,10 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.doesNotMatch(projectFilesPane, /gridTemplateColumns/);
   assert.match(projectFilesPane, /refreshDiagnostics/);
   assert.match(projectFilesPane, /Runtime checks/);
-  assert.match(projectFilesPane, /Developer Mode keeps governance records discoverable/);
+  assert.match(projectFilesPane, /data-workbench-context-side/);
+  assert.match(projectFilesPane, /activeSidebarTab === 'sessions' \? 'left' : 'right'/);
+  assert.match(projectFilesPane, /setActiveSidebarTab\('sessions'\);[\s\S]*setSelectedObject/);
+  assert.doesNotMatch(projectFilesPane, /Developer Mode keeps governance records discoverable/, 'developer diagnostics belong in the on-demand Inspector, not a permanent navigation pane');
   assert.match(projectFilesPane, /setActiveInspectorTab\(hasChange \? 'changes' : 'details'\)/);
   assert.match(projectFilesPane, /setInspectorCollapsed\(false\)/);
   assert.match(projectFilesPane, /setDiagnosticsOpen/);
@@ -280,7 +283,7 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(topCommandBar, /toggleSidebar/);
   assert.doesNotMatch(topCommandBar, /aria-label="Diagnostics"/, 'connected workbench diagnostics belongs to the status bar, not a duplicate title-bar icon');
   assert.doesNotMatch(topCommandBar, /title="Developer Mode"/, 'Developer Mode belongs to the workbench activity rail and command palette');
-  assert.match(topCommandBar, /inspectorCollapsed && \(/);
+  assert.match(topCommandBar, /inspectorCollapsed && activeSidebarTab === 'sessions' && \(/);
   assert.doesNotMatch(topCommandBar, /Hide Inspector/, 'the open Inspector owns its close action');
   assert.match(topCommandBar, /title="Settings" aria-label="Settings"/);
   assert.match(topCommandBar, /flex h-7 w-7 items-center justify-center/);

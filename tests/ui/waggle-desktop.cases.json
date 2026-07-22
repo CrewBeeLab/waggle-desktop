@@ -122,6 +122,30 @@
       ]
     },
     {
+      "id": "FE-VIS-10",
+      "title": "Governed workspace context opens on the right",
+      "requirement": "Engineering context uses one exclusive right pane while Session navigation remains the left-side task surface.",
+      "risk": "high",
+      "tags": ["layout", "files", "session-first", "live-safe"],
+      "steps": [
+        { "action": "click", "selector": "a[title=\"Open start window\"]", "label": "Open the Project picker" },
+        { "action": "waitForSelector", "selector": "button[aria-label^=\"Open project \"]", "label": "Wait for a Project" },
+        { "action": "click", "selector": "button[aria-label^=\"Open project \"]", "index": 0, "label": "Enter a Project Workbench" },
+        { "action": "click", "selector": "nav[aria-label=\"Workbench activities\"] button[aria-label=\"Files\"]", "label": "Open governed Files" },
+        { "action": "waitForSelector", "selector": "[data-workbench-context-side=\"right\"]", "label": "Wait for the right context pane" },
+        { "action": "assertAttribute", "selector": "[data-workbench-context-side]", "name": "data-workbench-context-side", "value": "right", "label": "Keep engineering context on the right" },
+        { "action": "assertExpression", "expression": "(() => { const pane = document.querySelector('[data-workbench-context-side=\"right\"]')?.getBoundingClientRect(); const primary = document.querySelector('[data-workbench-primary]')?.getBoundingClientRect(); return Boolean(pane && primary && pane.left >= primary.right - 1 && !document.querySelector('[data-workbench-inspector-mode]') && !document.querySelector('button[aria-label=\"Show Inspector\"]')); })()", "message": "Files did not replace Inspector with one right governed-context pane.", "label": "Keep one exclusive right pane" },
+        { "action": "setViewport", "width": 1027, "height": 638, "label": "Enter minimum viewport" },
+        { "action": "wait", "ms": 150, "label": "Settle compact context layout" },
+        { "action": "assertExpression", "expression": "(() => { const rect = document.querySelector('[data-workbench-context-side=\"right\"]')?.getBoundingClientRect(); return Boolean(rect && rect.left >= -1 && rect.right <= window.innerWidth + 1 && rect.top >= -1 && rect.bottom <= window.innerHeight + 1); })()", "message": "The right governed-context pane left the compact viewport.", "label": "Keep governed context visible" },
+        { "action": "assertNoHorizontalOverflow", "label": "Reject compact overflow" },
+        { "action": "screenshot", "name": "right-governed-workspace", "label": "Capture right-side project context" },
+        { "action": "resetViewport", "label": "Restore window viewport" },
+        { "action": "click", "selector": "nav[aria-label=\"Workbench activities\"] button[aria-label=\"Sessions\"]", "label": "Return to Session navigation" },
+        { "action": "assertAttribute", "selector": "[data-workbench-context-side]", "name": "data-workbench-context-side", "value": "left", "label": "Restore left Session navigation" }
+      ]
+    },
+    {
       "id": "FE-VIS-07",
       "title": "Compact Workbench preserves context and avoids overflow",
       "requirement": "At the minimum supported content viewport, command chrome compacts while task controls remain reachable.",
