@@ -4,6 +4,7 @@ type RunErrorNoticePanelProps = {
   notice: RunErrorNotice | string;
   onOpenDiagnostics?: () => void;
   onChooseModel?: () => void;
+  onStartNewSession?: () => void;
   className?: string;
 };
 
@@ -13,7 +14,7 @@ const normalizeNotice = (notice: RunErrorNotice | string): RunErrorNotice => (
     : notice
 );
 
-export function RunErrorNoticePanel({ notice, onOpenDiagnostics, onChooseModel, className = '' }: RunErrorNoticePanelProps) {
+export function RunErrorNoticePanel({ notice, onOpenDiagnostics, onChooseModel, onStartNewSession, className = '' }: RunErrorNoticePanelProps) {
   const normalized = normalizeNotice(notice);
 
   return (
@@ -34,6 +35,11 @@ export function RunErrorNoticePanel({ notice, onOpenDiagnostics, onChooseModel, 
           {normalized.recoveryAction === 'choose_model' && onChooseModel && (
             <button type="button" data-run-error-action="choose-model" onClick={onChooseModel} className="min-h-8 rounded border border-wg-danger/40 bg-wg-danger/5 px-2 font-medium transition-colors hover:bg-wg-danger/20">
               Choose model
+            </button>
+          )}
+          {normalized.recoveryAction === 'new_session' && onStartNewSession && (
+            <button type="button" data-run-error-action="new-session" onClick={onStartNewSession} className="min-h-8 rounded border border-wg-danger/40 bg-wg-danger/5 px-2 font-medium transition-colors hover:bg-wg-danger/20">
+              Start in new Session
             </button>
           )}
           {onOpenDiagnostics && (

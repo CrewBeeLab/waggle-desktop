@@ -44,6 +44,7 @@ const createManagedProject = process.env.WAGGLE_DESKTOP_LIVE_CREATE_MANAGED_PROJ
 const reviewDiffBeforeDecision = process.env.WAGGLE_DESKTOP_LIVE_REVIEW_DIFF === '1';
 const requireRealtimeUi = process.env.WAGGLE_DESKTOP_LIVE_REQUIRE_REALTIME_UI === '1';
 const requireToolProgressUi = process.env.WAGGLE_DESKTOP_LIVE_REQUIRE_TOOL_PROGRESS_UI === '1';
+const recoverAgentPackageVersion = process.env.WAGGLE_DESKTOP_LIVE_RECOVER_AGENT_PACKAGE_VERSION === '1';
 const minimumToolCallsRaw = process.env.WAGGLE_DESKTOP_LIVE_MIN_TOOL_CALLS?.trim();
 const minimumToolCalls = minimumToolCallsRaw === undefined || minimumToolCallsRaw === '' ? 0 : Number(minimumToolCallsRaw);
 if (!Number.isInteger(minimumToolCalls) || minimumToolCalls < 0) {
@@ -58,7 +59,7 @@ const requestedCompletionTimeoutMs = Number(process.env.WAGGLE_DESKTOP_LIVE_COMP
 if (!Number.isFinite(requestedCompletionTimeoutMs) || requestedCompletionTimeoutMs <= 0) {
   throw new Error(`Invalid WAGGLE_DESKTOP_LIVE_COMPLETION_TIMEOUT_MS: ${process.env.WAGGLE_DESKTOP_LIVE_COMPLETION_TIMEOUT_MS}`);
 }
-const completionTimeoutMs = Math.min(900_000, Math.max(60_000, requestedCompletionTimeoutMs));
+const completionTimeoutMs = Math.min(3_600_000, Math.max(60_000, requestedCompletionTimeoutMs));
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -264,11 +265,11 @@ const pageHelpers = String.raw`
     }
     throw new Error('Selector not found: ' + selector + '\nVisible text:\n' + textOf().slice(0, 2000));
   };
-  const waitRunSubmission = async (expectedTask, timeout = 60000) => {
+  const waitRunSubmission = async (expectedTask, previousHash, timeout = 60000) => {
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
       const text = textOf();
-      if (location.hash.includes('/session/') && location.hash.includes('runId=')) return true;
+      if (location.hash !== previousHash && location.hash.includes('/session/') && location.hash.includes('runId=')) return true;
       if (text.includes(expectedTask)) return true;
       if (text.includes('Run setup failed') || text.includes('Task failed') || text.includes('500 Internal Server Error')) {
         throw new Error('Run submission failed before navigation. Visible text:\n' + text.slice(0, 2000));
@@ -306,6 +307,19 @@ const pageHelpers = String.raw`
       await sleep(250);
     }
     throw new Error('Workbench did not render. Visible text:\n' + textOf().slice(0, 2000));
+  };
+  const waitComposerReady = async (timeout = 30000) => {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+      const textarea = document.querySelector('textarea');
+      if (visible(textarea) && !textarea.disabled) return textarea;
+      const text = textOf();
+      if (text.includes('Run setup failed') || text.includes('Task failed') || text.includes('500 Internal Server Error')) {
+        throw new Error('Composer recovery failed. Visible text:\n' + text.slice(0, 2000));
+      }
+      await sleep(250);
+    }
+    throw new Error('Composer did not become ready within ' + timeout + 'ms. Visible text:\n' + textOf().slice(0, 2000));
   };
   const setTextarea = async (value) => {
     const textarea = document.querySelector('textarea');
@@ -429,7 +443,7 @@ const pageHelpers = String.raw`
     }
     throw new Error('Workbench did not open from the first visible semantic Project action. Visible text:\n' + textOf().slice(0, 2000));
   };
-  return { textOf, waitText, waitTextNormalized, waitSelector, waitRunSubmission, waitAppReady, waitNotConnecting, waitWorkbenchReady, setTextarea, setFirstTextInput, clickText, clickSend, selectAgent, selectReasoningEffort, openProjectIfNeeded, sleep };
+  return { textOf, waitText, waitTextNormalized, waitSelector, waitRunSubmission, waitAppReady, waitNotConnecting, waitWorkbenchReady, waitComposerReady, setTextarea, setFirstTextInput, clickText, clickSend, selectAgent, selectReasoningEffort, openProjectIfNeeded, sleep };
 })()
 `;
 
@@ -502,8 +516,9 @@ async function main() {
       await call(`window.location.hash = ${JSON.stringify(String(workbenchHash))}; await h.waitWorkbenchReady(30000); return true;`);
     }
     if (forceNewSession) {
-      await call(`await h.clickText('New Session'); await h.sleep(500); await h.waitWorkbenchReady(30000); return true;`);
+      await call(`await h.clickText('New Session'); await h.waitWorkbenchReady(30000); await h.waitComposerReady(30000); return true;`);
     }
+    await call(`await h.waitComposerReady(30000); return true;`);
     if (requestedAgentLabel) {
       await call(`await h.selectAgent(${JSON.stringify(requestedAgentLabel)}); return true;`);
     }
@@ -524,8 +539,28 @@ async function main() {
       console.log('[live-ui] expected local filesystem boundary guidance passed', JSON.stringify({ projectId: resolvedProjectId, submissionFeedback }));
       return;
     }
-    await call(`await h.waitRunSubmission(${JSON.stringify(task.slice(0, 60))}, 60000); await h.sleep(${requireRealtimeUi ? 100 : 2500}); const text = h.textOf(); if (text.includes('500 Internal Server Error')) throw new Error('UI still shows 500: ' + text.slice(0, 1500)); if (text.includes('Run setup failed')) throw new Error('UI still shows run setup failure: ' + text.slice(0, 1500)); return text.slice(0, 2000);`);
-    const routeHash = await call(`const deadline = Date.now() + 30000; while (Date.now() < deadline) { if (location.hash.includes('/session/') && location.hash.includes('runId=')) return location.hash; await h.sleep(200); } throw new Error('Run route did not expose sessionId/runId: ' + location.hash);`);
+    await call(`await h.waitRunSubmission(${JSON.stringify(task.slice(0, 60))}, ${JSON.stringify(routeBeforeSubmit)}, 60000); await h.sleep(${requireRealtimeUi ? 100 : 2500}); const text = h.textOf(); if (text.includes('500 Internal Server Error')) throw new Error('UI still shows 500: ' + text.slice(0, 1500)); if (text.includes('Run setup failed')) throw new Error('UI still shows run setup failure: ' + text.slice(0, 1500)); return text.slice(0, 2000);`);
+    const routeHash = await call(`
+      const deadline = Date.now() + 60000;
+      let recoveryAttempted = false;
+      while (Date.now() < deadline) {
+        if (location.hash !== ${JSON.stringify(routeBeforeSubmit)} && location.hash.includes('/session/') && location.hash.includes('runId=')) return location.hash;
+        const alerts = Array.from(document.querySelectorAll('[role="alert"]'))
+          .filter((element) => element.getClientRects().length > 0)
+          .map((element) => element.textContent?.trim())
+          .filter(Boolean);
+        const recovery = document.querySelector('button[data-run-error-action="new-session"]');
+        if (${recoverAgentPackageVersion} && !recoveryAttempted && recovery && alerts.some((alert) => alert.includes('agent_package_version_mismatch'))) {
+          recoveryAttempted = true;
+          recovery.click();
+          await h.sleep(200);
+          continue;
+        }
+        if (alerts.length > 0 && !recoveryAttempted) throw new Error('Run creation failed before route advance. Alerts:\\n' + alerts.join('\\n---\\n'));
+        await h.sleep(200);
+      }
+      throw new Error('Run route did not advance to a new sessionId/runId: ' + location.hash + '\\nVisible text tail:\\n' + h.textOf().slice(-2000));
+    `);
     const routeMatch = String(routeHash).match(/#\/workbench\/([^/]+)\/session\/([^?]+)\?[^#]*runId=([^&]+)/);
     const routeProjectId = routeMatch ? decodeURIComponent(routeMatch[1]) : resolvedProjectId;
     const routeSessionId = routeMatch ? decodeURIComponent(routeMatch[2]) : undefined;
@@ -640,13 +675,36 @@ async function main() {
       }
     }
     if (liveDecision) {
-      const decisionLabel = liveDecision === 'approve' ? 'Approve once' : 'Deny';
-      const decisionDeadline = Date.now() + approvalTimeoutMs;
-      let actionRequired = false;
+      const decisionDeadline = Date.now() + completionTimeoutMs;
+      const decidedConfirmationIds = new Set();
       let terminalStatus;
       while (Date.now() < decisionDeadline) {
-        actionRequired = Boolean(await call(`return h.textOf().includes('Action required');`));
-        if (actionRequired) break;
+        const pendingConfirmationId = await call(`
+          const card = Array.from(document.querySelectorAll('[data-approval-status="pending"][data-confirmation-id]'))
+            .find((candidate) => candidate.getClientRects().length > 0);
+          return card?.getAttribute('data-confirmation-id') ?? '';
+        `);
+        if (pendingConfirmationId && !decidedConfirmationIds.has(pendingConfirmationId)) {
+          const decidedId = await call(`
+            const card = Array.from(document.querySelectorAll('[data-approval-status="pending"][data-confirmation-id]'))
+              .find((candidate) => candidate.getAttribute('data-confirmation-id') === ${JSON.stringify(pendingConfirmationId)} && candidate.getClientRects().length > 0);
+            if (!card) throw new Error('Pending approval card disappeared before review');
+            ${reviewDiffBeforeDecision ? "card.querySelector('[data-approval-review]')?.click();" : ''}
+            const deadline = Date.now() + ${approvalTimeoutMs};
+            let decision;
+            while (Date.now() < deadline) {
+              decision = card.querySelector('[data-approval-decision=${liveDecision}]');
+              if (decision && !decision.disabled) break;
+              await h.sleep(250);
+            }
+            if (!decision || decision.disabled) throw new Error('Approval decision did not become ready after governed review');
+            decision.click();
+            return card.getAttribute('data-confirmation-id');
+          `, approvalTimeoutMs + 5000);
+          decidedConfirmationIds.add(decidedId);
+          await sleep(500);
+          continue;
+        }
         const runResponse = await fetch(`${baseUrl}/waggle/v1/runs/${routeRunId}`);
         if (runResponse.ok) {
           const runRecord = await runResponse.json();
@@ -657,12 +715,10 @@ async function main() {
         }
         await sleep(500);
       }
-      if (actionRequired) {
-        await call(`${reviewDiffBeforeDecision ? "await h.clickText('Review diff'); await h.waitText('DIFF', 30000);" : ''} await h.clickText(${JSON.stringify(decisionLabel)}); return true;`, 45_000);
-      } else if (requireDecision) {
+      if (requireDecision && decidedConfirmationIds.size === 0) {
         throw new Error(`Expected an approval decision for run ${routeRunId}, but it reached ${terminalStatus ?? 'the approval timeout'} without Action required`);
       } else if (!terminalStatus) {
-        throw new Error(`Timed out waiting for an optional approval or terminal state for run ${routeRunId}`);
+        throw new Error(`Timed out after ${completionTimeoutMs}ms while supervising approvals for run ${routeRunId}; decisions=${decidedConfirmationIds.size}`);
       }
     }
 

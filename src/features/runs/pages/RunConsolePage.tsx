@@ -562,13 +562,20 @@ export function RunConsolePage() {
 
         const applyEvent = (event: ClientRunEvent) => {
           appendLiveTimelineEvent(event);
-          const previousPendingConfirmationCount = state.pendingConfirmations.length;
+          const previousPendingConfirmationIds = state.pendingConfirmations
+            .map((confirmation, index) => confirmationId(confirmation, index))
+            .sort()
+            .join('|');
           state = reduceRunViewStateWithoutHistory(state, event);
           setRunEventCursor(runId, state.lastSequence);
           scheduleLiveRunStateFlush(state);
           setLiveRunError(null);
 
-          const confirmationStateChanged = state.pendingConfirmations.length !== previousPendingConfirmationCount;
+          const nextPendingConfirmationIds = state.pendingConfirmations
+            .map((confirmation, index) => confirmationId(confirmation, index))
+            .sort()
+            .join('|');
+          const confirmationStateChanged = nextPendingConfirmationIds !== previousPendingConfirmationIds;
           if (confirmationStateChanged) {
             schedulePendingActionsRefresh(runId, event.kind === 'run_event' ? event.sequence : state.lastSequence);
           }
@@ -663,7 +670,7 @@ export function RunConsolePage() {
 
   const isSelected = (toolCallId: string) => selectedObject.type === 'toolCall' && selectedObject.toolCallId === toolCallId;
 
-  const reviewDiff = async (path?: string, confirmationId?: string) => {
+  const reviewDiff = async (path?: string, confirmationId?: string, explicitDiffId?: string) => {
     setActiveInspectorTab('changes');
     setInspectorCollapsed(false);
     if (!projectId) return;
@@ -671,7 +678,7 @@ export function RunConsolePage() {
     if (requestedPath) setSelectedObject({ type: 'file', projectId, path: requestedPath });
     if (runId) await refreshProjectChanges(projectId, runId);
     const runtime = useWaggleRuntimeStore.getState();
-    const actionDiffId = confirmationId ? runtime.pendingActions.find((action) => action.id === confirmationId)?.diffId : undefined;
+    const actionDiffId = explicitDiffId ?? (confirmationId ? runtime.pendingActions.find((action) => action.id === confirmationId)?.diffId : undefined);
     const relatedChange = runtime.projectChanges.changes.find((change) => change.path !== 'pending-change' && (actionDiffId
       ? change.diffId === actionDiffId
       : requestedPath ? change.path === requestedPath : change.runId === runId && Boolean(change.diffId)));
@@ -684,13 +691,13 @@ export function RunConsolePage() {
     }
   };
 
-  const canApproveConfirmation = (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => {
+  const canApproveConfirmation = (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none', explicitDiffId?: string) => {
     const action = pendingActions.find((candidate) => candidate.id === confirmationId);
     return evaluateConfirmationReview({
       id: confirmationId,
       runId: action?.runId ?? runId ?? '',
       target: action?.target ?? target,
-      diffId: action?.diffId,
+      diffId: explicitDiffId ?? action?.diffId,
       requiredReview,
     }, projectChanges.changes, reviewedChangeTargets).ready;
   };
@@ -717,7 +724,7 @@ export function RunConsolePage() {
     );
   };
 
-  const submitTask = async (taskInput: string, retryOfRunId?: string) => {
+  const submitTask = async (taskInput: string, retryOfRunId?: string, newSessionAgentPackageId?: string) => {
     if (!projectId || !taskInput.trim() || creatingRun || runCreationInFlightRef.current || runIsActive) return;
     if (routeSessionUnavailable) {
       setRunActionError('This session is archived or unavailable. Choose an active session or create a new one before sending.');
@@ -746,11 +753,11 @@ export function RunConsolePage() {
     try {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
       const nextRunId = await createWorkbenchRun(projectId, createComposerRunOptions({
-        selectedAgent,
+        selectedAgent: newSessionAgentPackageId ? { agentPackageId: newSessionAgentPackageId } : selectedAgent,
         selectedModel,
         currentProvider,
         reasoningEffort,
-        sessionId: sessionId === 'sdk' ? undefined : sessionId,
+        sessionId: newSessionAgentPackageId ? undefined : sessionId === 'sdk' ? undefined : sessionId,
         task,
       }));
       setLocalRunId(nextRunId.runId);
@@ -758,7 +765,8 @@ export function RunConsolePage() {
       setOptimisticMessages((current) => current.map((message) => message.runId === pendingRunId
         ? { ...message, runId: nextRunId.runId, pending: false }
         : message));
-      navigate(`/workbench/${encodeURIComponent(projectId)}/session/${encodeURIComponent(sessionId ?? 'sdk')}?runId=${encodeURIComponent(nextRunId.runId)}`, {
+      const nextSessionId = nextRunId.sessionId ?? (newSessionAgentPackageId ? undefined : sessionId) ?? 'sdk';
+      navigate(`/workbench/${encodeURIComponent(projectId)}/session/${encodeURIComponent(nextSessionId)}?runId=${encodeURIComponent(nextRunId.runId)}`, {
         replace: true,
         state: { optimisticUserMessage: task, runId: nextRunId.runId },
       });
@@ -783,6 +791,15 @@ export function RunConsolePage() {
   };
 
   const createFollowUpRun = async () => submitTask(composerText);
+
+  const startTaskInNewSession = async () => {
+    const agentPackageId = activeSession?.agentPackageId;
+    if (!agentPackageId || !agentPackages.some((agentPackage) => agentPackage.id === agentPackageId && agentPackage.canStartRuns)) {
+      setRunActionError('The current Agent package is unavailable. Refresh the Workbench or choose an Agent package in a new Session.');
+      return;
+    }
+    await submitTask(composerText, undefined, agentPackageId);
+  };
 
   const openComposerModelPicker = () => {
     composerContainerRef.current?.querySelector<HTMLButtonElement>('button[aria-label="Choose model"]')?.click();
@@ -993,7 +1010,7 @@ export function RunConsolePage() {
 
       <div className="z-10 flex-shrink-0 border-t border-wg-border-subtle bg-wg-bg-app p-4 pb-6" onClick={(event) => event.stopPropagation()}>
         <div ref={composerContainerRef} className="relative mx-auto w-full max-w-4xl rounded-md border border-wg-border-default bg-wg-bg-surface shadow-sm focus-within:border-wg-border-strong focus-within:ring-1 focus-within:ring-wg-border-strong transition-all">
-          {runActionError && <RunErrorNoticePanel notice={runActionError} onChooseModel={openComposerModelPicker} onOpenDiagnostics={() => setDiagnosticsOpen(true)} className="m-2 mb-0" />}
+          {runActionError && <RunErrorNoticePanel notice={runActionError} onChooseModel={openComposerModelPicker} onStartNewSession={() => void startTaskInNewSession()} onOpenDiagnostics={() => setDiagnosticsOpen(true)} className="m-2 mb-0" />}
           <WorkbenchComposerInput
             value={composerText}
             onValueChange={setComposerText}

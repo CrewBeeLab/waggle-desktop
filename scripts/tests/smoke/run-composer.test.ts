@@ -864,6 +864,7 @@ const verifyApprovalDiffArtifactTimelineSmoke = () => {
   assert.deepEqual(timeline.map((segment) => segment.type), ['tool_call', 'diff_summary', 'approval', 'artifact']);
   const approval = timeline.find((segment) => segment.type === 'approval');
   assert.equal(approval?.requiredReview, 'diff');
+  assert.equal(approval?.diffId, 'diff_1');
   assert.ok(approval?.actions.includes('approve_once'));
   const diff = timeline.find((segment) => segment.type === 'diff_summary');
   assert.equal(diff?.changedFiles[0], 'src/app.ts +3 -1');
@@ -1895,6 +1896,11 @@ export const verifyRunComposerSmoke = async () => {
   assert.equal(composerServerError.action, 'Open Diagnostics or check Control Plane logs.');
   assert.equal(composerServerError.rawError, 'Waggle API request failed: 500 Internal Server Error');
   assert.equal(composerServerError.userImpact, 'Message was not sent.');
+  const agentPackageRecovery = describeComposerSendError(new Error('Waggle API request failed: 409 agent_package_version_mismatch'), 'follow-up');
+  assert.equal(agentPackageRecovery.title, 'Agent package changed');
+  assert.equal(agentPackageRecovery.reason, 'This Session is pinned to an older Agent package version and cannot be changed in place.');
+  assert.equal(agentPackageRecovery.recoveryAction, 'new_session');
+  assert.match(agentPackageRecovery.action, /new Session with the current Agent package/);
 
   const policyReasons = [
     'model_connection_not_found',
@@ -1939,6 +1945,23 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runErrorNoticePanel, /normalized\.rawError/);
   assert.match(runErrorNoticePanel, /Impact:/);
   assert.match(runErrorNoticePanel, /data-run-error-action="choose-model"/);
+  assert.match(runErrorNoticePanel, /data-run-error-action="new-session"/);
+  assert.match(runConsole, /startTaskInNewSession/);
+  assert.match(runConsole, /newSessionAgentPackageId \? undefined/);
+  assert.match(runConsole, /previousPendingConfirmationIds/);
+  assert.match(runConsole, /nextPendingConfirmationIds !== previousPendingConfirmationIds/);
+  assert.doesNotMatch(runConsole, /pendingConfirmations\.length !== previousPendingConfirmationCount/);
+  assert.match(runConsole, /explicitDiffId \?\? \(confirmationId/);
+  assert.match(runConsole, /diffId: explicitDiffId \?\? action\?\.diffId/);
+  assert.match(runErrorNoticePanel, /Start in new Session/);
   assert.match(runErrorNoticePanel, /min-h-8/);
   assert.doesNotMatch(runErrorNoticePanel, /<details/);
+  assert.match(chatStream, /data-approval-status="pending"/);
+  assert.match(chatStream, /data-confirmation-id=\{confirmationId\}/);
+  assert.match(chatStream, /data-approval-review/);
+  assert.match(chatStream, /data-approval-decision="approve"/);
+  const liveUiSend = await readProjectFile('scripts/tests/live-ui-send.mjs');
+  assert.match(liveUiSend, /decidedConfirmationIds/);
+  assert.match(liveUiSend, /data-approval-status="pending"/);
+  assert.match(liveUiSend, /decisions=\$\{decidedConfirmationIds\.size\}/);
 };

@@ -24,10 +24,10 @@ type ChatStreamProps = {
   toolCalls?: readonly TimelineToolCallRecord[];
   pendingConfirmations?: readonly unknown[];
   onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void;
-  onReviewDiff?: (path?: string, confirmationId?: string) => void;
+  onReviewDiff?: (path?: string, confirmationId?: string, diffId?: string) => void;
   onApproveConfirmation?: (confirmationId: string) => void | Promise<void>;
   onDenyConfirmation?: (confirmationId: string) => void | Promise<void>;
-  canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean;
+  canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none', diffId?: string) => boolean;
   confirmationDecisionsInFlight?: Readonly<Record<string, 'approve' | 'deny'>>;
   resolvedConfirmationDecisions?: Readonly<Record<string, 'approve' | 'deny'>>;
   onRetryRun?: (runId: string, task?: string) => void | Promise<void>;
@@ -233,7 +233,7 @@ export function ChatStream({ events, messages = [], developerMode, streaming = f
   );
 }
 
-function ConversationTimeline({ segments, visibleText, developerMode, pendingConfirmations, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation, confirmationDecisionsInFlight, resolvedConfirmationDecisions, onRetryRun, onReviseRun, onOpenModelSettings, onOpenDiagnostics, retryingRunId }: { segments: TimelineSegment[]; visibleText: Record<string, string>; developerMode: boolean; pendingConfirmations: readonly unknown[]; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string) => void; onApproveConfirmation?: (confirmationId: string) => void | Promise<void>; onDenyConfirmation?: (confirmationId: string) => void | Promise<void>; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean; confirmationDecisionsInFlight: Readonly<Record<string, 'approve' | 'deny'>>; resolvedConfirmationDecisions: Readonly<Record<string, 'approve' | 'deny'>>; onRetryRun?: (runId: string, task?: string) => void | Promise<void>; onReviseRun?: (task?: string) => void; onOpenModelSettings?: () => void; onOpenDiagnostics?: () => void; retryingRunId?: string }) {
+function ConversationTimeline({ segments, visibleText, developerMode, pendingConfirmations, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation, confirmationDecisionsInFlight, resolvedConfirmationDecisions, onRetryRun, onReviseRun, onOpenModelSettings, onOpenDiagnostics, retryingRunId }: { segments: TimelineSegment[]; visibleText: Record<string, string>; developerMode: boolean; pendingConfirmations: readonly unknown[]; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string, diffId?: string) => void; onApproveConfirmation?: (confirmationId: string) => void | Promise<void>; onDenyConfirmation?: (confirmationId: string) => void | Promise<void>; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none', diffId?: string) => boolean; confirmationDecisionsInFlight: Readonly<Record<string, 'approve' | 'deny'>>; resolvedConfirmationDecisions: Readonly<Record<string, 'approve' | 'deny'>>; onRetryRun?: (runId: string, task?: string) => void | Promise<void>; onReviseRun?: (task?: string) => void; onOpenModelSettings?: () => void; onOpenDiagnostics?: () => void; retryingRunId?: string }) {
   const existingApprovals = new Set(segments.flatMap((segment) => segment.type === 'approval' ? [segment.confirmationId] : []));
   const inlinePendingConfirmations = pendingConfirmations
     .map((confirmation, index) => ({
@@ -285,6 +285,7 @@ function ConversationTimeline({ segments, visibleText, developerMode, pendingCon
             decision: resolvedConfirmationDecisions[confirmation.id] === 'deny' ? 'denied' : 'approved',
             status: resolvedConfirmationDecisions[confirmation.id] === 'deny' ? 'denied' : 'succeeded',
           }} /> : <ApprovalSegmentView
+            confirmationId={confirmation.id}
             title={confirmation.title}
             reason={confirmation.reason}
             target={confirmation.target}
@@ -302,7 +303,7 @@ function ConversationTimeline({ segments, visibleText, developerMode, pendingCon
   );
 }
 
-const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visibleText, developerMode, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation, confirmationDecisionInFlight, onRetryRun, onReviseRun, retryTask, onOpenModelSettings, onOpenDiagnostics, retrying = false }: { segment: TimelineSegment; visibleText?: string; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string) => void; onApproveConfirmation?: (confirmationId: string) => void | Promise<void>; onDenyConfirmation?: (confirmationId: string) => void | Promise<void>; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none') => boolean; confirmationDecisionInFlight?: 'approve' | 'deny'; onRetryRun?: (runId: string, task?: string) => void | Promise<void>; onReviseRun?: (task?: string) => void; retryTask?: string; onOpenModelSettings?: () => void; onOpenDiagnostics?: () => void; retrying?: boolean }) {
+const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visibleText, developerMode, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation, confirmationDecisionInFlight, onRetryRun, onReviseRun, retryTask, onOpenModelSettings, onOpenDiagnostics, retrying = false }: { segment: TimelineSegment; visibleText?: string; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string, diffId?: string) => void; onApproveConfirmation?: (confirmationId: string) => void | Promise<void>; onDenyConfirmation?: (confirmationId: string) => void | Promise<void>; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none', diffId?: string) => boolean; confirmationDecisionInFlight?: 'approve' | 'deny'; onRetryRun?: (runId: string, task?: string) => void | Promise<void>; onReviseRun?: (task?: string) => void; retryTask?: string; onOpenModelSettings?: () => void; onOpenDiagnostics?: () => void; retrying?: boolean }) {
   if (segment.type === 'user_message') return <ChatBubble role="user" text={segment.text} pending={segment.status === 'running' || segment.status === 'pending'} />;
   if (segment.type === 'assistant_text') {
     const displayText = segment.streaming ? visibleText ?? '' : segment.text;
@@ -323,12 +324,13 @@ const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visible
     }
     return (
       <ApprovalSegmentView
+        confirmationId={segment.confirmationId}
         title={segment.title}
         reason={segment.reason}
         target={segment.target}
         reviewLabel={segment.requiredReview === 'command' ? 'Review command' : 'Review diff'}
-        onReview={() => onReviewDiff?.(segment.target, segment.confirmationId)}
-        canApprove={canApproveConfirmation?.(segment.confirmationId, segment.target, segment.requiredReview ?? 'none') ?? true}
+        onReview={() => onReviewDiff?.(segment.target, segment.confirmationId, segment.diffId)}
+        canApprove={canApproveConfirmation?.(segment.confirmationId, segment.target, segment.requiredReview ?? 'none', segment.diffId) ?? true}
         approveDisabledReason={segment.requiredReview === 'diff' ? 'Diff is not ready yet.' : 'Review details are not ready yet.'}
         onApprove={() => onApproveConfirmation?.(segment.confirmationId)}
         onDeny={() => onDenyConfirmation?.(segment.confirmationId)}
@@ -479,7 +481,7 @@ const toolFailureRecoveryGuidance = (action: NonNullable<ToolCallSegment['failur
   return 'Stop this task before continuing.';
 };
 
-function ToolCallSegmentView({ segment, developerMode, onSelectTool, onReviewDiff }: { segment: ToolCallSegment; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string) => void }) {
+function ToolCallSegmentView({ segment, developerMode, onSelectTool, onReviewDiff }: { segment: ToolCallSegment; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string, diffId?: string) => void }) {
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
   const isPatch = segment.toolName.toLowerCase().includes('patch') || segment.toolName.toLowerCase().includes('write');
@@ -584,7 +586,7 @@ function ToolPreviewBlock({ title, content, path, lineCount }: { title: string; 
   );
 }
 
-function ApprovalSegmentView({ title, reason, target, reviewLabel, canApprove = true, approveDisabledReason = 'Required review is not ready yet.', onReview, onApprove, onDeny, decisionInFlight }: { title: string; reason: string; target?: string; reviewLabel: string; canApprove?: boolean; approveDisabledReason?: string; onReview?: () => void; onApprove?: () => void | Promise<void>; onDeny?: () => void | Promise<void>; decisionInFlight?: 'approve' | 'deny' }) {
+function ApprovalSegmentView({ confirmationId, title, reason, target, reviewLabel, canApprove = true, approveDisabledReason = 'Required review is not ready yet.', onReview, onApprove, onDeny, decisionInFlight }: { confirmationId: string; title: string; reason: string; target?: string; reviewLabel: string; canApprove?: boolean; approveDisabledReason?: string; onReview?: () => void; onApprove?: () => void | Promise<void>; onDeny?: () => void | Promise<void>; decisionInFlight?: 'approve' | 'deny' }) {
   const submissionLockRef = useRef(false);
   const [localDecisionInFlight, setLocalDecisionInFlight] = useState<'approve' | 'deny'>();
   const activeDecision = decisionInFlight ?? localDecisionInFlight;
@@ -601,7 +603,7 @@ function ApprovalSegmentView({ title, reason, target, reviewLabel, canApprove = 
       });
   };
   return (
-    <div aria-busy={submitting} className="rounded-md border border-wg-honey/30 bg-wg-bg-panel p-3">
+    <div data-approval-status="pending" data-confirmation-id={confirmationId} aria-busy={submitting} className="rounded-md border border-wg-honey/30 bg-wg-bg-panel p-3">
         <div className="mb-1 text-[10px] font-semibold text-wg-honey">Action required</div>
       <div className="mb-1 flex items-center gap-2 text-[13px] font-medium text-wg-text-primary">
         <ShieldQuestion size={14} className="text-wg-honey" />
@@ -610,12 +612,12 @@ function ApprovalSegmentView({ title, reason, target, reviewLabel, canApprove = 
       <p className="text-[12px] leading-relaxed text-wg-text-secondary">{reason}</p>
       {target && <div className="mt-2 rounded border border-wg-border-subtle bg-wg-bg-surface px-2 py-1 font-mono text-[11px] text-wg-text-secondary">{target}</div>}
       <div className="mt-3 flex items-center justify-between gap-2">
-        <button type="button" onClick={onReview} className="rounded border border-wg-border-default bg-wg-bg-surface px-2.5 py-1 text-[11px] font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary">
+        <button type="button" data-approval-review onClick={onReview} className="rounded border border-wg-border-default bg-wg-bg-surface px-2.5 py-1 text-[11px] font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary">
           {reviewLabel}
         </button>
         <div className="flex gap-2">
-          <button type="button" onClick={() => submitDecision('deny', onDeny)} disabled={!onDeny || submitting} className="rounded px-2.5 py-1 text-[11px] font-medium text-wg-text-muted transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">{activeDecision === 'deny' ? 'Denying…' : 'Deny'}</button>
-          <button type="button" onClick={() => submitDecision('approve', onApprove)} disabled={!onApprove || !canApprove || submitting} title={!canApprove ? approveDisabledReason : submitting ? 'Decision is being submitted' : 'Approve once'} className="rounded border border-wg-border-subtle bg-wg-bg-elevated px-2.5 py-1 text-[11px] font-medium text-wg-text-primary transition-colors hover:bg-wg-bg-surface hover:border-wg-border-default disabled:cursor-not-allowed disabled:opacity-50">{activeDecision === 'approve' ? 'Approving…' : 'Approve once'}</button>
+          <button type="button" data-approval-decision="deny" onClick={() => submitDecision('deny', onDeny)} disabled={!onDeny || submitting} className="rounded px-2.5 py-1 text-[11px] font-medium text-wg-text-muted transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">{activeDecision === 'deny' ? 'Denying…' : 'Deny'}</button>
+          <button type="button" data-approval-decision="approve" onClick={() => submitDecision('approve', onApprove)} disabled={!onApprove || !canApprove || submitting} title={!canApprove ? approveDisabledReason : submitting ? 'Decision is being submitted' : 'Approve once'} className="rounded border border-wg-border-subtle bg-wg-bg-elevated px-2.5 py-1 text-[11px] font-medium text-wg-text-primary transition-colors hover:bg-wg-bg-surface hover:border-wg-border-default disabled:cursor-not-allowed disabled:opacity-50">{activeDecision === 'approve' ? 'Approving…' : 'Approve once'}</button>
         </div>
       </div>
       {!canApprove && <div className="mt-2 text-[11px] text-wg-text-muted">{approveDisabledReason}</div>}

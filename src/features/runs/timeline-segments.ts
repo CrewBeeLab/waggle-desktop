@@ -72,6 +72,7 @@ export interface ApprovalSegment extends TimelineSegmentBase {
   title: string;
   reason: string;
   target?: string;
+  diffId?: string;
   risk: 'medium' | 'high' | 'critical';
   requiredReview?: 'diff' | 'command' | 'file' | 'none';
   actions: Array<'review_diff' | 'approve_once' | 'deny' | 'approve_always'>;
@@ -730,6 +731,8 @@ const appendApprovalSegment = (segments: TimelineSegment[], event: NormalizedRun
   const target = confirmationPath(confirmation);
   const toolName = confirmationToolName(confirmation);
   const toolCallId = stringValue(confirmation?.toolCallId) ?? stringValue(payload?.toolCallId) ?? stringValue(eventCorrelation(event)?.toolCallId);
+  const diffRef = record(confirmation?.diffRef) ?? record(payload?.diffRef);
+  const diffId = stringValue(confirmation?.diffId) ?? stringValue(diffRef?.diffId) ?? stringValue(eventCorrelation(event)?.diffId);
   const existing = segments.find((segment): segment is ApprovalSegment => segment.type === 'approval' && segment.confirmationId === id);
   const next: ApprovalSegment = {
     id: `approval:${id}`,
@@ -743,6 +746,7 @@ const appendApprovalSegment = (segments: TimelineSegment[], event: NormalizedRun
     title: toolName.toLowerCase().includes('shell') ? 'Approve command?' : 'Approve file modification?',
     reason: confirmationSummary(confirmation),
     target,
+    diffId,
     risk: toolName.toLowerCase().includes('shell') ? 'high' : 'medium',
     requiredReview: toolName.toLowerCase().includes('shell') ? 'command' : 'diff',
     actions: ['review_diff', 'deny', 'approve_once'],
@@ -1192,6 +1196,7 @@ const mapSdkSegment = (
       title: segment.title,
       reason: segment.reason ?? 'The agent needs your approval before continuing.',
       target: stringValue(record(segment.diffRef)?.path),
+      diffId: stringValue(record(segment.diffRef)?.diffId),
       risk: segment.diffRef ? 'medium' : 'high',
       requiredReview: segment.diffRef ? 'diff' : 'none',
       actions: segment.diffRef ? ['review_diff', 'deny', 'approve_once'] : ['deny', 'approve_once'],

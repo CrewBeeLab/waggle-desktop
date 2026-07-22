@@ -6,7 +6,7 @@ export type RunErrorNotice = {
   userImpact?: string;
   action: string;
   rawError?: string;
-  recoveryAction?: 'choose_model';
+  recoveryAction?: 'choose_model' | 'new_session';
 };
 
 const errorMessage = (error: unknown) => {
@@ -28,7 +28,10 @@ const isArchivedSessionMessage = (message: string) => {
   return normalized.includes('session') && (normalized.includes('closed') || normalized.includes('archive') || normalized.includes('unavailable'));
 };
 
+const isAgentPackageVersionMismatch = (message: string) => message.toLowerCase().includes('agent_package_version_mismatch');
+
 const titleForMessage = (message: string) => {
+  if (isAgentPackageVersionMismatch(message)) return 'Agent package changed';
   if (isArchivedSessionMessage(message)) return 'Session is archived';
 
   const status = httpStatusFromMessage(message);
@@ -41,6 +44,10 @@ const titleForMessage = (message: string) => {
 const composerFailureReasonForMessage = (message: string) => {
   const normalized = message.toLowerCase();
   const status = httpStatusFromMessage(message);
+
+  if (isAgentPackageVersionMismatch(message)) {
+    return 'This Session is pinned to an older Agent package version and cannot be changed in place.';
+  }
 
   if (isArchivedSessionMessage(message)) {
     return 'This session is archived and cannot accept new messages.';
@@ -98,12 +105,16 @@ const liveRunFailureReasonForMessage = (message: string) => {
 
 export const describeComposerSendError = (error: unknown, surface: ComposerSendSurface): RunErrorNotice => {
   const detail = errorMessage(error);
+  const packageVersionMismatch = isAgentPackageVersionMismatch(detail);
   return {
     title: titleForMessage(detail),
     reason: composerFailureReasonForMessage(detail),
     userImpact: userImpactForSurface(surface),
-    action: isArchivedSessionMessage(detail) ? 'Choose an active session or create a new session.' : 'Open Diagnostics or check Control Plane logs.',
+    action: packageVersionMismatch
+      ? 'Start the task in a new Session with the current Agent package. The rejected message remains in your draft.'
+      : isArchivedSessionMessage(detail) ? 'Choose an active session or create a new session.' : 'Open Diagnostics or check Control Plane logs.',
     rawError: detail,
+    ...(packageVersionMismatch ? { recoveryAction: 'new_session' as const } : {}),
   };
 };
 

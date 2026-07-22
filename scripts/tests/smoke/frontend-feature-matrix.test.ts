@@ -97,7 +97,7 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
       'scripts/tests/smoke/inspector-and-model-surfaces.test.ts',
       'scripts/desktop-harness-smoke.mjs',
     ],
-    notes: 'Covers session-scoped run creation, Enter handling, keyboard-accessible slash commands and governed file mentions, cancellation surfaces, package/model selectors, run-scoped model credential safety, and SDK 0.8.15 category/retryability-driven model failure recovery.',
+    notes: 'Covers session-scoped run creation, Enter handling, keyboard-accessible slash commands and governed file mentions, cancellation surfaces, package/model selectors, run-scoped model credential safety, SDK 0.8.15 category/retryability-driven model failure recovery, and fail-closed AgentPackage-version recovery into a new governed Session.',
   },
   {
     feature: 'Streaming chat, low-noise activity, and error transparency',
@@ -120,7 +120,7 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
       'scripts/tests/smoke/inspector-and-model-surfaces.test.ts',
       'scripts/desktop-harness-smoke.mjs',
     ],
-    notes: 'Covers inline approval cards, Review diff, approve once, Actions Required drawer surfaces, and fixture guards. Duplicate approval remains a live/manual authority check.',
+    notes: 'Covers inline approval cards, Review diff, approve once, Actions Required drawer surfaces, sequential confirmation identity/diff refresh, and fixture guards. Duplicate approval remains a live/manual authority check.',
   },
   {
     feature: 'Project Files, Changes, and Diff review',
