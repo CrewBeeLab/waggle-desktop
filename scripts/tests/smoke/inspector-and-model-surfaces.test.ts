@@ -227,7 +227,10 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(connectModelProviderDialog, /Standard API — usage-based account/);
   assert.match(connectModelProviderDialog, /https:\/\/open\.bigmodel\.cn\/api\/coding\/paas\/v4/);
   assert.match(connectModelProviderDialog, /https:\/\/open\.bigmodel\.cn\/api\/paas\/v4/);
-  assert.match(connectModelProviderDialog, /useState\('glm-5\.2'\)/);
+  assert.match(connectModelProviderDialog, /useState\(editingProvider \? editingModel\?\.modelId \?\? '' : 'glm-5\.2'\)/);
+  assert.match(connectModelProviderDialog, /initialCredentialMode/);
+  assert.match(connectModelProviderDialog, /Stored key/);
+  assert.doesNotMatch(connectModelProviderDialog, /useEffect\(/);
   assert.match(connectModelProviderDialog, /never fall back to each other/);
 
   const modelProviderCatalog = await readProjectFile('src/features/models/model-provider-catalog.ts');

@@ -2667,15 +2667,8 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       edit.focus();
       edit.click();
       await h.waitText('Edit device provider', 12000);
-      const storedDeadline = Date.now() + 3000;
-      let dialog;
-      let storedMode;
-      while (Date.now() < storedDeadline) {
-        dialog = document.querySelector('[role="dialog"][aria-labelledby="model-provider-dialog-title"]');
-        storedMode = Array.from(dialog?.querySelectorAll('[role="group"][aria-label="Credential mode"] button') ?? []).find((button) => button.textContent?.trim() === 'Stored key');
-        if (storedMode?.getAttribute('aria-pressed') === 'true' && !dialog?.querySelector('input[type="password"]')) break;
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
+      const dialog = document.querySelector('[role="dialog"][aria-labelledby="model-provider-dialog-title"]');
+      const storedMode = Array.from(dialog?.querySelectorAll('[role="group"][aria-label="Credential mode"] button') ?? []).find((button) => button.textContent?.trim() === 'Stored key');
       const providerId = dialog?.querySelector('input[placeholder="zai"]');
       const replaceMode = Array.from(dialog?.querySelectorAll('[role="group"][aria-label="Credential mode"] button') ?? []).find((button) => button.textContent?.trim() === 'Replace key');
       if (!dialog || !providerId || !providerId.readOnly || providerId.value !== 'zai') throw new Error('Edit mode did not preserve and lock the provider credential identity');

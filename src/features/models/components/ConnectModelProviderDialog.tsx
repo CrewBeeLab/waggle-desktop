@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useUIStore } from '@/app/state/ui-store';
 import { validateModelBaseURL } from '@/features/models/model-base-url';
 import { modelProviderKindLabels, type ModelProviderKind } from '@/features/models/model-provider-catalog';
@@ -19,6 +19,7 @@ const zaiDeviceEndpoints = {
 
 type ZaiDeviceEndpoint = keyof typeof zaiDeviceEndpoints | 'custom';
 type DeviceProviderField = 'providerId' | 'baseURL' | 'modelId' | 'credential';
+type DeviceCredentialMode = 'preserve' | 'env' | 'local_api_key' | 'none';
 
 const fieldErrorClass = 'mt-1 block text-[11px] leading-relaxed text-wg-danger';
 const invalidControlClass = 'border-wg-danger/70 focus:border-wg-danger';
@@ -38,14 +39,25 @@ export function ConnectModelProviderDialog() {
   const setSelectedModel = useUIStore((state) => state.setSelectedModel);
   const setDefaultModel = useUIStore((state) => state.setDefaultModel);
   const refreshModelProvidersFromWaggleConfig = useUIStore((state) => state.refreshModelProvidersFromWaggleConfig);
-  const [providerId, setProviderId] = useState('zai');
-  const [kind, setKind] = useState<ModelProviderKind>('openai-compatible');
-  const [displayName, setDisplayName] = useState<string>(zaiDeviceEndpoints.coding_plan.displayName);
-  const [baseURL, setBaseURL] = useState<string>(zaiDeviceEndpoints.coding_plan.baseURL);
-  const [modelId, setModelId] = useState('glm-5.2');
-  const [modelName, setModelName] = useState('GLM-5.2');
-  const [credentialMode, setCredentialMode] = useState<'preserve' | 'env' | 'local_api_key' | 'none'>('local_api_key');
-  const [envKey, setEnvKey] = useState('ZAI_API_KEY');
+  const editingProvider = target?.mode === 'edit'
+    ? deviceModelProviders.find((provider) => provider.id === target.providerId)
+    : undefined;
+  const editingModel = editingProvider?.models[0];
+  const initialCredentialMode: DeviceCredentialMode = editingProvider?.credentialSource === 'waggle_auth'
+    ? 'preserve'
+    : editingProvider?.credentialSource === 'env'
+      ? 'env'
+      : editingProvider
+        ? 'none'
+        : 'local_api_key';
+  const [providerId, setProviderId] = useState(editingProvider?.providerId ?? 'zai');
+  const [kind, setKind] = useState<ModelProviderKind>(editingProvider?.kind ?? 'openai-compatible');
+  const [displayName, setDisplayName] = useState<string>(editingProvider?.name ?? zaiDeviceEndpoints.coding_plan.displayName);
+  const [baseURL, setBaseURL] = useState<string>(editingProvider ? editingProvider.baseURL ?? '' : zaiDeviceEndpoints.coding_plan.baseURL);
+  const [modelId, setModelId] = useState(editingProvider ? editingModel?.modelId ?? '' : 'glm-5.2');
+  const [modelName, setModelName] = useState(editingProvider ? editingModel?.displayName ?? editingModel?.modelId ?? '' : 'GLM-5.2');
+  const [credentialMode, setCredentialMode] = useState<DeviceCredentialMode>(initialCredentialMode);
+  const [envKey, setEnvKey] = useState(editingProvider?.credentialEnvKey ?? 'ZAI_API_KEY');
   const [localSecret, setLocalSecret] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [messageKind, setMessageKind] = useState<'status' | 'error'>('status');
@@ -58,9 +70,6 @@ export function ConnectModelProviderDialog() {
   const baseURLRef = useRef<HTMLInputElement>(null);
   const modelIdRef = useRef<HTMLInputElement>(null);
   const credentialRef = useRef<HTMLInputElement>(null);
-  const editingProvider = target?.mode === 'edit'
-    ? deviceModelProviders.find((provider) => provider.id === target.providerId)
-    : undefined;
   const editing = target?.mode === 'edit';
   const close = useCallback(() => setTarget(null), [setTarget]);
   const requestClose = useCallback(() => {
@@ -79,38 +88,6 @@ export function ConnectModelProviderDialog() {
   const { containerRef: dialogRef, onKeyDown: onDialogKeyDown } = useModalFocus<HTMLDivElement>({ open, onClose: requestClose, initialFocusRef: editing ? displayNameRef : providerIdRef });
   const showZaiEndpointPreset = providerId.trim().toLowerCase() === 'zai' && kind === 'openai-compatible';
   const zaiEndpoint = zaiEndpointFromBaseURL(baseURL);
-
-  useEffect(() => {
-    if (!open) return;
-    if (editingProvider) {
-      const model = editingProvider.models[0];
-      setProviderId(editingProvider.providerId);
-      setKind(editingProvider.kind);
-      setDisplayName(editingProvider.name);
-      setBaseURL(editingProvider.baseURL ?? '');
-      setModelId(model?.modelId ?? '');
-      setModelName(model?.displayName ?? model?.modelId ?? '');
-      if (editingProvider.credentialSource === 'waggle_auth') setCredentialMode('preserve');
-      else if (editingProvider.credentialSource === 'env') setCredentialMode('env');
-      else setCredentialMode('none');
-      setEnvKey(editingProvider.credentialEnvKey ?? 'ZAI_API_KEY');
-      setLocalSecret('');
-    } else {
-      setProviderId('zai');
-      setKind('openai-compatible');
-      setDisplayName(zaiDeviceEndpoints.coding_plan.displayName);
-      setBaseURL(zaiDeviceEndpoints.coding_plan.baseURL);
-      setModelId('glm-5.2');
-      setModelName('GLM-5.2');
-      setCredentialMode('local_api_key');
-      setEnvKey('ZAI_API_KEY');
-      setLocalSecret('');
-    }
-    setMessage(null);
-    setDirty(false);
-    setDiscardPromptOpen(false);
-    setFieldErrors({});
-  }, [open, target]);
 
   const clearFieldError = (field: DeviceProviderField) => {
     const clearsLastError = Boolean(fieldErrors[field]) && Object.keys(fieldErrors).length === 1;
