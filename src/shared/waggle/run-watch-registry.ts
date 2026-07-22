@@ -36,6 +36,11 @@ interface ActiveWatcher {
   lastSessionPublishedAt: number;
 }
 
+interface PendingWatcherRestart {
+  target: BackgroundRunWatchTarget;
+  timer: ReturnType<typeof globalThis.setTimeout>;
+}
+
 export const backgroundCursorCheckpointSize = 32;
 export const backgroundSessionHeartbeatMs = 15_000;
 
@@ -87,6 +92,9 @@ export const sessionUpdateFromRunState = (
 
 export class BackgroundRunWatchRegistry {
   private readonly watchers = new Map<string, ActiveWatcher>();
+  private readonly desiredTargets = new Map<string, BackgroundRunWatchTarget>();
+  private readonly restartFailures = new Map<string, number>();
+  private readonly pendingRestarts = new Map<string, PendingWatcherRestart>();
 
   constructor(private readonly options: {
     stream: BackgroundRunStream;
@@ -95,20 +103,29 @@ export class BackgroundRunWatchRegistry {
     onTransport: (runId: string, status?: RuntimeRunEventTransportStatus) => void;
     onSessionUpdate: (sessionId: string, update: BackgroundRunSessionUpdate) => void;
     onWatchError?: (runId: string, error: unknown) => void;
+    restartDelayMs?: (failures: number) => number;
   }) {}
 
   reconcile(targets: readonly BackgroundRunWatchTarget[]) {
     const targetByRunId = new Map(targets.map((target) => [target.runId, target]));
+    this.desiredTargets.clear();
+    for (const [runId, target] of targetByRunId) this.desiredTargets.set(runId, target);
+    for (const [runId, pending] of this.pendingRestarts) {
+      const target = targetByRunId.get(runId);
+      if (!target || !this.targetsMatch(target, pending.target)) this.clearPendingRestart(runId);
+    }
     for (const [runId, watcher] of this.watchers) {
       const target = targetByRunId.get(runId);
-      if (!target || target.sessionId !== watcher.target.sessionId || target.pollingOnly !== watcher.target.pollingOnly) this.stop(runId);
+      if (!target || !this.targetsMatch(target, watcher.target)) this.stop(runId);
     }
     for (const target of targetByRunId.values()) {
-      if (!this.watchers.has(target.runId)) this.start(target);
+      if (!this.watchers.has(target.runId) && !this.pendingRestarts.has(target.runId)) this.start(target);
     }
   }
 
   stopAll() {
+    this.desiredTargets.clear();
+    for (const runId of [...this.pendingRestarts.keys()]) this.clearPendingRestart(runId);
     for (const runId of [...this.watchers.keys()]) this.stop(runId);
   }
 
@@ -137,7 +154,34 @@ export class BackgroundRunWatchRegistry {
     this.watchers.delete(runId);
     this.publishCursor(watcher, true);
     watcher.controller.abort();
+    this.restartFailures.delete(runId);
     this.options.onTransport(runId, undefined);
+  }
+
+  private targetsMatch(left: BackgroundRunWatchTarget, right: BackgroundRunWatchTarget) {
+    return left.sessionId === right.sessionId && left.pollingOnly === right.pollingOnly;
+  }
+
+  private clearPendingRestart(runId: string) {
+    const pending = this.pendingRestarts.get(runId);
+    if (pending) globalThis.clearTimeout(pending.timer);
+    this.pendingRestarts.delete(runId);
+    this.restartFailures.delete(runId);
+  }
+
+  private scheduleRestart(target: BackgroundRunWatchTarget) {
+    if (this.pendingRestarts.has(target.runId) || this.watchers.has(target.runId)) return;
+    const desired = this.desiredTargets.get(target.runId);
+    if (!desired || !this.targetsMatch(desired, target)) return;
+    const failures = (this.restartFailures.get(target.runId) ?? 0) + 1;
+    this.restartFailures.set(target.runId, failures);
+    const delayMs = this.options.restartDelayMs?.(failures) ?? Math.min(15_000, 1_000 * (2 ** Math.max(0, failures - 1)));
+    const timer = globalThis.setTimeout(() => {
+      this.pendingRestarts.delete(target.runId);
+      const latest = this.desiredTargets.get(target.runId);
+      if (latest && this.targetsMatch(latest, target) && !this.watchers.has(target.runId)) this.start(latest);
+    }, Math.max(0, delayMs));
+    this.pendingRestarts.set(target.runId, { target, timer });
   }
 
   private publishCursor(watcher: ActiveWatcher, force = false) {
@@ -163,6 +207,7 @@ export class BackgroundRunWatchRegistry {
   private async consume(watcher: ActiveWatcher) {
     const { runId } = watcher.target;
     let state = emptyRunState(runId, watcher.lastSequence);
+    let reachedTerminal = false;
     try {
       for await (const event of this.options.stream(runId, {
         afterSequence: state.lastSequence,
@@ -176,10 +221,12 @@ export class BackgroundRunWatchRegistry {
       })) {
         if (watcher.controller.signal.aborted) break;
         state = reduceWithoutHistory(state, event);
+        this.restartFailures.delete(runId);
         watcher.lastSequence = state.lastSequence;
         this.publishCursor(watcher, state.completed || state.failed);
         this.publishSessionUpdate(watcher, sessionUpdateFromRunState(state, event), state.completed || state.failed);
-        if (state.completed || state.failed) break;
+        reachedTerminal = state.completed || state.failed;
+        if (reachedTerminal) break;
       }
     } catch (error) {
       if (!watcher.controller.signal.aborted) this.options.onWatchError?.(runId, error);
@@ -188,6 +235,8 @@ export class BackgroundRunWatchRegistry {
       if (this.watchers.get(runId) === watcher) {
         this.watchers.delete(runId);
         this.options.onTransport(runId, undefined);
+        if (reachedTerminal) this.restartFailures.delete(runId);
+        else if (!watcher.controller.signal.aborted) this.scheduleRestart(watcher.target);
       }
     }
   }

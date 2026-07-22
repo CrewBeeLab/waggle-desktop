@@ -6,7 +6,7 @@ import { evaluateConfirmationReview } from '../../../src/features/runs/confirmat
 import { createComposerRunOptions, createRunModelRequest, resolveComposerModel } from '../../../src/features/runs/composer-run-request.ts';
 import { isModelProviderInScope, mergeModelProviderSources, type ModelProviderViewModel } from '../../../src/features/models/model-provider-catalog.ts';
 import { validateModelConnectionBaseURL } from '../../../src/features/models/components/ServerModelConnectionDialog.tsx';
-import { createRuntimeClient, fetchSseWithDeadline, readSseChunkWithDeadline, runEventPollingDelayMs, runEventReconnectDelayMs, runEventReplayDeadlineMs, sseConnectDeadlineMs, sseSilenceDeadlineMs, waitForAbortableDelay } from '../../../src/shared/waggle/runtime-connection.ts';
+import { createRuntimeClient, fetchSseWithDeadline, readSseChunkWithDeadline, runEventPollingDelayMs, runEventReconnectDelayMs, runEventReplayDeadlineMs, shouldLogRunEventReplayFailure, sseConnectDeadlineMs, sseSilenceDeadlineMs, waitForAbortableDelay } from '../../../src/shared/waggle/runtime-connection.ts';
 import { defaultConcurrentRunEventReplayLimit, RunEventReplayCoordinator } from '../../../src/shared/waggle/run-event-replay-coordinator.ts';
 import { collectDiffReferences, collectPathCandidates, extractLatestRunStatus, extractLatestRunUpdatedAt, extractPackageList, mapConfirmation, mapConfirmationToChange, mapProject, mapRunDiffFile, mapSession, mergeSessionRunState, resolveAgentPackageIdForSession, terminalSessionStatusFromRunStatus, titleFromFirstUserMessage } from '../../../src/shared/waggle/runtime-projections.ts';
 import { readProjectFile } from '../helpers/project.ts';
@@ -43,6 +43,11 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   );
   assert.equal(runEventReconnectDelayMs(1, 0), 600, 'jitter must spread the first retry below the base delay');
   assert.equal(runEventReconnectDelayMs(1, 1), 900, 'jitter must spread the first retry above the base delay');
+  assert.deepEqual(
+    Array.from({ length: 8 }, (_, index) => shouldLogRunEventReplayFailure(index + 1)),
+    [true, false, false, false, false, true, false, false],
+    'a sustained outage must keep transport state truthful without flooding the Electron console on every retry',
+  );
   assert.equal(runEventPollingDelayMs(32, 5_000), 5_000, 'a bounded polling update must not trigger an immediate empty follow-up request');
   assert.equal(runEventPollingDelayMs(500, 5_000), 50, 'a full replay page must drain the next page promptly');
   const alreadyAborted = new AbortController();

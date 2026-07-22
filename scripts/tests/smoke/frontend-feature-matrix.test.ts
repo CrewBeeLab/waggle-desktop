@@ -235,6 +235,8 @@ export const verifyFrontendFeatureMatrix = async () => {
   assert.equal(packageJson.scripts?.['test:frontend:matrix'], 'tsx scripts/tests/frontend-feature-matrix.ts');
   assert.equal(packageJson.scripts?.['test:frontend:user-flows'], 'node scripts/desktop-harness-smoke.mjs');
   assert.equal(packageJson.scripts?.['test:desktop:performance'], 'node scripts/tests/desktop-performance.mjs');
+  assert.match(packageJson.scripts?.['test:desktop:soak:resilience'] ?? '', /--soak-ms=720000 --soak-runs=16 --soak-outages=60000:30000,240000:45000,480000:60000/);
+  assert.match(packageJson.scripts?.['test:desktop:soak:release'] ?? '', /--soak-ms=7200000 --soak-runs=16 --soak-outages=300000:60000,1800000:120000,4200000:180000,6000000:300000/);
   assert.match(packageJson.scripts?.['test:desktop:project-picker'] ?? '', /--case FE-PRJ-04,FE-PRJ-05/);
   assert.match(matrixDoc, /test:frontend:user-flows/);
   assert.match(matrixDoc, /AI\/manual user-operation runbook/);
@@ -242,6 +244,9 @@ export const verifyFrontendFeatureMatrix = async () => {
   assert.match(matrixDoc, /FE-CHAT-09/);
   assert.match(matrixDoc, /FE-PERF-03/);
   assert.match(matrixDoc, /FE-PERF-06/);
+  assert.match(matrixDoc, /three 30\/45\/60-second outages/);
+  assert.match(harnessSource, /everyOutageRecovered/);
+  assert.match(harnessSource, /mutationRequests/);
   assert.match(harnessSource, /runUserFlowStep/);
   assert.match(harnessSource, /\[harness:user-flow\]/);
   assert.match(harnessSource, /clickText/);

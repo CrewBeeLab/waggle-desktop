@@ -12,8 +12,12 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const configuredMockPort = process.env.WAGGLE_DESKTOP_HARNESS_PORT ? Number(process.env.WAGGLE_DESKTOP_HARNESS_PORT) : 0;
 const debugPort = Number(process.env.WAGGLE_DESKTOP_DEBUG_PORT ?? 19223);
 const soakArgument = process.argv.find((argument) => argument.startsWith('--soak-ms='));
-const soakDurationMs = Math.max(0, Number(soakArgument?.slice('--soak-ms='.length) ?? process.env.WAGGLE_DESKTOP_HARNESS_SOAK_MS ?? 0));
-const soakRunCount = Math.min(16, Math.max(2, Number(process.env.WAGGLE_DESKTOP_HARNESS_SOAK_RUNS ?? 8)));
+const soakDurationMs = Number(soakArgument?.slice('--soak-ms='.length) ?? process.env.WAGGLE_DESKTOP_HARNESS_SOAK_MS ?? 0);
+const soakRunsArgument = process.argv.find((argument) => argument.startsWith('--soak-runs='));
+const soakRunCount = Number(soakRunsArgument?.slice('--soak-runs='.length) ?? process.env.WAGGLE_DESKTOP_HARNESS_SOAK_RUNS ?? 8);
+const soakOutagesArgument = process.argv.find((argument) => argument.startsWith('--soak-outages='));
+if (!Number.isSafeInteger(soakDurationMs) || soakDurationMs < 0) throw new Error('Soak duration must be a non-negative integer number of milliseconds.');
+if (!Number.isSafeInteger(soakRunCount) || soakRunCount < 2 || soakRunCount > 16) throw new Error('Soak Run count must be an integer between 2 and 16.');
 let baseUrl = 'http://127.0.0.1:0';
 
 const now = () => new Date().toISOString();
@@ -34,6 +38,27 @@ const recoveredEventSequences = [41, 57, 73];
 const soakEventIntervalsMs = [250, 500, 1_000, 2_000, 4_000];
 const soakOutageStartMs = Math.min(30_000, Math.max(10_000, Math.floor(soakDurationMs / 10)));
 const soakOutageDurationMs = 8_000;
+const parseSoakOutageWindows = () => {
+  if (soakDurationMs <= 0) return [];
+  const configured = soakOutagesArgument?.slice('--soak-outages='.length) ?? process.env.WAGGLE_DESKTOP_HARNESS_SOAK_OUTAGES;
+  const windows = configured
+    ? configured.split(',').map((entry) => {
+      const [startsAtMs, durationMs, ...extra] = entry.split(':').map(Number);
+      if (extra.length > 0 || !Number.isSafeInteger(startsAtMs) || !Number.isSafeInteger(durationMs) || startsAtMs < 1_000 || durationMs < 1_000) {
+        throw new Error(`Invalid soak outage window "${entry}". Use startMs:durationMs with positive integers.`);
+      }
+      return { startsAtMs, durationMs, endsAtMs: startsAtMs + durationMs };
+    })
+    : [{ startsAtMs: soakOutageStartMs, durationMs: soakOutageDurationMs, endsAtMs: soakOutageStartMs + soakOutageDurationMs }];
+  windows.sort((left, right) => left.startsAtMs - right.startsAtMs);
+  for (let index = 0; index < windows.length; index += 1) {
+    const window = windows[index];
+    if (window.endsAtMs > soakDurationMs - 10_000) throw new Error(`Soak outage ${index + 1} must leave at least 10 seconds for recovery before terminal convergence.`);
+    if (index > 0 && windows[index - 1].endsAtMs > window.startsAtMs) throw new Error(`Soak outage ${index + 1} overlaps the previous outage.`);
+  }
+  return windows;
+};
+const soakOutageWindows = parseSoakOutageWindows();
 const retryableTask = 'Retry the exact harness task after a temporary timeout';
 const outputLimitTask = 'Produce a long report that exceeded the configured output budget';
 const staleModelTask = 'Keep this task while the server model changes';
@@ -94,7 +119,10 @@ const state = {
   soakReplayMaxActive: 0,
   soakOutageFailures: 0,
   soakOutageStreamDisconnects: 0,
-  soakRecoveredRunIndexes: new Set(),
+  soakOutageFailuresByIndex: [],
+  soakOutageStreamDisconnectsByIndex: [],
+  soakFailedRunIndexesByOutage: [],
+  soakRecoveredRunIndexesByOutage: [],
   crossProjectRunCompleted: false,
   crossProjectEventRequests: [],
   crossProjectGetRequests: 0,
@@ -131,6 +159,7 @@ const state = {
   rightContextConfirmationListRequests: 0,
   rendererReloads: 0,
   toolPublicViewRequests: [],
+  executeRequests: 0,
   cancelRequests: 0,
   failNextCancel: false,
   archiveRequests: 0,
@@ -277,7 +306,10 @@ const initializeSoakRuns = () => {
   state.soakReplayMaxActive = 0;
   state.soakOutageFailures = 0;
   state.soakOutageStreamDisconnects = 0;
-  state.soakRecoveredRunIndexes.clear();
+  state.soakOutageFailuresByIndex = soakOutageWindows.map(() => 0);
+  state.soakOutageStreamDisconnectsByIndex = soakOutageWindows.map(() => 0);
+  state.soakFailedRunIndexesByOutage = soakOutageWindows.map(() => new Set());
+  state.soakRecoveredRunIndexesByOutage = soakOutageWindows.map(() => new Set());
   for (let index = 0; index < soakRunCount; index += 1) {
     const runIdValue = soakRunId(index);
     const sessionIdValue = soakSessionId(index);
@@ -303,14 +335,14 @@ const initializeSoakRuns = () => {
   }
 };
 
-const soakOutageWindow = () => ({
-  startsAt: state.soakStartedAt + soakOutageStartMs,
-  endsAt: state.soakStartedAt + soakOutageStartMs + soakOutageDurationMs,
-});
+const activeSoakOutageIndex = (time = Date.now()) => soakOutageWindows.findIndex((window) => (
+  time >= state.soakStartedAt + window.startsAtMs && time < state.soakStartedAt + window.endsAtMs
+));
 
-const isSoakOutageActive = (time = Date.now()) => {
-  const window = soakOutageWindow();
-  return time >= window.startsAt && time < window.endsAt;
+const recordSoakRecovery = (runIndex, time = Date.now()) => {
+  soakOutageWindows.forEach((window, outageIndex) => {
+    if (time >= state.soakStartedAt + window.endsAtMs) state.soakRecoveredRunIndexesByOutage[outageIndex]?.add(runIndex);
+  });
 };
 
 const completeSoakRun = (run) => {
@@ -851,6 +883,7 @@ function createMockControlPlane() {
     const pathname = url.pathname;
     state.requestLog.push({ method: request.method, pathname, at: Date.now() });
     if (state.requestLog.length > 200) state.requestLog.shift();
+    if (request.method === 'POST' && pathname.endsWith('/execute')) state.executeRequests += 1;
 
     if (request.method === 'OPTIONS') {
       json(response, 204, {});
@@ -1242,7 +1275,9 @@ function createMockControlPlane() {
         if (state.artifactProvenanceFlow !== 'idle') state.artifactProvenanceRequests.push({ phase: state.artifactProvenanceFlow, kind: 'run' });
         return json(response, 200, runView());
       }
-      if (request.method === 'POST' && pathname === `/waggle/v1/runs/${runId}/execute`) return json(response, 200, { runId, accepted: true });
+      if (request.method === 'POST' && pathname === `/waggle/v1/runs/${runId}/execute`) {
+        return json(response, 200, { runId, accepted: true });
+      }
       if (request.method === 'POST' && pathname === `/waggle/v1/runs/${runId}/cancel`) {
         state.cancelRequests += 1;
         await new Promise((resolve) => setTimeout(resolve, 150));
@@ -1258,17 +1293,20 @@ function createMockControlPlane() {
         if (!soakRun) return json(response, 404, { error: 'run_not_found' });
         const isStream = Boolean(soakEventRoute[2] || soakEventRoute[3]);
         let afterSequence = Number(url.searchParams.get('afterSequence') ?? url.searchParams.get('fromSequence') ?? 0);
-        state.soakEventRequests.push({ runIndex: soakRun.index, kind: isStream ? 'stream' : 'replay', afterSequence });
+        state.soakEventRequests.push({ runIndex: soakRun.index, kind: isStream ? 'stream' : 'replay', afterSequence, at: Date.now() });
         if (!isStream) {
           state.soakReplayActive += 1;
           state.soakReplayMaxActive = Math.max(state.soakReplayMaxActive, state.soakReplayActive);
           try {
             await new Promise((resolve) => setTimeout(resolve, 125));
-            if (isSoakOutageActive()) {
+            const outageIndex = activeSoakOutageIndex();
+            if (outageIndex >= 0) {
               state.soakOutageFailures += 1;
+              state.soakOutageFailuresByIndex[outageIndex] += 1;
+              state.soakFailedRunIndexesByOutage[outageIndex].add(soakRun.index);
               return json(response, 503, { error: 'harness_soak_control_plane_unavailable' });
             }
-            if (Date.now() >= soakOutageWindow().endsAt && state.soakOutageFailures > 0) state.soakRecoveredRunIndexes.add(soakRun.index);
+            recordSoakRecovery(soakRun.index);
             return json(response, 200, { events: materializeSoakEvents(soakRun).filter((event) => event.sequence > afterSequence) });
           } finally {
             state.soakReplayActive -= 1;
@@ -1286,8 +1324,10 @@ function createMockControlPlane() {
         while (!closed && Date.now() - soakRun.startedAt < soakDurationMs) {
           await new Promise((resolve) => setTimeout(resolve, soakRun.intervalMs));
           if (closed || Date.now() - soakRun.startedAt >= soakDurationMs) break;
-          if (isSoakOutageActive()) {
+          const outageIndex = activeSoakOutageIndex();
+          if (outageIndex >= 0) {
             state.soakOutageStreamDisconnects += 1;
+            state.soakOutageStreamDisconnectsByIndex[outageIndex] += 1;
             response.end();
             return;
           }
@@ -1693,6 +1733,21 @@ async function runUserFlowStep(ids, name, action) {
   }
 }
 
+async function waitForConfirmationRequestsToSettle(quietMs = 300, timeoutMs = 3_000) {
+  const deadline = Date.now() + timeoutMs;
+  let observed = state.confirmationListRequests;
+  let quietSince = Date.now();
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (state.confirmationListRequests !== observed) {
+      observed = state.confirmationListRequests;
+      quietSince = Date.now();
+    }
+    if (Date.now() - quietSince >= quietMs) return;
+  }
+  throw new Error('Confirmation requests did not reach a quiet boundary before capability refresh.');
+}
+
 async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid) {
   await cdp.send('Runtime.enable');
   await cdp.send('Page.enable');
@@ -2082,6 +2137,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     }
   });
   await runUserFlowStep(['FE-CAP-01', 'FE-A11Y-01'], 'Refresh Project data and runtime capabilities without losing usable state', async () => {
+    await waitForConfirmationRequestsToSettle();
     const confirmationRequestsBefore = state.confirmationListRequests;
     const baseline = {
       sessions: state.projectSessionListRequests.length,
@@ -3559,10 +3615,11 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
 
 const soakBudgets = {
   // Windows aggregate working set double-counts shared Chromium pages and is
-  // intentionally wider than the cold/restore gate. Private bytes, Renderer
-  // heap, peak growth, and retained growth remain the primary soak leak gates.
-  workingSetMb: 570,
-  workingSetP95Mb: 565,
+  // intentionally wider than the cold/restore gate. A fully loaded 16-Session
+  // resilience run gets 10 MB more observation room than the 8-Session gate;
+  // private bytes, Renderer heap, peak growth, and retained growth stay strict.
+  workingSetMb: soakRunCount > 8 ? 580 : 570,
+  workingSetP95Mb: soakRunCount > 8 ? 575 : 565,
   privateMemoryMb: 250,
   rendererJsHeapMb: 64,
   workingSetGrowthMb: 48,
@@ -3572,7 +3629,7 @@ const soakBudgets = {
   finalPrivateMemoryGrowthMb: 24,
   finalRendererHeapGrowthMb: 4,
   cdpP95Ms: 750,
-  requestsPerRun: Math.max(16, Math.ceil(soakDurationMs / 5_000) + 6),
+  requestsPerRun: Math.max(16, Math.ceil(soakDurationMs / 5_000) + (soakOutageWindows.length * 6)),
   sseRunCount: 2,
   maxConcurrentReplays: 2,
 };
@@ -3582,7 +3639,7 @@ const percentileMetric = (values, fraction) => {
   return sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * fraction))] ?? 0;
 };
 
-async function writeLongRunningWatcherSoakReport({ baseline, samples, responsivenessMs, hiddenSampleCount }) {
+async function writeLongRunningWatcherSoakReport({ baseline, samples, responsivenessMs, hiddenSampleCount, mutationRequests }) {
   const final = samples.at(-1) ?? baseline;
   const maxima = {
     workingSetMb: Math.max(baseline.workingSetMb ?? 0, ...samples.map((sample) => sample.workingSetMb ?? 0)),
@@ -3604,6 +3661,8 @@ async function writeLongRunningWatcherSoakReport({ baseline, samples, responsive
   const streamCounts = Array.from({ length: soakRunCount }, (_, runIndex) => state.soakEventRequests.filter((request) => request.runIndex === runIndex && request.kind === 'stream').length);
   const progressCounts = [...state.soakRuns.values()].map((run) => run.events.filter((event) => event.type === 'run.progress').length);
   const expectedProgress = [...state.soakRuns.values()].map((run) => Math.floor(Math.max(0, soakDurationMs - 1) / run.intervalMs));
+  const failedRunCountsByOutage = state.soakFailedRunIndexesByOutage.map((runIndexes) => runIndexes.size);
+  const recoveredRunCountsByOutage = state.soakRecoveredRunIndexesByOutage.map((runIndexes) => runIndexes.size);
   const cdpP95Ms = roundMetric(percentileMetric(responsivenessMs, 0.95));
   const failures = [];
   if (maxima.workingSetMb > soakBudgets.workingSetMb) failures.push(`workingSetMb=${maxima.workingSetMb}`);
@@ -3620,13 +3679,22 @@ async function writeLongRunningWatcherSoakReport({ baseline, samples, responsive
   if (requestCounts.some((count) => count > soakBudgets.requestsPerRun)) failures.push(`requestsPerRun=${Math.max(...requestCounts)}`);
   if (streamCounts.filter((count) => count > 0).length > soakBudgets.sseRunCount) failures.push(`sseRunCount=${streamCounts.filter((count) => count > 0).length}`);
   if (state.soakReplayMaxActive > soakBudgets.maxConcurrentReplays) failures.push(`maxConcurrentReplays=${state.soakReplayMaxActive}`);
-  if (state.soakOutageFailures < soakRunCount - soakBudgets.sseRunCount) failures.push(`outageFailures=${state.soakOutageFailures}`);
+  state.soakOutageFailuresByIndex.forEach((failureCount, outageIndex) => {
+    const disconnectedStreams = state.soakOutageStreamDisconnectsByIndex[outageIndex] ?? 0;
+    const minimumFailedRuns = soakRunCount - disconnectedStreams;
+    if (failureCount < minimumFailedRuns || failedRunCountsByOutage[outageIndex] < minimumFailedRuns) {
+      failures.push(`outage${outageIndex + 1}FailedRuns=${failedRunCountsByOutage[outageIndex]}/${minimumFailedRuns}`);
+    }
+  });
   if (state.soakOutageStreamDisconnects !== soakBudgets.sseRunCount) failures.push(`outageStreamDisconnects=${state.soakOutageStreamDisconnects}`);
-  if (state.soakRecoveredRunIndexes.size !== soakRunCount) failures.push(`recoveredRunCount=${state.soakRecoveredRunIndexes.size}`);
+  recoveredRunCountsByOutage.forEach((count, outageIndex) => {
+    if (count !== soakRunCount) failures.push(`outage${outageIndex + 1}RecoveredRuns=${count}/${soakRunCount}`);
+  });
   if (progressCounts.some((count, index) => count < Math.floor(expectedProgress[index] * 0.7))) failures.push('publicProgressDelivery<70%');
   if ([...state.soakRuns.values()].some((run) => !run.completed)) failures.push('terminalRunsIncomplete');
+  if (mutationRequests.execute !== 0 || mutationRequests.cancel !== 0) failures.push(`mutationRequests=${JSON.stringify(mutationRequests)}`);
   const report = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     measuredAt: new Date().toISOString(),
     platform: process.platform,
     architecture: process.arch,
@@ -3646,13 +3714,20 @@ async function writeLongRunningWatcherSoakReport({ baseline, samples, responsive
     eventDelivery: { progressCounts, expectedProgress },
     requestFanout: { requestCounts, streamCounts, maxPerRun: Math.max(...requestCounts) },
     reconnectStorm: {
-      outageStartMs: soakOutageStartMs,
-      outageDurationMs: soakOutageDurationMs,
+      outages: soakOutageWindows.map((window, outageIndex) => ({
+        startsAtMs: window.startsAtMs,
+        durationMs: window.durationMs,
+        failedReplayCount: state.soakOutageFailuresByIndex[outageIndex],
+        failedRunCount: failedRunCountsByOutage[outageIndex],
+        disconnectedStreamCount: state.soakOutageStreamDisconnectsByIndex[outageIndex],
+        recoveredRunCount: recoveredRunCountsByOutage[outageIndex],
+      })),
       failedReplayCount: state.soakOutageFailures,
       disconnectedStreamCount: state.soakOutageStreamDisconnects,
       maxConcurrentReplays: state.soakReplayMaxActive,
-      recoveredRunCount: state.soakRecoveredRunIndexes.size,
+      everyOutageRecovered: recoveredRunCountsByOutage.every((count) => count === soakRunCount),
     },
+    mutationRequests,
     terminalRunCount: [...state.soakRuns.values()].filter((run) => run.completed).length,
     passed: failures.length === 0,
   };
@@ -3678,6 +3753,8 @@ async function runLongRunningWatcherSoak({ call, cdp, electronPid }) {
     `);
     const foregroundHref = await call('return location.href;');
     const baseline = await runWatchResourceSample(cdp, electronPid);
+    const executeRequestsBeforeSoak = state.executeRequests;
+    const cancelRequestsBeforeSoak = state.cancelRequests;
     initializeSoakRuns();
     state.soakEventRequests = [];
     state.sessions = [
@@ -3724,7 +3801,21 @@ async function runLongRunningWatcherSoak({ call, cdp, electronPid }) {
       await call(`if (location.href !== ${JSON.stringify(foregroundHref)}) throw new Error('A background update stole the foreground route: ' + location.href); return true;`);
       nextSampleAt += sampleIntervalMs;
     }
-    if ([...state.soakRuns.values()].some((run) => !run.completed)) throw new Error('Long-running Sessions did not all reach a public terminal event.');
+    if ([...state.soakRuns.values()].some((run) => !run.completed)) {
+      const nowMs = Date.now();
+      const incomplete = [...state.soakRuns.values()].filter((run) => !run.completed).map((run) => {
+        const requests = state.soakEventRequests.filter((request) => request.runIndex === run.index);
+        const last = requests.at(-1);
+        return {
+          runIndex: run.index,
+          requestCount: requests.length,
+          lastKind: last?.kind,
+          lastAfterSequence: last?.afterSequence,
+          lastRequestAgeMs: last ? nowMs - last.at : undefined,
+        };
+      });
+      throw new Error(`Long-running Sessions did not all reach a public terminal event: ${JSON.stringify(incomplete)}`);
+    }
     const finalResponsivenessStartedAt = performance.now();
     const finalRendererState = await cdp.eval('({ visible: document.visibilityState === "visible", composerAvailable: Boolean(document.querySelector("textarea")) })');
     responsivenessMs.push(performance.now() - finalResponsivenessStartedAt);
@@ -3747,7 +3838,11 @@ async function runLongRunningWatcherSoak({ call, cdp, electronPid }) {
       return true;
     `);
     await captureHarnessArtifact(cdp, 'fe-perf-08-long-running-sessions-complete', 'button[data-session-id^="desktop_session_harness_soak_"][data-session-status-label="Done"]');
-    await writeLongRunningWatcherSoakReport({ baseline, samples, responsivenessMs, hiddenSampleCount });
+    const mutationRequests = {
+      execute: state.executeRequests - executeRequestsBeforeSoak,
+      cancel: state.cancelRequests - cancelRequestsBeforeSoak,
+    };
+    await writeLongRunningWatcherSoakReport({ baseline, samples, responsivenessMs, hiddenSampleCount, mutationRequests });
   });
 }
 

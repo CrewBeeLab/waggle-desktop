@@ -122,6 +122,67 @@ export const verifyRunWatchRegistry = async () => {
   await waitFor(() => sseFallbackRegistry.watchedRunIds().length === 0);
   assert.equal(sseFallbackPollingInterval, 5_000, 'a background SSE reader must retain low-frequency polling after a disconnect storm');
 
+  let unexpectedEndAttempts = 0;
+  const unexpectedEndCursors: number[] = [];
+  let unexpectedEndCursor = 0;
+  let unexpectedEndStatus = '';
+  const unexpectedEndRegistry = new BackgroundRunWatchRegistry({
+    stream: async function* (unexpectedRunId, options) {
+      unexpectedEndAttempts += 1;
+      unexpectedEndCursors.push(options.afterSequence ?? 0);
+      if (unexpectedEndAttempts === 1) {
+        yield event(unexpectedRunId, 1, 'run.progress');
+        return;
+      }
+      yield event(unexpectedRunId, 2, 'run.succeeded');
+    },
+    lastSequence: () => unexpectedEndCursor,
+    onCursor: (_runId, sequence) => { unexpectedEndCursor = sequence; },
+    onTransport: () => undefined,
+    onSessionUpdate: (_sessionId, update) => { unexpectedEndStatus = update.status; },
+    restartDelayMs: () => 0,
+  });
+  unexpectedEndRegistry.reconcile([{ runId: 'run-unexpected-end', sessionId: 'session-unexpected-end' }]);
+  await waitFor(() => unexpectedEndStatus === 'done' && unexpectedEndRegistry.watchedRunIds().length === 0);
+  assert.equal(unexpectedEndAttempts, 2, 'a non-terminal iterable exit must restart the desired watcher exactly once');
+  assert.deepEqual(unexpectedEndCursors, [0, 1], 'a self-healed watcher must resume from its exact published cursor');
+
+  let thrownStreamAttempts = 0;
+  let thrownStreamErrors = 0;
+  let thrownStreamStatus = '';
+  const thrownStreamRegistry = new BackgroundRunWatchRegistry({
+    stream: async function* (thrownRunId) {
+      thrownStreamAttempts += 1;
+      if (thrownStreamAttempts === 1) throw new Error('temporary reader failure');
+      yield event(thrownRunId, 1, 'run.succeeded');
+    },
+    lastSequence: () => 0,
+    onCursor: () => undefined,
+    onTransport: () => undefined,
+    onSessionUpdate: (_sessionId, update) => { thrownStreamStatus = update.status; },
+    onWatchError: () => { thrownStreamErrors += 1; },
+    restartDelayMs: () => 0,
+  });
+  thrownStreamRegistry.reconcile([{ runId: 'run-thrown-stream', sessionId: 'session-thrown-stream' }]);
+  await waitFor(() => thrownStreamStatus === 'done' && thrownStreamRegistry.watchedRunIds().length === 0);
+  assert.equal(thrownStreamAttempts, 2, 'an unexpected reader exception must not permanently orphan an active Run');
+  assert.equal(thrownStreamErrors, 1, 'the recoverable watcher exception must remain observable');
+
+  let removedRestartAttempts = 0;
+  const removedRestartRegistry = new BackgroundRunWatchRegistry({
+    stream: async function* () { removedRestartAttempts += 1; },
+    lastSequence: () => 0,
+    onCursor: () => undefined,
+    onTransport: () => undefined,
+    onSessionUpdate: () => undefined,
+    restartDelayMs: () => 50,
+  });
+  removedRestartRegistry.reconcile([{ runId: 'run-removed-before-restart', sessionId: 'session-removed-before-restart' }]);
+  await waitFor(() => removedRestartAttempts === 1);
+  removedRestartRegistry.reconcile([]);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(removedRestartAttempts, 1, 'removing a desired target must cancel its pending self-heal without a network request');
+
   const highFrequencyCursorUpdates: number[] = [];
   const highFrequencySessionUpdates: string[] = [];
   const highFrequencyRegistry = new BackgroundRunWatchRegistry({

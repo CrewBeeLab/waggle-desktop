@@ -271,6 +271,8 @@ export const runEventReconnectDelayMs = (failures: number, randomValue = Math.ra
   Math.round(Math.min(15_000, 750 * (2 ** Math.max(0, failures - 1))) * (0.8 + (randomValue * 0.4))),
 );
 
+export const shouldLogRunEventReplayFailure = (failures: number) => failures === 1 || failures === 6;
+
 export const runEventPollingDelayMs = (received: number, pollingIntervalMs: number) => (
   received >= 500 ? 50 : pollingIntervalMs
 );
@@ -425,7 +427,7 @@ async function* streamRunViaSdk(
     } catch (error) {
       if (isAborted()) return;
       consecutiveFailures += 1;
-      console.debug('Waggle run event replay stopped.', error);
+      if (shouldLogRunEventReplayFailure(consecutiveFailures)) console.debug('Waggle run event replay stopped.', error);
       const retryDelayMs = runEventReconnectDelayMs(consecutiveFailures);
       report('reconnecting', `Event replay is temporarily unavailable. Retrying in ${(retryDelayMs / 1000).toFixed(1)} seconds.`, error);
       if (!await waitForAbortableDelay(retryDelayMs, options?.signal)) return;
