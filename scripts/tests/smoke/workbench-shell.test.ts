@@ -278,7 +278,10 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(topCommandBar, /Control\+B Meta\+B/);
   assert.match(topCommandBar, /event\.key\.toLowerCase\(\) === 'b'/);
   assert.match(topCommandBar, /toggleSidebar/);
-  assert.match(topCommandBar, /aria-label="Diagnostics"/);
+  assert.doesNotMatch(topCommandBar, /aria-label="Diagnostics"/, 'connected workbench diagnostics belongs to the status bar, not a duplicate title-bar icon');
+  assert.doesNotMatch(topCommandBar, /title="Developer Mode"/, 'Developer Mode belongs to the workbench activity rail and command palette');
+  assert.match(topCommandBar, /inspectorCollapsed && \(/);
+  assert.doesNotMatch(topCommandBar, /Hide Inspector/, 'the open Inspector owns its close action');
   assert.match(topCommandBar, /title="Settings" aria-label="Settings"/);
   assert.match(topCommandBar, /flex h-7 w-7 items-center justify-center/);
   assert.match(statusBar, /h-6 cursor-pointer/);
@@ -317,7 +320,8 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(modalFocus, /event\.key !== 'Tab'/);
   assert.match(modalFocus, /restorePreviousFocus\(\);[\s\S]*queueMicrotask/);
   assert.match(modalFocus, /previous\.focus\(\{ preventScroll: true \}\)/);
-  assert.match(topCommandBar, /Code2/);
+  assert.doesNotMatch(topCommandBar, /Code2/, 'the title bar must not duplicate the activity-rail Developer Mode control');
+  assert.match(projectFilesPane, /Code2/);
   assert.doesNotMatch(topCommandBar, /ModelSelectorPopover/);
   assert.doesNotMatch(topCommandBar, />\s*DEV\s*</);
   assert.doesNotMatch(topCommandBar, />\s*Attention\s*</);

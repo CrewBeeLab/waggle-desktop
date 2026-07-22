@@ -255,7 +255,7 @@ export const mapSession = (
 
 export const mergeSessionRunState = (
   session: RuntimeSession,
-  update: { runId?: string; status: RuntimeSession['status']; pendingActions?: number; updatedAt?: string },
+  update: { runId?: string; status: RuntimeSession['status']; activeTaskStatus?: RuntimeSession['activeTaskStatus']; pendingActions?: number; updatedAt?: string },
 ): RuntimeSession => {
   const currentTime = Date.parse(session.updatedAt);
   const updateTime = update.updatedAt === undefined ? Number.NaN : Date.parse(update.updatedAt);

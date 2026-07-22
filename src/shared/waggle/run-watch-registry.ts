@@ -1,4 +1,5 @@
 import { reduceRunViewState, type ClientRunEvent, type RunViewState } from '@crewbeelab/waggle-sdk/interactive';
+import type { ActiveTaskStatus } from '@crewbeelab/waggle-sdk/contracts';
 import type { RuntimeRunEventTransportStatus, RuntimeSession } from '@/shared/waggle/runtime-models';
 
 export interface BackgroundRunWatchTarget {
@@ -23,6 +24,7 @@ export type BackgroundRunStream = (
 export interface BackgroundRunSessionUpdate {
   runId: string;
   status: RuntimeSession['status'];
+  activeTaskStatus?: ActiveTaskStatus;
   pendingActions: number;
   updatedAt?: string;
 }
@@ -68,6 +70,11 @@ export const sessionUpdateFromRunState = (
   return {
     runId: state.runId,
     status,
+    ...(pendingActions > 0
+      ? { activeTaskStatus: 'waiting_confirmation' as const }
+      : status === 'running' && eventType
+        ? { activeTaskStatus: eventType === 'run.queued' ? 'queued' as const : eventType === 'run.starting' ? 'starting' as const : 'running' as const }
+        : {}),
     pendingActions,
     ...(event?.kind === 'run_event' && event.timestamp ? { updatedAt: event.timestamp } : {}),
   };

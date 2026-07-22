@@ -1,5 +1,6 @@
 import type { ClientRunEvent, WaggleInteractiveClient } from '@crewbeelab/waggle-sdk/interactive';
 import type {
+  ActiveTaskStatus,
   ClientBootstrapResponse,
   ClientCompatibilityResponse,
   CreateSessionRunRequest,
@@ -100,6 +101,7 @@ export interface RuntimeSession {
   runId?: string;
   origin: 'sdk' | 'fixture';
   backgroundSource?: 'visited' | 'snapshot';
+  activeTaskStatus?: ActiveTaskStatus;
 }
 
 export interface RuntimeFileNode {
@@ -206,7 +208,7 @@ export interface WaggleRuntimeState {
   setRunEventCursor: (runId: string, sequence: number) => void;
   setEventPreference: (preference: RuntimeEventPreference) => void;
   clearServerError: () => void;
-  updateSessionRunState: (sessionId: string, update: { runId?: string; status: RuntimeSession['status']; pendingActions?: number; updatedAt?: string }) => void;
+  updateSessionRunState: (sessionId: string, update: { runId?: string; status: RuntimeSession['status']; activeTaskStatus?: ActiveTaskStatus; pendingActions?: number; updatedAt?: string }) => void;
   forgetBackgroundSession: (sessionId: string) => void;
   applyActiveTaskSnapshot: (snapshot: { sessions: RuntimeSession[]; cursors: Record<string, number>; limitReached: boolean }) => void;
   setActiveTaskSnapshotStatus: (status: WaggleRuntimeState['activeTaskSnapshotStatus']) => void;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Activity, ChevronDown, ChevronRight, Code2, Hexagon, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Plus, Search, Settings } from 'lucide-react';
+import { ChevronDown, ChevronRight, Hexagon, PanelLeftClose, PanelLeftOpen, PanelRightOpen, Plus, Search, Settings } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
 import { CommandPalette } from '@/app/layout/CommandPalette';
@@ -19,8 +19,6 @@ export function TopCommandBar() {
   const setSelectedObject = useUIStore((state) => state.setSelectedObject);
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const setConnectControlPlaneOpen = useUIStore((state) => state.setConnectControlPlaneOpen);
-  const developerMode = useUIStore((state) => state.developerMode);
-  const toggleDeveloperMode = useUIStore((state) => state.toggleDeveloperMode);
   const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
   const toggleSidebar = useUIStore((state) => state.toggleSidebar);
   const inspectorCollapsed = useUIStore((state) => state.inspectorCollapsed);
@@ -218,12 +216,6 @@ export function TopCommandBar() {
             <span className="text-[11px] text-wg-text-muted">{server.status === 'connected' ? 'Connected' : server.status === 'connecting' ? 'Connecting…' : 'Disconnected'}</span>
           </button>
         )}
-        <button type="button" onClick={toggleDeveloperMode} title="Developer Mode" aria-label="Developer Mode" aria-pressed={developerMode} className={developerMode ? 'flex h-7 w-7 items-center justify-center rounded border border-wg-border-default bg-wg-bg-surface text-wg-honey' : 'flex h-7 w-7 items-center justify-center rounded border border-transparent text-wg-text-faint transition-colors hover:border-wg-border-subtle hover:bg-wg-bg-surface hover:text-wg-text-primary'}>
-          <Code2 size={15} />
-        </button>
-        <button type="button" onClick={() => setDiagnosticsOpen(true)} title="Diagnostics" aria-label="Diagnostics" className="flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
-          <Activity size={15} />
-        </button>
         {isWorkbench && (
           <>
             <button
@@ -237,21 +229,24 @@ export function TopCommandBar() {
             >
               {sidebarCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
             </button>
-            <button
-              type="button"
-              onClick={toggleInspector}
-              title={inspectorCollapsed ? 'Show Inspector' : 'Hide Inspector'}
-              aria-label={inspectorCollapsed ? 'Show Inspector' : 'Hide Inspector'}
-              aria-pressed={!inspectorCollapsed}
-              className={!inspectorCollapsed ? 'flex h-7 w-7 items-center justify-center rounded border border-wg-border-default bg-wg-bg-surface text-wg-text-primary' : 'flex h-7 w-7 items-center justify-center rounded border border-transparent text-wg-text-faint transition-colors hover:border-wg-border-subtle hover:bg-wg-bg-surface hover:text-wg-text-primary'}
-            >
-              {inspectorCollapsed ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}
-            </button>
+            {inspectorCollapsed && (
+              <button
+                type="button"
+                onClick={toggleInspector}
+                title="Show Inspector"
+                aria-label="Show Inspector"
+                className="flex h-7 w-7 items-center justify-center rounded border border-transparent text-wg-text-faint transition-colors hover:border-wg-border-subtle hover:bg-wg-bg-surface hover:text-wg-text-primary"
+              >
+                <PanelRightOpen size={15} />
+              </button>
+            )}
           </>
         )}
-        <Link to="/settings" title="Settings" aria-label="Settings" className="flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
-          <Settings size={15} />
-        </Link>
+        {(!isWorkbench || sidebarCollapsed) && (
+          <Link to="/settings" title="Settings" aria-label="Settings" className="flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
+            <Settings size={15} />
+          </Link>
+        )}
       </div>
       <CommandPalette open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen} />
     </div>

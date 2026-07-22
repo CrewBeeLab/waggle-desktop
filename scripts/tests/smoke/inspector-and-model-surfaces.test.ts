@@ -125,7 +125,9 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(taskActivityDrawer, /This task is no longer available/);
   assert.match(taskActivityDrawer, /attentionOpenInFlight/);
   assert.match(taskActivityDrawer, /selectActiveTaskSessions/);
-  assert.match(taskActivityDrawer, /data-task-activity-kind="running"/);
+  assert.match(taskActivityDrawer, /data-task-activity-kind=\{phase\}/);
+  assert.match(taskActivityDrawer, /Waiting for the Control Plane to start/);
+  assert.match(taskActivityDrawer, /Queued/);
   assert.match(taskActivityDrawer, /Continuing on the Control Plane/);
   assert.match(taskActivityDrawer, /Recovered task status is not an access grant/);
   assert.match(taskActivityDrawer, /trackedOpenInFlight/);
@@ -154,9 +156,10 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
 
   const statusBar = await readProjectFile('src/app/layout/StatusBar.tsx');
   const liveUpdateViewModel = await readProjectFile('src/shared/waggle/live-update-view-model.ts');
-  assert.match(statusBar, /runningTaskCount > 0 \|\| attentionCount > 0/);
+  assert.match(statusBar, /activeTaskCount > 0 \|\| attentionCount > 0/);
   assert.match(statusBar, /Open task activity/);
   assert.match(statusBar, /data-active-task-count/);
+  assert.match(statusBar, /data-active-task-queued-count/);
   assert.match(statusBar, /data-task-attention-count/);
   assert.doesNotMatch(statusBar, /No action required/);
   assert.doesNotMatch(statusBar, /0 warnings/);
@@ -171,8 +174,8 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(runConsole, /streamRunWithStatus/);
   assert.match(runConsole, /consecutiveFailures >= 3/);
   assert.doesNotMatch(runConsole, /const pollMissingEvents/);
-  assert.match(statusBar, /Developer Mode/);
-  assert.match(statusBar, /onClick=\{toggleDeveloperMode\}/);
+  assert.match(statusBar, /developerMode/);
+  assert.doesNotMatch(statusBar, /toggleDeveloperMode|Exit Developer Mode/, 'the status bar must not duplicate the activity-rail mode control');
   assert.doesNotMatch(statusBar, /SDK Renderer/);
 
   const toolCallCard = await readProjectFile('src/features/runs/components/ToolCallCard.tsx');

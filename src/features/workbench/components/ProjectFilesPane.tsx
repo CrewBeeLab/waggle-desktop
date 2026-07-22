@@ -408,7 +408,7 @@ export function ProjectFilesPane() {
           <Link to="/settings" title="Settings" aria-label="Settings" className="flex h-9 w-9 items-center justify-center rounded-md border border-transparent text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
             <Settings size={16} />
           </Link>
-          <button type="button" onClick={() => developerMode ? toggleDeveloperMode() : openSidebarTab('developer')} title="Developer Mode" aria-label="Developer Mode" className={cn('flex h-9 w-9 items-center justify-center rounded-md border border-transparent text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary', developerMode && 'border-wg-border-default bg-wg-bg-surface text-wg-honey')}>
+          <button type="button" onClick={() => developerMode ? toggleDeveloperMode() : openSidebarTab('developer')} title="Developer Mode" aria-label="Developer Mode" aria-pressed={developerMode} className={cn('flex h-9 w-9 items-center justify-center rounded-md border border-transparent text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary', developerMode && 'border-wg-border-default bg-wg-bg-surface text-wg-honey')}>
             <Code2 size={16} />
           </button>
         </div>

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ExternalLink, LoaderCircle, ShieldQuestion, StopCircle } from 'lucide-react';
+import { Circle, ExternalLink, LoaderCircle, ShieldQuestion, StopCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { DrawerShell } from '@/app/layout/DrawerShell';
 import { hasReadTerminalTaskAttention, useUIStore, type TaskAttentionItem } from '@/app/state/ui-store';
@@ -7,7 +7,7 @@ import { formatActiveTaskActionError, validateActiveTaskActionAccess } from '@/f
 import { formatAttentionTargetAccessError, validateAttentionTargetAccess } from '@/features/notifications/attention-target-access';
 import { evaluateConfirmationReview } from '@/features/runs/confirmation-review';
 import { cn } from '@/shared/lib/cn';
-import { selectActiveTaskSessions, taskActivityPresentation } from '@/shared/waggle/active-task-presentation';
+import { activeTaskPhase, selectActiveTaskSessions, taskActivityPresentation } from '@/shared/waggle/active-task-presentation';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 export function TaskActivityDrawer() {
@@ -60,7 +60,15 @@ export function TaskActivityDrawer() {
   const summarizedApprovalCount = backgroundApprovalSessions.length;
   const approvalCount = summarizedApprovalCount + pendingActions.length;
   const attentionCount = approvalCount + taskAttentionItems.length;
-  const runningTasks = activeTasks.filter((session) => session.status === 'running');
+  const workTasks = activeTasks.filter((session) => activeTaskPhase(session) !== 'waiting_confirmation');
+  const runningTaskCount = workTasks.filter((session) => activeTaskPhase(session) === 'running').length;
+  const startingTaskCount = workTasks.filter((session) => activeTaskPhase(session) === 'starting').length;
+  const queuedTaskCount = workTasks.filter((session) => activeTaskPhase(session) === 'queued').length;
+  const workSummary = [
+    runningTaskCount > 0 ? `${runningTaskCount} running` : undefined,
+    startingTaskCount > 0 ? `${startingTaskCount} starting` : undefined,
+    queuedTaskCount > 0 ? `${queuedTaskCount} queued` : undefined,
+  ].filter(Boolean).join(' · ');
 
   useEffect(() => {
     if (!open) return;
@@ -84,10 +92,10 @@ export function TaskActivityDrawer() {
   }, [stopConfirmationRunId]);
 
   useEffect(() => {
-    if (stopNotice?.tone === 'progress' && stopNotice.runId && !runningTasks.some((session) => session.runId === stopNotice.runId)) {
+    if (stopNotice?.tone === 'progress' && stopNotice.runId && !workTasks.some((session) => session.runId === stopNotice.runId)) {
       setStopNotice(null);
     }
-  }, [runningTasks, stopNotice]);
+  }, [stopNotice, workTasks]);
 
   const decide = async (runId: string, confirmationId: string, decision: 'approve' | 'deny') => {
     if (server.mode !== 'live' || server.status !== 'connected') return;
@@ -206,10 +214,10 @@ export function TaskActivityDrawer() {
     <DrawerShell title="Task activity" subtitle="Track active work, review requests, and outcomes across sessions." open={open} onClose={() => setOpen(false)}>
       <div className="mb-4 flex items-center gap-2 rounded border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-secondary" role="status">
         <ShieldQuestion size={14} className={attentionCount > 0 ? 'text-wg-honey' : 'text-wg-text-muted'} />
-        <span>{runningTasks.length > 0 && attentionCount > 0
-          ? `${runningTasks.length} in progress · ${attentionCount} item${attentionCount === 1 ? '' : 's'} need${attentionCount === 1 ? 's' : ''} your attention`
-          : runningTasks.length > 0
-            ? `${runningTasks.length} task${runningTasks.length === 1 ? '' : 's'} in progress · no action needed`
+        <span>{workTasks.length > 0 && attentionCount > 0
+          ? `${workSummary} · ${attentionCount} item${attentionCount === 1 ? '' : 's'} need${attentionCount === 1 ? 's' : ''} your attention`
+          : workTasks.length > 0
+            ? `${workSummary} · no action needed`
             : attentionCount > 0
               ? attentionCount === 1 ? '1 item needs your attention' : `${attentionCount} items need your attention`
               : 'You are caught up'}</span>
@@ -220,29 +228,36 @@ export function TaskActivityDrawer() {
       {backgroundSessionWatchLimitReached && <div className="mb-4 rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs leading-relaxed text-wg-honey" role="status">Live background observation is limited to the 24 most recently active tasks. Older tasks can still surface approvals and outcomes through the Control Plane task feed.</div>}
       {activeTaskSnapshotStatus === 'error' && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs leading-relaxed text-wg-danger" role="alert">Waggle could not recover active tasks from the Control Plane. Reconnect or open Diagnostics; existing task outcomes remain available through Task activity.</div>}
       <div className="space-y-3">
-        {runningTasks.length > 0 && (
-          <section aria-labelledby="task-activity-in-progress" className="space-y-3">
+        {workTasks.length > 0 && (
+          <section aria-labelledby="task-activity-active" className="space-y-3">
             <div className="flex items-center justify-between px-1">
-              <h3 id="task-activity-in-progress" className="text-[11px] font-medium uppercase tracking-[0.12em] text-wg-text-muted">In progress</h3>
-              <span className="text-[11px] text-wg-text-faint">{runningTasks.length}</span>
+              <h3 id="task-activity-active" className="text-[11px] font-medium uppercase tracking-[0.12em] text-wg-text-muted">Active tasks</h3>
+              <span className="text-[11px] text-wg-text-faint">{workTasks.length}</span>
             </div>
-            {runningTasks.map((session) => {
+            {workTasks.map((session) => {
               const projectName = projects.find((project) => project.id === session.projectId)?.name;
               const opening = trackedOpenInFlight === session.runId;
               const stopping = stopInFlightRunId === session.runId;
               const confirmingStop = stopConfirmationRunId === session.runId;
               const activity = taskActivityPresentation(session.updatedAt, session.runId ? runTransports[session.runId] : undefined, activityClock);
+              const phase = activeTaskPhase(session);
+              const phaseLabel = phase === 'queued' ? 'Queued' : phase === 'starting' ? 'Starting' : 'Running';
+              const phaseDetail = phase === 'queued'
+                ? 'Waiting for the Control Plane to start'
+                : phase === 'starting'
+                  ? 'Starting on the Control Plane'
+                  : 'Continuing on the Control Plane';
               return (
-                <div key={`active:${session.runId}`} data-task-activity-kind="running" aria-busy={opening || stopping} className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
+                <div key={`active:${session.runId}`} data-task-activity-kind={phase} aria-busy={opening || stopping} className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="truncate text-sm font-medium text-wg-text-primary">{session.title}</div>
                       {projectName && <div className="mt-1 truncate text-xs text-wg-text-secondary">{projectName}</div>}
-                      <div className={cn('text-xs text-wg-text-muted', projectName ? 'mt-0.5' : 'mt-1')}>Continuing on the Control Plane</div>
+                      <div className={cn('text-xs text-wg-text-muted', projectName ? 'mt-0.5' : 'mt-1')}>{phaseDetail}</div>
                       <time dateTime={session.updatedAt} data-task-activity-freshness className="mt-1 block text-[11px] text-wg-text-faint">{activity.activityLabel}</time>
                       {activity.restoringUpdates && <div data-task-update-state="restoring" className="mt-1 text-[11px] text-wg-honey" role="status">Restoring updates</div>}
                     </div>
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded border border-wg-honey/30 bg-wg-honey/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-honey"><LoaderCircle size={10} className="animate-spin" aria-hidden="true" />Running</span>
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded border border-wg-honey/30 bg-wg-honey/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-honey">{phase === 'queued' ? <Circle size={9} aria-hidden="true" /> : <LoaderCircle size={10} className="animate-spin" aria-hidden="true" />}{phaseLabel}</span>
                   </div>
                   {developerMode && <div className="mt-2 font-mono text-[10px] text-wg-text-faint">runId={session.runId} · updated={session.updatedAt}</div>}
                   {confirmingStop ? (
@@ -277,7 +292,7 @@ export function TaskActivityDrawer() {
             })}
           </section>
         )}
-        {runningTasks.length > 0 && attentionCount > 0 && <div className="border-t border-wg-border-subtle" aria-hidden="true" />}
+        {workTasks.length > 0 && attentionCount > 0 && <div className="border-t border-wg-border-subtle" aria-hidden="true" />}
         {attentionCount > 0 && <h3 className="px-1 text-[11px] font-medium uppercase tracking-[0.12em] text-wg-text-muted">Updates &amp; review</h3>}
         {backgroundApprovalSessions.map((session) => {
           const activity = taskActivityPresentation(session.updatedAt, session.runId ? runTransports[session.runId] : undefined, activityClock);
@@ -324,7 +339,7 @@ export function TaskActivityDrawer() {
             </div>
           );
         })}
-        {attentionCount === 0 && runningTasks.length === 0 && <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4 text-sm text-wg-text-muted">No active tasks or updates need your attention.</div>}
+        {attentionCount === 0 && workTasks.length === 0 && <div className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4 text-sm text-wg-text-muted">No active tasks or updates need your attention.</div>}
       </div>
     </DrawerShell>
   );

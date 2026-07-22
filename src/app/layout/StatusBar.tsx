@@ -1,6 +1,6 @@
-import { AlertTriangle, Circle, Code2, Globe, ShieldQuestion } from 'lucide-react';
+import { AlertTriangle, Circle, Globe, ShieldQuestion } from 'lucide-react';
 import { hasReadTerminalTaskAttention, useUIStore } from '@/app/state/ui-store';
-import { selectActiveTaskSessions } from '@/shared/waggle/active-task-presentation';
+import { activeTaskPhase, selectActiveTaskSessions } from '@/shared/waggle/active-task-presentation';
 import { liveUpdatePresentation, selectRunTransport } from '@/shared/waggle/live-update-view-model';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
@@ -11,7 +11,6 @@ export function StatusBar() {
   const selectedRunId = useUIStore((state) => state.selectedRunId);
   const taskAttentionItems = useUIStore((state) => state.taskAttentionItems);
   const taskAttentionReadIds = useUIStore((state) => state.taskAttentionReadIds);
-  const toggleDeveloperMode = useUIStore((state) => state.toggleDeveloperMode);
   const server = useWaggleRuntimeStore((state) => state.server);
   const pendingActions = useWaggleRuntimeStore((state) => state.pendingActions);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
@@ -32,7 +31,15 @@ export function StatusBar() {
       : 0
   ), 0);
   const attentionCount = taskAttentionItems.length + summarizedApprovalCount + pendingActions.length;
-  const runningTaskCount = activeTasks.filter((session) => session.status === 'running').length;
+  const runningTaskCount = activeTasks.filter((session) => activeTaskPhase(session) === 'running').length;
+  const startingTaskCount = activeTasks.filter((session) => activeTaskPhase(session) === 'starting').length;
+  const queuedTaskCount = activeTasks.filter((session) => activeTaskPhase(session) === 'queued').length;
+  const activeTaskCount = runningTaskCount + startingTaskCount + queuedTaskCount;
+  const activeTaskLabel = [
+    runningTaskCount > 0 ? `${runningTaskCount} running` : undefined,
+    startingTaskCount > 0 ? `${startingTaskCount} starting` : undefined,
+    queuedTaskCount > 0 ? `${queuedTaskCount} queued` : undefined,
+  ].filter(Boolean).join(' · ');
   const liveUpdates = liveUpdatePresentation({
     activeRunTransport,
     eventPreference,
@@ -66,13 +73,13 @@ export function StatusBar() {
             <span>Task recovery unavailable</span>
           </button>
         )}
-        {(runningTaskCount > 0 || attentionCount > 0) && (
-          <button type="button" onClick={() => setPendingActionsOpen(true)} data-active-task-count={runningTaskCount} data-task-attention-count={attentionCount} className="flex h-6 cursor-pointer items-center gap-1.5 px-1 text-wg-honey transition-colors hover:text-wg-honey-soft" title="Open task activity">
+        {(activeTaskCount > 0 || attentionCount > 0) && (
+          <button type="button" onClick={() => setPendingActionsOpen(true)} data-active-task-count={activeTaskCount} data-active-task-running-count={runningTaskCount} data-active-task-starting-count={startingTaskCount} data-active-task-queued-count={queuedTaskCount} data-task-attention-count={attentionCount} className="flex h-6 cursor-pointer items-center gap-1.5 px-1 text-wg-honey transition-colors hover:text-wg-honey-soft" title="Open task activity">
             <ShieldQuestion size={12} />
-            <span>{runningTaskCount > 0 && attentionCount > 0
-              ? `${runningTaskCount} active · ${attentionCount} update${attentionCount === 1 ? '' : 's'}`
-              : runningTaskCount > 0
-                ? `${runningTaskCount} active task${runningTaskCount === 1 ? '' : 's'}`
+            <span>{activeTaskCount > 0 && attentionCount > 0
+              ? `${activeTaskLabel} · ${attentionCount} update${attentionCount === 1 ? '' : 's'}`
+              : activeTaskCount > 0
+                ? activeTaskLabel
                 : `${attentionCount} task update${attentionCount === 1 ? '' : 's'}`}</span>
           </button>
         )}
@@ -80,12 +87,6 @@ export function StatusBar() {
           <button type="button" onClick={() => setDiagnosticsOpen(true)} className="flex h-6 cursor-pointer items-center gap-1.5 px-1 text-wg-honey transition-colors hover:text-wg-honey-soft" title="Open warnings in diagnostics">
             <AlertTriangle size={12} />
             <span>{warningCount} warning{warningCount === 1 ? '' : 's'}</span>
-          </button>
-        )}
-        {developerMode && (
-          <button type="button" onClick={toggleDeveloperMode} className="flex h-6 cursor-pointer items-center gap-1.5 px-1 transition-colors hover:text-wg-text-secondary" title="Exit Developer Mode">
-            <Code2 size={12} />
-            <span>Developer Mode</span>
           </button>
         )}
       </div>

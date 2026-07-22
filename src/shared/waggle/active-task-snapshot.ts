@@ -48,6 +48,7 @@ export function projectActiveTaskSnapshot(items: readonly ActiveTaskItem[]) {
     runId: item.runId,
     origin: 'sdk',
     backgroundSource: 'snapshot',
+    activeTaskStatus: item.status,
   }));
   return {
     sessions,

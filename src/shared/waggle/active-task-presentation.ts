@@ -1,3 +1,4 @@
+import type { ActiveTaskStatus } from '@crewbeelab/waggle-sdk/contracts';
 import type { RuntimeRunEventTransportStatus, RuntimeSession } from '@/shared/waggle/runtime-models';
 
 const activeStatuses = new Set<RuntimeSession['status']>(['running', 'waiting_approval']);
@@ -18,7 +19,13 @@ export function selectRunningTaskSessions(
   sessions: readonly RuntimeSession[],
   backgroundSessions: readonly RuntimeSession[],
 ) {
-  return selectActiveTaskSessions(sessions, backgroundSessions).filter((session) => session.status === 'running');
+  return selectActiveTaskSessions(sessions, backgroundSessions).filter((session) => activeTaskPhase(session) === 'running');
+}
+
+export function activeTaskPhase(session: Pick<RuntimeSession, 'status' | 'pendingActions' | 'activeTaskStatus'>): ActiveTaskStatus {
+  if (session.activeTaskStatus) return session.activeTaskStatus;
+  if (session.pendingActions > 0 || session.status === 'waiting_approval') return 'waiting_confirmation';
+  return 'running';
 }
 
 export function taskActivityPresentation(

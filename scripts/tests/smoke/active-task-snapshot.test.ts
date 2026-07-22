@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import type { ActiveTaskItem, ActiveTaskSnapshotResponse } from '@crewbeelab/waggle-sdk/contracts';
+import type { ClientRunEvent, RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import { collectActiveTaskSnapshot, projectActiveTaskSnapshot } from '../../../src/shared/waggle/active-task-snapshot.ts';
 import { selectActiveTaskSessions, selectRunningTaskSessions, taskActivityPresentation } from '../../../src/shared/waggle/active-task-presentation.ts';
 import { maxRememberedBackgroundSessions } from '../../../src/shared/waggle/background-session-tracking.ts';
 import type { RuntimeSession } from '../../../src/shared/waggle/runtime-models.ts';
 import { formatActiveTaskActionError, validateActiveTaskActionAccess } from '../../../src/features/notifications/active-task-action-access.ts';
+import { sessionUpdateFromRunState } from '../../../src/shared/waggle/run-watch-registry.ts';
 
 const item = (index: number): ActiveTaskItem => ({
   projectId: `project-${index % 3}`,
@@ -36,8 +38,16 @@ export const verifyActiveTaskSnapshot = async () => {
   assert.equal(projected.sessions[0]?.id, 'session-26');
   assert.equal(projected.cursors['run-26'], 36, 'watchers must resume after the server-owned Event sequence');
   assert.equal(projected.sessions.find((entry) => entry.id === 'session-24')?.status, 'waiting_approval');
+  assert.equal(projected.sessions.find((entry) => entry.id === 'session-25')?.activeTaskStatus, 'queued', 'snapshot projection must preserve the server-owned queue phase');
+  assert.equal(projected.sessions.find((entry) => entry.id === 'session-26')?.activeTaskStatus, 'starting', 'snapshot projection must preserve the server-owned startup phase');
   assert.equal(projected.sessions.find((entry) => entry.id === 'session-24')?.title, 'Background task', 'the snapshot must not invent or fetch private Session titles');
   assert.equal(projected.sessions[0]?.backgroundSource, 'snapshot');
+
+  const watchedState = { runId: 'run-phase', status: 'unknown', lastSequence: 1, events: [], pendingConfirmations: [], completed: false, failed: false } as RunViewState;
+  const watchedEvent = (type: string) => ({ kind: 'run_event', id: `event-${type}`, runId: watchedState.runId, sequence: 2, type, timestamp: '2026-07-22T01:01:00.000Z', payload: {} }) as ClientRunEvent;
+  assert.equal(sessionUpdateFromRunState(watchedState, watchedEvent('run.queued')).activeTaskStatus, 'queued');
+  assert.equal(sessionUpdateFromRunState(watchedState, watchedEvent('run.starting')).activeTaskStatus, 'starting');
+  assert.equal(sessionUpdateFromRunState(watchedState, watchedEvent('run.started')).activeTaskStatus, 'running', 'a newer public Run event must advance a recovered queue phase');
 
   await assert.rejects(() => collectActiveTaskSnapshot(pages({ duplicate: true })), /duplicate Run/);
   await assert.rejects(() => collectActiveTaskSnapshot(pages({ changedSnapshot: true })), /changed during pagination/);
@@ -59,13 +69,14 @@ export const verifyActiveTaskSnapshot = async () => {
     [foreground, session('idle', 'done', '2026-07-22T03:00:00.000Z', 'Completed')],
     [
       { ...foreground, title: 'Background task', backgroundSource: 'snapshot' },
+      { ...session('queued', 'running', '2026-07-22T02:03:00.000Z', 'Background task'), backgroundSource: 'snapshot', activeTaskStatus: 'queued' },
       { ...session('review', 'waiting_approval', '2026-07-22T02:02:00.000Z', 'Background task'), backgroundSource: 'snapshot' },
       { ...session('running', 'running', '2026-07-22T02:01:00.000Z', 'Background task'), backgroundSource: 'snapshot' },
     ],
   );
-  assert.deepEqual(selected.map((entry) => entry.runId), ['review', 'running', 'duplicate'], 'active task presentation must be newest-first and include recovered approvals');
+  assert.deepEqual(selected.map((entry) => entry.runId), ['queued', 'review', 'running', 'duplicate'], 'active task presentation must be newest-first and include recovered queue and approval phases');
   assert.equal(selected.find((entry) => entry.runId === 'duplicate')?.title, 'Known task title', 'a foreground Session must win snapshot duplication without losing its safe title');
-  assert.deepEqual(selectRunningTaskSessions([foreground], selected).map((entry) => entry.runId), ['running', 'duplicate'], 'the running projection must omit approval and terminal states while preserving deduplication');
+  assert.deepEqual(selectRunningTaskSessions([foreground], selected).map((entry) => entry.runId), ['running', 'duplicate'], 'the running projection must omit queued, approval, and terminal states while preserving deduplication');
 
   const activityNow = Date.parse('2026-07-22T03:00:00.000Z');
   assert.deepEqual(taskActivityPresentation('2026-07-22T02:59:55.000Z', undefined, activityNow), { activityLabel: 'Last activity just now', restoringUpdates: false });
