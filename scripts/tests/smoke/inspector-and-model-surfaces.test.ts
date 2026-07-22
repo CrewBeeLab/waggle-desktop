@@ -12,6 +12,8 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(inspector, /selectedObject\.type === 'confirmation'[\s\S]*setActiveTab\('approval'\)/);
   assert.match(inspector, /selectedObject\.type === 'toolCall'[\s\S]*setActiveTab\('details'\)/);
   assert.match(inspector, /data-tool-failure-recovery/);
+  assert.match(inspector, /selectedDetailsHint && <div data-inspector-empty-hint/);
+  assert.doesNotMatch(inspector, /<div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-sm text-wg-text-muted">\s*\{/);
   assert.match(inspector, /Changes/);
   assert.match(inspector, /Provider Surface/);
   assert.match(inspector, /Permissions & Scope/);

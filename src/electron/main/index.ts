@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Notification, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, safeStorage, shell } from 'electron';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { ServerProfileStore } from './server-profile-store';
@@ -183,6 +183,12 @@ function registerIpc() {
     const { writeFile } = await import('node:fs/promises');
     await writeFile(result.filePath, options.content, 'utf8');
     return result.filePath;
+  });
+
+  ipcMain.handle('clipboard:writeText', (event, text: string) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('clipboard_sender_not_allowed');
+    if (typeof text !== 'string' || text.length > 2_000_000) throw new Error('clipboard_text_not_allowed');
+    clipboard.writeText(text);
   });
 
   ipcMain.handle('shell:openExternal', (_event, url: string) => {

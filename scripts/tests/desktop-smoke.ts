@@ -18,6 +18,7 @@ import { verifyArtifactDownloadStore } from './smoke/artifact-download-store.tes
 import { verifyArtifactContent } from './smoke/artifact-content.test.ts';
 import { verifyArtifactProvenance } from './smoke/artifact-provenance.test.ts';
 import { verifyPendingActionsRefresh } from './smoke/pending-actions-refresh.test.ts';
+import { verifyClipboardBoundary } from './smoke/clipboard.test.ts';
 
 await verifyBuildAndPackagingSmoke();
 await verifyFrontendFeatureMatrix();
@@ -31,6 +32,7 @@ await verifyArtifactDownloadStore();
 verifyArtifactContent();
 verifyArtifactProvenance();
 await verifyPendingActionsRefresh();
+await verifyClipboardBoundary();
 await verifyTaskNotifications();
 await verifyActiveTaskExit();
 await verifyAttentionFeed();

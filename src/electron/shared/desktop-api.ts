@@ -125,6 +125,9 @@ export interface WaggleDesktopAPI {
     finish(downloadId: string): Promise<{ fileName: string; bytesWritten: number }>;
     cancel(downloadId: string): Promise<void>;
   };
+  clipboard: {
+    writeText(text: string): Promise<void>;
+  };
   shell: {
     openExternal(url: string): Promise<void>;
     openPath(path: string): Promise<void>;

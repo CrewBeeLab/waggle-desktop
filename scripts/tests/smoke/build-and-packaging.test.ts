@@ -65,6 +65,9 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.doesNotMatch(desktopStartCurrentScript, /Desktop-agent-start/);
   assert.doesNotMatch(desktopStartCurrentScript, /electron-builder/);
   assert.doesNotMatch(desktopStartCurrentScript, /desktop-build\.ps1/);
+  assert.match(electronMain, /clipboard:writeText[\s\S]*clipboard_sender_not_allowed[\s\S]*clipboard\.writeText\(text\)/);
+  assert.match(electronPreload, /clipboard:[\s\S]*writeText: \(text\) => ipcRenderer\.invoke\('clipboard:writeText', text\)/);
+  assert.match(desktopApi, /clipboard:[\s\S]*writeText\(text: string\): Promise<void>/);
   assert.match(desktopInstallScript, /release\/local\/\$Channel/);
   assert.match(desktopInstallScript, /Waggle Desktop Development/);
   assert.match(desktopInstallScript, /Waggle Desktop/);

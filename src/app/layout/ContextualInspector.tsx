@@ -8,6 +8,7 @@ import { useUIStore, type InspectorTab } from '@/app/state/ui-store';
 import { evaluateConfirmationReview } from '@/features/runs/confirmation-review';
 import { compactWorkbenchQuery, useMediaQuery } from '@/shared/hooks/use-media-query';
 import { cn } from '@/shared/lib/cn';
+import { writeClipboardText } from '@/shared/lib/clipboard';
 import { demoProviderAvailability, demoRunModelSurface, demoRunProviderSurface } from '@/shared/fixtures/demo-workspace';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
@@ -185,6 +186,21 @@ export function ContextualInspector() {
     selectedArtifact ? ['artifactId', selectedArtifact.artifactId] : undefined,
     selectedChange?.diffId ? ['diffId', selectedChange.diffId] : undefined,
   ].filter((entry): entry is string[] => Boolean(entry?.[1]));
+  const selectedDetailsHint = selectedObject.type === 'none' || selectedObject.type === 'project'
+    ? 'Select a file, diff, approval, or tool call to inspect.'
+    : selectedObject.type === 'session'
+      ? 'This session is ready for messages. Use the composer in the center panel to continue.'
+      : selectedObject.type === 'run'
+        ? 'Current task activity appears here when Waggle reports events or asks for approval.'
+        : selectedObject.type === 'toolCall' && !selectedToolDetail
+          ? 'Operation details are summarized in the conversation. Developer Mode can show raw activity records.'
+          : selectedObject.type === 'confirmation'
+            ? 'Review the proposed change before approving or denying this request.'
+            : selectedObject.type === 'boundary'
+              ? 'Permission details are available in Developer Mode.'
+              : selectedObject.type === 'traceEvent'
+                ? 'Activity log details are available in Developer Mode.'
+                : undefined;
   const activeApproval = selectedRunId ? pendingActions.find((action) => action.runId === selectedRunId) : pendingActions[0];
   const activeApprovalDecision = activeApproval ? confirmationDecisionsInFlight[activeApproval.id] : undefined;
   const activeApprovalReview = activeApproval
@@ -235,7 +251,7 @@ export function ContextualInspector() {
   const copySelectedPath = async () => {
     if (!selectedPath) return;
     try {
-      await navigator.clipboard.writeText(selectedPath);
+      await writeClipboardText(selectedPath);
       setPathCopyStatus('copied');
     } catch {
       setPathCopyStatus('error');
@@ -693,16 +709,7 @@ export function ContextualInspector() {
                     ))}
                   </div>
                 )}
-                <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-sm text-wg-text-muted">
-                  {selectedObject.type === 'none' && 'Select a file, diff, approval, or tool call to inspect.'}
-                  {selectedObject.type === 'project' && 'Select a file, diff, approval, or tool call to inspect.'}
-                  {selectedObject.type === 'session' && 'This session is ready for messages. Use the composer in the center panel to continue.'}
-                  {selectedObject.type === 'run' && 'Current task activity appears here when Waggle reports events or asks for approval.'}
-                  {selectedObject.type === 'toolCall' && !selectedToolDetail && 'Operation details are summarized in the conversation. Developer Mode can show raw activity records.'}
-                  {selectedObject.type === 'confirmation' && 'Review the proposed change before approving or denying this request.'}
-                  {selectedObject.type === 'boundary' && 'Permission details are available in Developer Mode.'}
-                  {selectedObject.type === 'traceEvent' && 'Activity log details are available in Developer Mode.'}
-                </div>
+                {selectedDetailsHint && <div data-inspector-empty-hint className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-sm text-wg-text-muted">{selectedDetailsHint}</div>}
                 {developerMode && <div className="rounded border border-wg-border-subtle bg-wg-bg-app p-3 text-xs leading-relaxed text-wg-text-muted">
                   Default Inspector tabs stay task-focused. Provider surfaces, permission boundaries, raw events, and audit records are available only when Developer Mode is enabled.
                 </div>}

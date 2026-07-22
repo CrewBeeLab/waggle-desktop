@@ -45,6 +45,8 @@ export const verifyRendererBoundarySmoke = async () => {
   assert.match(mainProcess, /setWindowOpenHandler[\s\S]*normalizeAllowedExternalUrl/);
   assert.match(mainProcess, /will-navigate[\s\S]*normalizeAllowedExternalUrl/);
   assert.match(mainProcess, /shell:openExternal[\s\S]*external_url_not_allowed/);
+  assert.match(mainProcess, /clipboard:writeText[\s\S]*event\.sender !== mainWindow\?\.webContents/);
+  assert.doesNotMatch(await readProjectFile('src/electron/shared/desktop-api.ts'), /clipboard:[\s\S]{0,160}readText/);
   const rendererFiles = [
     'src/app/layout/ContextualInspector.tsx',
     'src/app/layout/inspector-view-model.ts',

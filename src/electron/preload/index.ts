@@ -39,6 +39,9 @@ const desktopApi: WaggleDesktopAPI = {
     finish: (downloadId) => ipcRenderer.invoke('artifactDownload:finish', downloadId),
     cancel: (downloadId) => ipcRenderer.invoke('artifactDownload:cancel', downloadId),
   },
+  clipboard: {
+    writeText: (text) => ipcRenderer.invoke('clipboard:writeText', text),
+  },
   shell: {
     openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
     openPath: (targetPath) => ipcRenderer.invoke('shell:openPath', targetPath),
