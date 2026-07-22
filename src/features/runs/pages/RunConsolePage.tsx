@@ -17,7 +17,7 @@ import { LiveRunEventBuffer, reduceRunViewStateWithoutHistory } from '@/features
 import { ToolCallCard } from '@/features/runs/components/ToolCallCard';
 import { describeComposerSendError, describeLiveRunError, type RunErrorNotice } from '@/features/runs/run-error-view-model';
 import { describeModelSelectionSetupRecovery } from '@/features/runs/model-selection-setup-recovery';
-import { confirmationId, deriveRunLoopSummary, hasAssistantMessageEvents } from '@/features/runs/run-view-model';
+import { confirmationId, deriveRunLoopSummary, deriveVisibleRunFreshness, hasAssistantMessageEvents } from '@/features/runs/run-view-model';
 import { resolvedConfirmationDecisionsFromEvents, type TimelineToolCallRecord } from '@/features/runs/timeline-segments';
 import { sessionStatusDetail, sessionStatusDotClass, sessionStatusLabel } from '@/features/workbench/session-view-model';
 import { demoRunContext } from '@/shared/fixtures/demo-workspace';
@@ -155,6 +155,7 @@ export function RunConsolePage() {
   const [recoveredRunId, setRecoveredRunId] = useState<string | undefined>();
   const [reviewedChangeTargets, setReviewedChangeTargets] = useState<Set<string>>(() => new Set());
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const [activityClock, setActivityClock] = useState(() => Date.now());
   const isFixture = server.mode === 'fixture';
   const isOffline = server.mode !== 'live' || server.status !== 'connected';
   const packageLabel = isFixture ? demoRunContext.packageRef : (agentPackages[0]?.displayName ?? agentPackages[0]?.id ?? 'Control Plane default package');
@@ -207,6 +208,7 @@ export function RunConsolePage() {
   const terminalRunEventType = terminalRunEvent?.kind === 'run_event' ? terminalRunEvent.type : undefined;
   const latestRunEvent = [...(liveRunState?.events ?? [])].reverse().find((event) => event.kind === 'run_event' && event.runId === runId);
   const liveRunUpdatedAt = latestRunEvent?.kind === 'run_event' ? latestRunEvent.timestamp : undefined;
+  const visibleRunFreshness = deriveVisibleRunFreshness(displayEvents, runId, runIsActive, activityClock);
   const liveSessionStatus = needsApproval
     ? 'waiting_approval'
     : terminalRunEventType === 'run.expired'
@@ -250,6 +252,13 @@ export function RunConsolePage() {
   });
   const visibleMessages = [...stableSessionMessages, ...optimisticMessages];
   const hasConversation = displayEvents.length > 0 || visibleMessages.length > 0;
+
+  useEffect(() => {
+    if (!runIsActive || !liveRunUpdatedAt) return;
+    setActivityClock(Date.now());
+    const interval = window.setInterval(() => setActivityClock(Date.now()), 15_000);
+    return () => window.clearInterval(interval);
+  }, [liveRunUpdatedAt, runIsActive]);
 
   useEffect(() => {
     if (!projectId || !sessionId || selectedProjectId !== projectId) return;
@@ -854,6 +863,7 @@ export function RunConsolePage() {
           <div className="mt-0.5 text-xs text-wg-text-muted">
             {modelLabel}
             <span className="ml-2 text-wg-text-faint">{headerStatusDetail}</span>
+            {visibleRunFreshness && <time dateTime={visibleRunFreshness.timestamp} data-run-visible-update-freshness className="ml-2 text-wg-honey" title={visibleRunFreshness.detail}>{visibleRunFreshness.label}</time>}
             {liveUpdates.showInRunHeader && <span data-run-live-update-status={liveUpdates.label} className={liveUpdates.tone === 'warning' ? 'ml-2 text-wg-honey' : 'ml-2 text-wg-text-muted'} title={developerMode ? currentRunTransport?.lastError ?? currentRunTransport?.detail : 'Open Diagnostics for live update details.'}>{liveUpdates.label}</span>}
             {developerMode && <span className="ml-2 font-mono text-wg-text-faint">run {runId}</span>}
           </div>

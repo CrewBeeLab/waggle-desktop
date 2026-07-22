@@ -16,7 +16,7 @@ import { describeComposerSendError, describeLiveRunError } from '../../../src/fe
 import { describeModelSelectionSetupRecovery } from '../../../src/features/runs/model-selection-setup-recovery.ts';
 import { describeRunFailureRecovery, formatRunFailureTechnicalDetails, retryTaskForFailure } from '../../../src/features/runs/run-failure-recovery.ts';
 import { createComposerRunOptions } from '../../../src/features/runs/composer-run-request.ts';
-import { deriveRunLoopSummary, hasAssistantMessageEvents, taskStatusLabel } from '../../../src/features/runs/run-view-model.ts';
+import { deriveRunLoopSummary, deriveVisibleRunFreshness, hasAssistantMessageEvents, taskStatusLabel } from '../../../src/features/runs/run-view-model.ts';
 import { readProjectFile } from '../helpers/project.ts';
 
 const verifyMarkdownGfmRenderingSmoke = () => {
@@ -154,6 +154,23 @@ const verifyHighFrequencyToolLifecycleProjectionSmoke = () => {
   assert.equal(tools[0]?.outputPreview?.content, 'result-1');
   assert.equal(tools.at(-1)?.outputPreview?.content, 'result-40');
   assert.ok(elapsedMs < 1000, `40-tool out-of-order projection exceeded the 1000ms smoke budget: ${elapsedMs.toFixed(1)}ms`);
+};
+
+const verifyVisibleRunFreshnessSmoke = () => {
+  const events = [
+    { kind: 'run_event', id: 'newer', runId: 'run_active', sequence: 3, type: 'message.delta', timestamp: '2026-07-22T00:03:00.000Z', payload: {} },
+    { kind: 'run_event', id: 'older-out-of-order', runId: 'run_active', sequence: 1, type: 'run.started', timestamp: '2026-07-22T00:00:00.000Z', payload: {} },
+    { kind: 'run_event', id: 'other-run', runId: 'run_other', sequence: 4, type: 'message.delta', timestamp: '2026-07-22T00:04:00.000Z', payload: {} },
+  ] as unknown as RunViewState['events'];
+  const now = Date.parse('2026-07-22T00:07:30.000Z');
+  assert.deepEqual(deriveVisibleRunFreshness(events, 'run_active', true, now), {
+    label: 'Still running · last visible update 4m ago',
+    timestamp: '2026-07-22T00:03:00.000Z',
+    detail: 'The Control Plane still reports this task as active. Some model work may not produce visible events.',
+  });
+  assert.equal(deriveVisibleRunFreshness(events, 'run_active', false, now), null);
+  assert.equal(deriveVisibleRunFreshness(events, 'run_active', true, Date.parse('2026-07-22T00:03:59.000Z')), null);
+  assert.equal(deriveVisibleRunFreshness(events, 'missing', true, now), null);
 };
 
 const verifyComposerFileReferencesSmoke = () => {
@@ -1457,6 +1474,7 @@ export const verifyRunComposerSmoke = async () => {
   verifyDuplicateToolEventsPreserveRichOutputSmoke();
   verifyRepeatedToolLifecycleSnapshotsStayIdempotentSmoke();
   verifyHighFrequencyToolLifecycleProjectionSmoke();
+  verifyVisibleRunFreshnessSmoke();
   verifyMessageDeltaStreamingSmoke();
   verifySlimSparsePublicTimelineSmoke();
   verifyThinkingStartDoesNotPreloadFullReasoningSmoke();

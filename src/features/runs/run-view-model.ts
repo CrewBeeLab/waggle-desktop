@@ -90,6 +90,39 @@ export const deriveRunLoopSummary = (state: RunViewState | null, options: { disc
   return { label: sdkStrip.phase === 'idle' ? 'Running' : sdkStrip.label, detail: sdkStrip.detail ?? 'Agent is working.', chips: toolCount > 0 ? [toolUsage] : ['Worker active'] };
 };
 
+export const deriveVisibleRunFreshness = (
+  events: RunViewState['events'],
+  runId: string | undefined,
+  active: boolean,
+  now = Date.now(),
+) => {
+  if (!active || !runId) return null;
+
+  let latestVisibleUpdate = Number.NEGATIVE_INFINITY;
+  let latestVisibleUpdateAt: string | undefined;
+  for (const event of events) {
+    if (event.kind !== 'run_event' || event.runId !== runId || !event.timestamp) continue;
+    const timestamp = Date.parse(event.timestamp);
+    if (!Number.isFinite(timestamp) || timestamp <= latestVisibleUpdate) continue;
+    latestVisibleUpdate = timestamp;
+    latestVisibleUpdateAt = event.timestamp;
+  }
+  if (!latestVisibleUpdateAt) return null;
+
+  const elapsedSeconds = Math.max(0, Math.floor((now - latestVisibleUpdate) / 1_000));
+  if (elapsedSeconds < 60) return null;
+  const age = elapsedSeconds < 3_600
+    ? `${Math.floor(elapsedSeconds / 60)}m`
+    : elapsedSeconds < 86_400
+      ? `${Math.floor(elapsedSeconds / 3_600)}h`
+      : `${Math.floor(elapsedSeconds / 86_400)}d`;
+  return {
+    label: `Still running · last visible update ${age} ago`,
+    timestamp: latestVisibleUpdateAt,
+    detail: 'The Control Plane still reports this task as active. Some model work may not produce visible events.',
+  };
+};
+
 const countToolCalls = (events: Array<Extract<RunViewState['events'][number], { kind: 'run_event' }>>) => {
   const knownToolCallIds = new Set<string>();
   let anonymousTerminalCount = 0;
