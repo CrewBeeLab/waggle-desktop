@@ -578,7 +578,7 @@ const runEvents = () => state.runFixture === 'retryable_failure'
     sessionId: state.currentSessionId,
     sequence: 11,
     type: 'confirmation.resolved',
-    timestamp: new Date().toISOString(),
+    timestamp: historicalRunActivityAt,
     visibility: 'product',
     correlation: { confirmationId, toolCallId: 'tool_harness_patch' },
     payload: {
@@ -1535,7 +1535,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     await call(`await h.waitText('Review @${changedPath} and identify the key entry points', 12000); if (!location.href.includes('runId=')) throw new Error('Run route did not include runId: ' + location.href); return true;`);
   });
   await runUserFlowStep(['FE-CHAT-01', 'FE-CHAT-05', 'FE-CHAT-09', 'FE-APP-01', 'FE-SES-07'], 'Recover an interrupted SSE stream through ordered polling', async () => {
-    await call(`const transientText = h.textOf(); if (transientText.includes('harness_transient_event_replay_failure')) throw new Error('An initial replay failure produced a high-noise error banner'); const transportDeadline = Date.now() + 20000; let liveUpdateStatus; while (Date.now() < transportDeadline) { liveUpdateStatus = document.querySelector('[data-live-update-status]'); if (liveUpdateStatus?.dataset.liveUpdateStatus === 'Using backup updates') break; await new Promise((resolve) => setTimeout(resolve, 80)); } if (liveUpdateStatus?.dataset.liveUpdateStatus !== 'Using backup updates') throw new Error('Fallback transport status did not converge: ' + JSON.stringify(liveUpdateStatus?.dataset)); if (liveUpdateStatus?.dataset.liveUpdateTechnicalStatus !== 'Polling fallback') throw new Error('Fallback transport truth was not preserved for Developer Mode: ' + JSON.stringify(liveUpdateStatus?.dataset)); if (document.querySelector('[data-run-live-update-status]')) throw new Error('Normal mode duplicated live-update transport state in both Run Header and Status Bar'); await h.waitText('I will inspect the project and use the governed workspace tools', 20000); await h.waitText('Approve file modification', 20000); const originalRaf = window.__waggleHarnessOriginalRaf; if (typeof originalRaf !== 'function') throw new Error('Harness rAF pause was not installed'); window.requestAnimationFrame = originalRaf; delete window.__waggleHarnessOriginalRaf; await h.waitText('Review diff', 20000); await h.waitText('${changedPath}', 20000); await h.waitText('+95 more files', 12000); const deadline = Date.now() + 12000; let selectedSession; while (Date.now() < deadline) { selectedSession = document.querySelector('[aria-current="page"]'); if (selectedSession?.textContent?.includes('1 action required')) return true; await new Promise((resolve) => setTimeout(resolve, 100)); } throw new Error('Sidebar Session status did not follow the latest Run approval state: ' + selectedSession?.textContent);`);
+    await call(`const transientText = h.textOf(); if (transientText.includes('harness_transient_event_replay_failure')) throw new Error('An initial replay failure produced a high-noise error banner'); const transportDeadline = Date.now() + 20000; let liveUpdateStatus; while (Date.now() < transportDeadline) { liveUpdateStatus = document.querySelector('[data-live-update-status]'); if (liveUpdateStatus?.dataset.liveUpdateStatus === 'Using backup updates') break; await new Promise((resolve) => setTimeout(resolve, 80)); } if (liveUpdateStatus?.dataset.liveUpdateStatus !== 'Using backup updates') throw new Error('Fallback transport status did not converge: ' + JSON.stringify(liveUpdateStatus?.dataset)); if (liveUpdateStatus?.dataset.liveUpdateTechnicalStatus !== 'Polling fallback') throw new Error('Fallback transport truth was not preserved for Developer Mode: ' + JSON.stringify(liveUpdateStatus?.dataset)); if (document.querySelector('[data-run-live-update-status]')) throw new Error('Normal mode duplicated live-update transport state in both Run Header and Status Bar'); await h.waitText('I will inspect the project and use the governed workspace tools', 20000); await h.waitText('Approve file modification', 20000); if (document.querySelector('[data-run-visible-update-freshness]')) throw new Error('Approval pause was incorrectly labeled Still running'); const originalRaf = window.__waggleHarnessOriginalRaf; if (typeof originalRaf !== 'function') throw new Error('Harness rAF pause was not installed'); window.requestAnimationFrame = originalRaf; delete window.__waggleHarnessOriginalRaf; await h.waitText('Review diff', 20000); await h.waitText('${changedPath}', 20000); await h.waitText('+95 more files', 12000); const deadline = Date.now() + 12000; let selectedSession; while (Date.now() < deadline) { selectedSession = document.querySelector('[aria-current="page"]'); if (selectedSession?.textContent?.includes('1 action required')) return true; await new Promise((resolve) => setTimeout(resolve, 100)); } throw new Error('Sidebar Session status did not follow the latest Run approval state: ' + selectedSession?.textContent);`);
     await call(`const text = h.textOf(); const phrase = 'I will inspect the project and use the governed workspace tools'; const count = text.split(phrase).length - 1; if (count !== 1) throw new Error('Assistant streaming text repeated full partial content: ' + count + ' -- ' + text.slice(0, 2000)); return true;`);
     await call(`for (let i = 0; i < 12; i += 1) { const text = h.textOf(); if (text.includes('Composing')) throw new Error('Synthetic Composing bubble appeared in conversation: ' + text.slice(0, 2000)); const thinkingIndex = text.indexOf('Thinking'); const answerIndex = text.indexOf('I will inspect the project'); if (thinkingIndex >= 0 && answerIndex >= 0 && thinkingIndex > answerIndex) throw new Error('Thinking appeared after assistant answer: ' + text.slice(0, 2000)); await new Promise((resolve) => setTimeout(resolve, 100)); } return true;`);
   });
@@ -2273,6 +2273,26 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     if (state.decisions.length !== 1) throw new Error(`Successful approval retry was not recorded before continuing. attempts=${state.decisionAttempts} decisions=${state.decisions.length}`);
     await call(`await h.waitText('Permission approved', 12000); const resolved = document.querySelector('[data-confirmation-status="approved"]'); if (!resolved) throw new Error('Resolved approval summary did not replace the action card'); const conversation = document.querySelector('[data-conversation-content]'); const remainingApprove = Array.from(conversation?.querySelectorAll('button') ?? []).some((button) => button.textContent?.trim() === 'Approve once'); if (remainingApprove) throw new Error('Resolved approval still exposed an Approve once action'); return true;`);
   });
+  await runUserFlowStep(['FE-CHAT-16', 'FE-A11Y-01'], 'Show truthful public-update age without overflowing the Run header', async () => {
+    await call(`
+      await h.waitSelector('[data-run-visible-update-freshness]', 12000);
+      const freshness = document.querySelector('[data-run-visible-update-freshness]');
+      if (!freshness) throw new Error('Active Run did not expose stale public-update freshness');
+      if (!/^Still running · last visible update 2h ago$/.test(freshness.textContent?.trim() ?? '')) throw new Error('Unexpected public-update freshness: ' + freshness.textContent);
+      if (!freshness.getAttribute('title')?.includes('Some model work may not produce visible events')) throw new Error('Freshness did not explain the public-event boundary');
+      const status = document.querySelector('[data-run-header-status-label]');
+      if (!status || /stalled|failed|complete|approval/i.test(status.textContent ?? '')) throw new Error('Client age changed the authoritative resumed status: ' + status?.textContent);
+      const detailRow = freshness.parentElement;
+      const header = detailRow?.parentElement?.parentElement;
+      if (!detailRow || !header) throw new Error('Run header freshness geometry is unavailable');
+      if (detailRow.scrollWidth > detailRow.clientWidth + 1) throw new Error('Run header detail row overflowed horizontally: ' + detailRow.scrollWidth + '/' + detailRow.clientWidth);
+      const rect = freshness.getBoundingClientRect();
+      if (rect.left < 0 || rect.right > window.innerWidth + 1 || rect.top < 0 || rect.bottom > window.innerHeight + 1) throw new Error('Freshness is outside the viewport: ' + JSON.stringify(rect.toJSON()));
+      if ((detailRow.textContent ?? '').includes('Generating response')) throw new Error('Stale freshness duplicated the generic generating detail');
+      return true;
+    `);
+    await captureHarnessArtifact(cdp, 'fe-chat-16-public-update-freshness', '[data-run-visible-update-freshness]');
+  });
   await runUserFlowStep(['FE-SES-05', 'FE-CHAT-03'], 'Reload Session route without losing selection or conversation', async () => {
     const assertSessionSelection = `const switcher = document.querySelector('button[title="Switch session"]'); const label = switcher?.querySelector('span')?.textContent?.trim(); if (!label || label === 'No session') throw new Error('Top bar did not resolve the routed Session: ' + label); const selectedRow = document.querySelector('[aria-current="page"]'); if (!selectedRow || !selectedRow.textContent?.includes(label)) throw new Error('Sidebar and top bar Session selection disagree: label=' + label + ' row=' + selectedRow?.textContent); if (!location.href.includes('/session/') || !location.href.includes('runId=')) throw new Error('Session-first route was not preserved: ' + location.href); return label;`;
     const beforeReload = await call(assertSessionSelection);
@@ -2704,7 +2724,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
   await runUserFlowStep(['FE-CHAT-07', 'FE-A11Y-01'], 'Expose a failed task start and open Diagnostics without losing the draft', async () => {
     await call(`
       location.hash = '#/workbench/${projectId}/session/${state.currentSessionId}?runId=${runId}';
-      await h.waitText('Waiting for your approval', 12000);
+      await h.waitSelector('[data-run-header-status-label]', 12000);
       await h.clickSelector('button[title="Open command palette"]');
       await h.waitText('Open Doctor', 12000);
       await h.clickText('New Session');
@@ -2832,7 +2852,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       if (!retry || document.activeElement !== retry) throw new Error('Workbench recovery retry action was not focused');
       retry.click();
       await h.waitSelector('button[title="Connection & Runtime"], button[title="Connection & Runtime diagnostics"]', 20000);
-      await h.waitText('Waiting for your approval', 20000);
+      await h.waitSelector('[data-run-header-status-label]', 20000);
       if (location.hash !== routeBeforeRetry) throw new Error('Successful retry changed the preserved Session route: ' + location.hash);
       if (document.body.innerText.includes('Unable to connect to this Workbench')) throw new Error('Successful retry left the recovery page visible');
       if (document.body.innerText.includes('Demo data')) throw new Error('Successful retry retained fixture labeling');
@@ -2845,7 +2865,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     state.denyProjectFiles = true;
     await call(`
       location.hash = '#/workbench/${projectId}/session/${state.currentSessionId}?runId=${runId}';
-      await h.waitText('Waiting for your approval', 12000);
+      await h.waitSelector('[data-run-header-status-label]', 12000);
       const files = document.querySelector('nav[aria-label="Workbench activities"] button[aria-label="Files"]');
       files?.click();
       const refresh = document.querySelector('button[aria-label="Refresh workbench"]');

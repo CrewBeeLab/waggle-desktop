@@ -25,7 +25,12 @@ export const humanizeRunEvent = (type: string) => {
   return type.replace(/[._-]+/g, ' ');
 };
 
-export const deriveRunLoopSummary = (state: RunViewState | null, options: { disconnected: boolean; fixture: boolean; streamError: boolean }) => {
+export const deriveRunLoopSummary = (state: RunViewState | null, options: {
+  disconnected: boolean;
+  fixture: boolean;
+  streamError: boolean;
+  needsApproval?: boolean;
+}) => {
   if (options.disconnected) {
     return { label: 'Disconnected', detail: 'Connect Control Plane before sending tasks.', chips: ['Draft locally', 'Connect to send'] };
   }
@@ -77,7 +82,9 @@ export const deriveRunLoopSummary = (state: RunViewState | null, options: { disc
     }
     return { label: sdkStrip.phase === 'done' ? sdkStrip.label : 'Done', detail: toolCount > 0 ? `${toolUsage}.` : 'Response complete.', chips: ['Evidence ready', 'Review changes'].slice(0, 3) };
   }
-  if (actionCount > 0 || String(state.status).toLowerCase().includes('confirmation')) {
+  const actionRequired = options.needsApproval
+    ?? (actionCount > 0 || String(state.status).toLowerCase().includes('confirmation'));
+  if (actionRequired) {
     return { label: sdkStrip.phase === 'waiting_for_approval' ? 'Waiting for your approval' : 'Waiting for your approval', detail: sdkStrip.detail ?? 'Review the requested action before the agent continues.', chips: ['Review diff', `${actionCount || 1} action required`] };
   }
   if (latestActivityType?.includes('artifact')) return { label: 'Writing artifacts', detail: 'Saving generated output.', chips: ['Artifact updated'] };

@@ -508,6 +508,29 @@ const verifyToolFailureSmoke = () => {
   } as unknown as RunViewState, { disconnected: false, fixture: false, streamError: false });
   assert.equal(resumedAfterFailure.label, 'Thinking');
 
+  const resumedAfterApproval = deriveRunLoopSummary({
+    events: [{
+      kind: 'run_event',
+      id: 'event_resumed_after_approval',
+      runId: 'run_resumed_after_approval',
+      sequence: 1,
+      type: 'message.delta',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      payload: { kind: 'thinking', delta: 'Continuing after approval.' },
+    }],
+    completed: false,
+    failed: false,
+    lastSequence: 1,
+    pendingConfirmations: [{ id: 'confirmation_resolved' }],
+    status: 'waiting_confirmation',
+  } as unknown as RunViewState, {
+    disconnected: false,
+    fixture: false,
+    streamError: false,
+    needsApproval: false,
+  });
+  assert.equal(resumedAfterApproval.label, 'Thinking');
+
   const oneToolEvents = ['started', 'output.delta', 'completed'].map((suffix, index) => ({
     kind: 'run_event',
     id: `event_tool_${suffix}`,

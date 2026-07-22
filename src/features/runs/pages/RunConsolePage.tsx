@@ -203,12 +203,17 @@ export function RunConsolePage() {
   const runIsActive = Boolean(server.mode === 'live' && (needsApproval
     || (!sessionReportsTerminalRun && (sessionReportsActiveRun || (liveRunState && !liveRunState.completed && !liveRunState.failed && !hasTerminalRunEvent)))));
   const canSubmitFollowUp = (isOffline || Boolean(composerText.trim())) && !creatingRun && !runIsActive;
-  const runLoopSummary = deriveRunLoopSummary(liveRunState, { disconnected: isOffline, fixture: isFixture, streamError: Boolean(liveRunError) });
+  const runLoopSummary = deriveRunLoopSummary(liveRunState, {
+    disconnected: isOffline,
+    fixture: isFixture,
+    streamError: Boolean(liveRunError),
+    needsApproval,
+  });
   const terminalRunEvent = [...(liveRunState?.events ?? [])].reverse().find((event) => event.kind === 'run_event' && event.type.startsWith('run.'));
   const terminalRunEventType = terminalRunEvent?.kind === 'run_event' ? terminalRunEvent.type : undefined;
   const latestRunEvent = [...(liveRunState?.events ?? [])].reverse().find((event) => event.kind === 'run_event' && event.runId === runId);
   const liveRunUpdatedAt = latestRunEvent?.kind === 'run_event' ? latestRunEvent.timestamp : undefined;
-  const visibleRunFreshness = deriveVisibleRunFreshness(displayEvents, runId, runIsActive, activityClock);
+  const visibleRunFreshness = deriveVisibleRunFreshness(displayEvents, runId, runIsActive && !needsApproval, activityClock);
   const liveSessionStatus = needsApproval
     ? 'waiting_approval'
     : terminalRunEventType === 'run.expired'
@@ -852,20 +857,21 @@ export function RunConsolePage() {
       }}
     >
       <div className="z-10 flex h-12 flex-shrink-0 items-center justify-between border-b border-wg-border-subtle bg-wg-bg-surface px-5" onClick={(event) => event.stopPropagation()}>
-        <div>
-          <div className="flex items-center gap-3">
-            <span className="font-medium text-wg-text-primary">{sessionTitle}</span>
-            <span data-run-header-status-label={headerStatusLabel} className={needsApproval ? 'flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-honey' : headerSessionProjection.status === 'failed' ? 'flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-danger' : 'flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-text-muted'}>
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="min-w-0 truncate font-medium text-wg-text-primary" title={sessionTitle}>{sessionTitle}</span>
+            <span data-run-header-status-label={headerStatusLabel} className={needsApproval ? 'flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-honey' : headerSessionProjection.status === 'failed' ? 'flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-danger' : 'flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-wg-text-muted'}>
               <span className={`h-1.5 w-1.5 rounded-full ${sessionStatusDotClass(headerSessionProjection)}`} />
               {headerStatusLabel}
             </span>
           </div>
-          <div className="mt-0.5 text-xs text-wg-text-muted">
-            {modelLabel}
-            <span className="ml-2 text-wg-text-faint">{headerStatusDetail}</span>
-            {visibleRunFreshness && <time dateTime={visibleRunFreshness.timestamp} data-run-visible-update-freshness className="ml-2 text-wg-honey" title={visibleRunFreshness.detail}>{visibleRunFreshness.label}</time>}
-            {liveUpdates.showInRunHeader && <span data-run-live-update-status={liveUpdates.label} className={liveUpdates.tone === 'warning' ? 'ml-2 text-wg-honey' : 'ml-2 text-wg-text-muted'} title={developerMode ? currentRunTransport?.lastError ?? currentRunTransport?.detail : 'Open Diagnostics for live update details.'}>{liveUpdates.label}</span>}
-            {developerMode && <span className="ml-2 font-mono text-wg-text-faint">run {runId}</span>}
+          <div className="mt-0.5 flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-xs text-wg-text-muted">
+            <span className="min-w-0 truncate">{modelLabel}</span>
+            {visibleRunFreshness
+              ? <time dateTime={visibleRunFreshness.timestamp} data-run-visible-update-freshness className="shrink-0 text-wg-honey" title={visibleRunFreshness.detail}>{visibleRunFreshness.label}</time>
+              : <span className="min-w-0 truncate text-wg-text-faint">{headerStatusDetail}</span>}
+            {liveUpdates.showInRunHeader && <span data-run-live-update-status={liveUpdates.label} className={liveUpdates.tone === 'warning' ? 'shrink-0 text-wg-honey' : 'shrink-0 text-wg-text-muted'} title={developerMode ? currentRunTransport?.lastError ?? currentRunTransport?.detail : 'Open Diagnostics for live update details.'}>{liveUpdates.label}</span>}
+            {developerMode && <span className="shrink-0 font-mono text-wg-text-faint">run {runId}</span>}
           </div>
         </div>
       </div>
