@@ -172,7 +172,7 @@ Waggle Desktop 应让用户始终能回答六个问题：
 | SSE + 有序 polling fallback | 已有断线恢复基础 | 需要跨客户端 lease、通知和 resume 语义的产品化证明 |
 | 显式模型/Connection 选择 | 已避免 Catalog 等于可执行能力 | 尚无可观察的编排与父子 Run 模型策略 |
 | Boundary / Approval / Evidence | Waggle 的治理差异化已经存在 | 编排、跨设备和扩展重载还未继承同等级治理语义 |
-| Artifact / Files / Changes 投影 | SDK 0.8.19 已提供分页 Artifact Center、权威元数据/来源、惰性安全文本预览、仅下载主动内容和原生流式保存 | 仍缺版本分组、Evidence/Diff 深链、富类型查看器、导出与大产物长时门禁 |
+| Artifact / Files / Changes 投影 | SDK 0.8.19 已提供分页 Artifact Center、权威元数据/来源、惰性安全文本预览、仅下载主动内容、原生流式保存，以及重新鉴权的来源任务与 Diff/Changes 导航 | 仍缺版本分组、普通 Evidence 视图、富类型查看器、导出与大产物长时门禁 |
 | Sidecar 占位与本地目录错误说明 | 已诚实暴露当前部署边界 | 尚无 Desktop-managed sidecar 生命周期 |
 
 ## 5. 迭代主线
@@ -221,7 +221,7 @@ Waggle Desktop 应让用户始终能回答六个问题：
 目标：让 Agent 的工作以可消费产物结束，并降低表达复杂任务的摩擦。
 
 - 已建立 Artifact Center 的最小可投产合同：分页清单、权威来源、安全文本预览、主动内容仅下载、严格内容校验和流式原生保存。
-- 后续串联来源 Run、Diff、Evidence、版本与导出，并按能力逐类增加文档、表格、图片和代码/patch 查看器。
+- 已串联来源 Run 与 Diff/Changes：每次跳转重读 Project、Run、Session 并校验引用归属；后续增加普通 Evidence、版本与导出，并按能力逐类增加文档、表格、图片和代码/patch 查看器。
 - HTML/SVG 等主动内容在隔离合同完成前保持 `download_only`，不因 MIME 类型在 Renderer 内直接执行。
 - 对可交互内容使用隔离 origin、严格 CSP、无 Node 权限和显式外链规则。
 - 在核心持续任务体验稳定后增加 push-to-talk；转写可审阅、可取消、可重录。
@@ -266,7 +266,9 @@ FE-SES-21 已让 Session 列表直接消费现有有界 Attention/审批状态�
 
 FE-CAP-01 已把 Workbench 刷新从局部文件重读提升为明确的 Project 数据与当前运行能力刷新：Session、Files/Changes、AgentPackages、Model Catalog/Connections 使用一个合并的 busy/error/recovery 流程，重复点击只产生一次逻辑操作。暂时性 Session 或 AgentPackage 错误保留最后可用状态，真实 `503` 与 Diagnostics 可见；服务端未携带 `latestRunSummary` 时不会把更新的事件流审批/终态降级成 `Ready`。Outputs 的首次加载与紧邻刷新共享同一个在途请求，避免将 SDK 有界重试放大。该交付只提供安全的手动刷新，不把当前合同描述成 OpenCode 式 Skill/Tool/AgentPackage 版本化热重载；后者仍属于 Phase 4 的服务端 capability revision/event 工作。
 
-FE-ART-02 已验收 WCP-ART-019 / SDK 0.8.19：Desktop 按精确 capability 读取稳定不透明分页，使用权威元数据与来源摘要；安全文本以 Base64 解码后仅在惰性 `<pre>` 中分页展示，HTML 等主动内容保持仅下载且不会发起预览请求。内容读取对 Project、Artifact、revision、hash、range、用途与 security disposition 全部 fail closed；原生下载由 Main 进程顺序写入分块，取消、切换、Renderer 故障和退出都会清理未完成文件。生产 Electron Harness 覆盖分页、重复项、三次 `503` 后恢复、键盘焦点、路由/草稿保持与无主动内容节点；纯测试覆盖内容反例和精确流式字节，部署态 Control Plane 只读核验确认 capability、权威元数据和安全预览。`artifactRichPreview` 与 `artifactExport` 当前为 false，因此版本分组、Evidence/Diff 深链、导出和沙箱富预览仍是明确后续，而不是隐含承诺。
+FE-ART-02 已验收 WCP-ART-019 / SDK 0.8.19：Desktop 按精确 capability 读取稳定不透明分页，使用权威元数据与来源摘要；安全文本以 Base64 解码后仅在惰性 `<pre>` 中分页展示，HTML 等主动内容保持仅下载且不会发起预览请求。内容读取对 Project、Artifact、revision、hash、range、用途与 security disposition 全部 fail closed；原生下载由 Main 进程顺序写入分块，取消、切换、Renderer 故障和退出都会清理未完成文件。生产 Electron Harness 覆盖分页、重复项、三次 `503` 后恢复、键盘焦点、路由/草稿保持与无主动内容节点；纯测试覆盖内容反例和精确流式字节，部署态 Control Plane 只读核验确认 capability、权威元数据和安全预览。`artifactRichPreview` 与 `artifactExport` 当前为 false，因此版本分组、普通 Evidence 视图、导出和沙箱富预览仍是明确后续，而不是隐含承诺。
+
+FE-ART-03 将 Artifact provenance 从静态说明变为可操作闭环：普通用户可回到来源任务，存在 `diffRef` 时可直接打开精确 governed Changes；两个动作都先重读 active Project、Run 与所属 Session，并校验 `runRef/evidenceRef/diffRef` 一致性。陈旧、撤权、跨 Project 或引用漂移只会在原位显示可恢复错误，不会把缓存引用当作授权，也不会产生 execute/cancel。生产 Electron Harness 已注入 Project `403` 并证明请求在 Session 导航前停止，恢复后精确打开权威 Session/Run；关联变更跳转与完整 Diff/审批回归同时通过。后续缺口收敛为普通 Evidence 视图、版本分组、导出和富类型沙箱，而不再笼统声称来源 Run/Diff 未串联。
 
 ### Phase 1：多任务工作台
 
@@ -295,7 +297,7 @@ FE-ART-02 已验收 WCP-ART-019 / SDK 0.8.19：Desktop 按精确 capability 读�
 ### Phase 4：热扩展、富产物与跨设备
 
 - AgentPackage/Skill/Tool capability revision 和安全热重载。
-- Artifact Center 后续的版本/Evidence/Diff 联动、导出、沙箱富预览，以及语音输入。
+- Artifact Center 后续的版本/普通 Evidence 联动、导出、沙箱富预览，以及语音输入。
 - 设备注册、placement、跨设备确认与移动端控制面。
 
 退出条件：热重载不改变活跃 Run 的可复现性；富内容无法越过沙箱；跨设备动作有明确身份、授权、placement 和 evidence。

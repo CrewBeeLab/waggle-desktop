@@ -16,6 +16,7 @@ import { verifyComposerPreferences } from './smoke/composer-preferences.test.ts'
 import { verifyComposerDraftStorage } from './smoke/composer-drafts.test.ts';
 import { verifyArtifactDownloadStore } from './smoke/artifact-download-store.test.ts';
 import { verifyArtifactContent } from './smoke/artifact-content.test.ts';
+import { verifyArtifactProvenance } from './smoke/artifact-provenance.test.ts';
 
 await verifyBuildAndPackagingSmoke();
 await verifyFrontendFeatureMatrix();
@@ -27,6 +28,7 @@ verifyComposerPreferences();
 verifyComposerDraftStorage();
 await verifyArtifactDownloadStore();
 verifyArtifactContent();
+verifyArtifactProvenance();
 await verifyTaskNotifications();
 await verifyActiveTaskExit();
 await verifyAttentionFeed();

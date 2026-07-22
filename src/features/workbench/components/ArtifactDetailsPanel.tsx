@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, FileText, RefreshCcw, ShieldCheck, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { ArrowUpRight, Download, FileText, GitPullRequest, RefreshCcw, ShieldCheck, X } from 'lucide-react';
 import { WaggleAPIError, type ProjectArtifactContentResponse, type ProjectArtifactView } from '@crewbeelab/waggle-sdk';
 import { useUIStore } from '@/app/state/ui-store';
 import { nextArtifactOffset, validateArtifactContent } from '@/features/workbench/artifact-content';
+import { validateArtifactDiffRef, validateArtifactSourceSession, validateArtifactSourceTarget } from '@/features/workbench/artifact-provenance';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 interface ArtifactDetailsPanelProps {
@@ -25,30 +27,47 @@ interface DownloadState {
   message?: string;
 }
 
+interface ProvenanceActionState {
+  status: 'idle' | 'checking' | 'error';
+  action?: 'source' | 'changes';
+  message?: string;
+}
+
 const maxPreviewBytes = 256 * 1024;
 const downloadChunkBytes = 1024 * 1024;
 const maxWebDownloadBytes = 64 * 1024 * 1024;
 
 export default function ArtifactDetailsPanel({ artifact }: ArtifactDetailsPanelProps) {
+  const navigate = useNavigate();
   const client = useWaggleRuntimeStore((state) => state.client);
   const bootstrap = useWaggleRuntimeStore((state) => state.bootstrap);
+  const server = useWaggleRuntimeStore((state) => state.server);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
+  const refreshProjectChanges = useWaggleRuntimeStore((state) => state.refreshProjectChanges);
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
+  const setActiveSidebarTab = useUIStore((state) => state.setActiveSidebarTab);
+  const setActiveInspectorTab = useUIStore((state) => state.setActiveInspectorTab);
+  const setInspectorCollapsed = useUIStore((state) => state.setInspectorCollapsed);
+  const setSelectedObject = useUIStore((state) => state.setSelectedObject);
   const actorRef = sessions.find((session) => session.projectId === artifact.projectId)?.actorRef ?? 'desktop:user';
   const artifactContentEnabled = bootstrap?.capabilities.artifactContent === true;
   const artifactDownloadEnabled = bootstrap?.capabilities.artifactDownload === true;
   const [previewRevision, setPreviewRevision] = useState(0);
   const [preview, setPreview] = useState<PreviewState>({ status: 'idle', bytes: new Uint8Array() });
   const [download, setDownload] = useState<DownloadState>({ status: 'idle', bytesWritten: 0 });
+  const [provenanceAction, setProvenanceAction] = useState<ProvenanceActionState>({ status: 'idle' });
   const downloadOperationRef = useRef(0);
   const downloadInFlightRef = useRef(false);
   const activeDownloadIdRef = useRef<string | undefined>(undefined);
+  const provenanceOperationRef = useRef(0);
 
   const previewText = useMemo(() => new TextDecoder('utf-8').decode(preview.bytes), [preview.bytes]);
   const canPreview = artifact.status === 'available' && artifact.preview.mode === 'safe_text' && artifactContentEnabled;
   const canDownload = artifact.status === 'available' && artifact.download.available && artifactDownloadEnabled;
 
   useEffect(() => {
+    provenanceOperationRef.current += 1;
+    setProvenanceAction({ status: 'idle' });
     setDownload({ status: 'idle', bytesWritten: 0 });
     activeDownloadIdRef.current = undefined;
     return () => {
@@ -59,6 +78,59 @@ export default function ArtifactDetailsPanel({ artifact }: ArtifactDetailsPanelP
       if (downloadId && window.waggleDesktop) void window.waggleDesktop.artifactDownload.cancel(downloadId);
     };
   }, [artifact.artifactId]);
+
+  const resolveSourceTarget = async () => {
+    if (server.mode !== 'live' || server.status !== 'connected') throw new Error('Reconnect to the Control Plane before opening the source task.');
+    const [project, run] = await Promise.all([
+      client.sdk.projects.get(artifact.projectId),
+      client.sdk.runs.get(artifact.provenance.runRef.runId),
+    ]);
+    const target = validateArtifactSourceTarget(artifact, project, run);
+    const session = await client.sdk.projects.getSession(target.projectId, target.sessionId);
+    return validateArtifactSourceSession(target, session);
+  };
+
+  const openSourceTask = async () => {
+    const operation = ++provenanceOperationRef.current;
+    setProvenanceAction({ status: 'checking', action: 'source' });
+    try {
+      const target = await resolveSourceTarget();
+      if (operation !== provenanceOperationRef.current) return;
+      setSelectedObject({ type: 'run', ...target });
+      navigate(`/workbench/${encodeURIComponent(target.projectId)}/session/${encodeURIComponent(target.sessionId)}?runId=${encodeURIComponent(target.runId)}`);
+    } catch (error) {
+      if (operation === provenanceOperationRef.current) setProvenanceAction({ status: 'error', action: 'source', message: provenanceError(error) });
+    }
+  };
+
+  const openLinkedChanges = async () => {
+    const operation = ++provenanceOperationRef.current;
+    setProvenanceAction({ status: 'checking', action: 'changes' });
+    try {
+      const diffRef = validateArtifactDiffRef(artifact);
+      if (!diffRef) throw new Error('This output has no linked governed change.');
+      const target = await resolveSourceTarget();
+      await refreshProjectChanges(target.projectId, diffRef.runId);
+      if (operation !== provenanceOperationRef.current) return;
+      const changesState = useWaggleRuntimeStore.getState().projectChanges;
+      if (changesState.status === 'error') throw new Error(changesState.message ?? 'Unable to load governed Project changes.');
+      const change = changesState.changes.find((candidate) => candidate.runId === diffRef.runId && candidate.diffId === diffRef.diffId);
+      if (!change) {
+        // The aggregate projection deliberately tolerates unrelated evidence
+        // failures. Re-read this exact public Diff before reporting a missing
+        // link so a real policy/backend error is not collapsed into empty UI.
+        await client.sdk.runs.diff(diffRef.runId, diffRef.diffId);
+        throw new Error('The linked change is not available in this Project. Refresh Outputs or open the source task for details.');
+      }
+      setActiveSidebarTab('changes');
+      setSelectedObject({ type: 'file', projectId: target.projectId, path: change.path });
+      setActiveInspectorTab('changes');
+      setInspectorCollapsed(false);
+      setProvenanceAction({ status: 'idle' });
+    } catch (error) {
+      if (operation === provenanceOperationRef.current) setProvenanceAction({ status: 'error', action: 'changes', message: provenanceError(error) });
+    }
+  };
 
   useEffect(() => {
     if (!canPreview) {
@@ -209,7 +281,28 @@ export default function ArtifactDetailsPanel({ artifact }: ArtifactDetailsPanelP
           {artifact.provenance.agentPackage?.displayName ?? (artifact.provenance.agentPackage ? `${artifact.provenance.agentPackage.id}@${artifact.provenance.agentPackage.version}` : 'Generated output')}
           {' · '}{runStatusLabel(artifact.provenance.runSummary.status)} {relativeTime(artifact.provenance.runSummary.completedAt ?? artifact.provenance.runSummary.createdAt)}
         </div>
+        <div className="mt-3 grid grid-cols-2 gap-2" data-artifact-provenance-actions>
+          <button type="button" onClick={() => void openSourceTask()} disabled={provenanceAction.status === 'checking'} aria-busy={provenanceAction.status === 'checking' && provenanceAction.action === 'source'} className="flex min-h-9 items-center justify-center gap-1.5 rounded border border-wg-border-default bg-wg-bg-app px-2 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-60">
+            <ArrowUpRight size={13} /> {provenanceAction.status === 'checking' && provenanceAction.action === 'source' ? 'Checking source…' : 'Open source task'}
+          </button>
+          {artifact.provenance.diffRef ? (
+            <button type="button" onClick={() => void openLinkedChanges()} disabled={provenanceAction.status === 'checking'} aria-busy={provenanceAction.status === 'checking' && provenanceAction.action === 'changes'} className="flex min-h-9 items-center justify-center gap-1.5 rounded border border-wg-border-default bg-wg-bg-app px-2 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-60">
+              <GitPullRequest size={13} /> {provenanceAction.status === 'checking' && provenanceAction.action === 'changes' ? 'Checking changes…' : 'Review changes'}
+            </button>
+          ) : <div className="flex min-h-9 items-center justify-center rounded border border-wg-border-subtle bg-wg-bg-app px-2 py-1.5 text-center text-[11px] text-wg-text-faint">No linked change</div>}
+        </div>
       </section>
+
+      {provenanceAction.status === 'error' && (
+        <div role="alert" className="rounded border border-wg-danger/30 bg-wg-danger/5 p-3 text-xs leading-relaxed text-wg-danger">
+          <div className="font-medium">Could not open output provenance</div>
+          <div className="mt-1 break-words">{provenanceAction.message}</div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" onClick={() => provenanceAction.action === 'changes' ? void openLinkedChanges() : void openSourceTask()} className="rounded border border-wg-danger/40 px-2 py-1 font-medium">Retry</button>
+            <button type="button" onClick={() => setDiagnosticsOpen(true)} className="rounded border border-wg-border-subtle px-2 py-1 font-medium text-wg-text-secondary">Diagnostics</button>
+          </div>
+        </div>
+      )}
 
       {artifact.status !== 'available' && (
         <div role="alert" className="rounded border border-wg-danger/30 bg-wg-danger/5 p-3 text-xs leading-relaxed text-wg-danger">
@@ -281,6 +374,14 @@ export default function ArtifactDetailsPanel({ artifact }: ArtifactDetailsPanelP
 function artifactContentError(error: unknown) {
   if (error instanceof WaggleAPIError) return { message: error.message, retryable: error.status === 503 };
   return { message: error instanceof Error ? error.message : 'Unable to read this output.', retryable: false };
+}
+
+function provenanceError(error: unknown) {
+  if (error instanceof WaggleAPIError) {
+    if ([403, 404, 410].includes(error.status)) return 'The source task is unavailable or access has changed. Refresh Outputs to re-check this reference.';
+    return error.message;
+  }
+  return error instanceof Error ? error.message : 'Unable to open this output provenance.';
 }
 
 function formatBytes(value: number) {

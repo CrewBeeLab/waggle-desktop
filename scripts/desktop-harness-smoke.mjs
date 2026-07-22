@@ -104,6 +104,8 @@ const state = {
   artifactContentRequests: [],
   artifactPreviewUnsupportedRequests: 0,
   artifactPreviewFailuresRemaining: 0,
+  artifactProvenanceFlow: 'idle',
+  artifactProvenanceRequests: [],
   failNextSessionRun: false,
   failedSessionRunRequests: 0,
   runFixture: 'approval',
@@ -753,7 +755,11 @@ function createMockControlPlane() {
       }
       if (request.method === 'GET' && pathname === '/waggle/v1/projects') return json(response, 200, { projects: state.projects });
       if (request.method === 'POST' && pathname === '/waggle/v1/projects') return json(response, 200, { project: state.projects[0] });
-      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}`) return json(response, 200, { project: state.projects[0] });
+      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${projectId}`) {
+        if (state.artifactProvenanceFlow !== 'idle') state.artifactProvenanceRequests.push({ phase: state.artifactProvenanceFlow, kind: 'project' });
+        if (state.artifactProvenanceFlow === 'deny') return json(response, 403, { error: 'HARNESS_ARTIFACT_SOURCE_ACCESS_REVOKED', message: 'Harness source access changed.' });
+        return json(response, 200, { project: state.projects[0] });
+      }
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${crossProjectId}`) {
         state.crossProjectGetRequests += 1;
         return json(response, 200, { project: state.projects[1] });
@@ -805,7 +811,7 @@ function createMockControlPlane() {
             artifactId: 'artifact_harness_auth', projectId, path: changedPath, runId, toolCallId: 'tool_harness_patch',
             displayName: 'Authentication report', kind: 'document', mediaType: 'text/markdown', sizeBytes: 87, revision: 1, status: 'available',
             preview: { mode: 'safe_text', maxBytes: 65_536, ...commonSecurity }, download: { available: true, maxChunkBytes: 4_194_304 },
-            provenance: { agentPackage: { id: 'pkg_harness_default', version: '1.0.0', displayName: 'Harness Default Agent' }, runSummary: { status: 'succeeded', createdAt: now(), completedAt: now() }, runRef: { runId }, toolCallRef: { runId, toolCallId: 'tool_harness_patch' }, evidenceRef: { runId, artifactId: 'artifact_harness_auth' } },
+            provenance: { agentPackage: { id: 'pkg_harness_default', version: '1.0.0', displayName: 'Harness Default Agent' }, runSummary: { status: 'succeeded', createdAt: now(), completedAt: now() }, runRef: { runId }, toolCallRef: { runId, toolCallId: 'tool_harness_patch' }, evidenceRef: { runId, artifactId: 'artifact_harness_auth' }, diffRef: { runId, diffId } },
             packageRef: { id: 'pkg_harness_default', version: '1.0.0' }, contentHash: 'sha256:harness-artifact-auth', createdAt: now(),
           }],
           truncated: true,
@@ -883,7 +889,10 @@ function createMockControlPlane() {
         state.sessions = [created];
         return json(response, 200, { session: created });
       }
-      if (request.method === 'GET' && pathname.match(new RegExp(`^/waggle/v1/projects/${projectId}/sessions/[^/]+$`))) return json(response, 200, { session: state.sessions[0] ?? sessionView() });
+      if (request.method === 'GET' && pathname.match(new RegExp(`^/waggle/v1/projects/${projectId}/sessions/[^/]+$`))) {
+        if (state.artifactProvenanceFlow !== 'idle') state.artifactProvenanceRequests.push({ phase: state.artifactProvenanceFlow, kind: 'session' });
+        return json(response, 200, { session: state.sessions[0] ?? sessionView() });
+      }
       if (request.method === 'POST' && pathname.match(new RegExp(`^/waggle/v1/projects/${projectId}/sessions/[^/]+/archive$`))) {
         state.archiveRequests += 1;
         return json(response, 200, { archived: true });
@@ -964,7 +973,10 @@ function createMockControlPlane() {
         response.end();
         return;
       }
-      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}`) return json(response, 200, runView());
+      if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}`) {
+        if (state.artifactProvenanceFlow !== 'idle') state.artifactProvenanceRequests.push({ phase: state.artifactProvenanceFlow, kind: 'run' });
+        return json(response, 200, runView());
+      }
       if (request.method === 'POST' && pathname === `/waggle/v1/runs/${runId}/execute`) return json(response, 200, { runId, accepted: true });
       if (request.method === 'POST' && pathname === `/waggle/v1/runs/${runId}/cancel`) {
         state.cancelRequests += 1;
@@ -2029,6 +2041,47 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       if (document.querySelector('button[aria-label="Output Authentication report"]')?.getAttribute('aria-current') !== 'true') throw new Error('Selected output has no semantic selected state');
       const ordinaryText = document.querySelector('[data-artifact-details]')?.textContent ?? '';
       for (const identifier of ['artifact_harness_auth', '${runId}', 'tool_harness_patch', 'sha256:harness-artifact-auth']) if (ordinaryText.includes(identifier)) throw new Error('Artifact details leaked internal provenance: ' + identifier);
+      if (!Array.from(document.querySelectorAll('[data-artifact-provenance-actions] button')).some((button) => button.textContent?.includes('Open source task')) || !Array.from(document.querySelectorAll('[data-artifact-provenance-actions] button')).some((button) => button.textContent?.includes('Review changes'))) throw new Error('Artifact provenance actions are not discoverable: ' + ordinaryText);
+      return true;
+    `);
+    const listRequestsBeforeProvenance = state.projectArtifactListRequests;
+    const initialRequestDelta = listRequestsBeforeProvenance - requestsBefore;
+    const failedRequestDelta = state.failedProjectArtifactRequests - failedRequestsBefore;
+    if (initialRequestDelta !== 5 || failedRequestDelta !== 3) throw new Error(`Artifact pagination or failure/retry escaped its bounded policy. requests=${initialRequestDelta} failed=${failedRequestDelta}`);
+    state.artifactProvenanceFlow = 'allow';
+    await call(`
+      const reviewChanges = Array.from(document.querySelectorAll('[data-artifact-provenance-actions] button')).find((button) => button.textContent?.includes('Review changes'));
+      if (!reviewChanges) throw new Error('Review changes action disappeared');
+      reviewChanges.click();
+      await h.waitSelector('button[aria-label="Change ${changedPath}"][aria-current="true"]', 12000);
+      if (document.querySelector('nav[aria-label="Workbench activities"] button[aria-label="Changes"]')?.getAttribute('aria-pressed') !== 'true') throw new Error('Artifact change link did not open the governed Changes surface');
+      await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Outputs"]');
+      await h.waitSelector('button[aria-label="Output Authentication report"]', 12000);
+      document.querySelector('button[aria-label="Output Authentication report"]')?.click();
+      await h.waitText('Open source task', 12000);
+      return true;
+    `);
+    state.artifactProvenanceFlow = 'deny';
+    await call(`
+      const before = location.href;
+      const openSource = Array.from(document.querySelectorAll('[data-artifact-provenance-actions] button')).find((button) => button.textContent?.includes('Open source task'));
+      openSource?.click();
+      await h.waitText('Could not open output provenance', 12000);
+      const alert = Array.from(document.querySelectorAll('[role="alert"]')).find((element) => element.textContent?.includes('Could not open output provenance'));
+      if (!alert?.textContent?.includes('access has changed') || !alert.textContent.includes('Retry') || !alert.textContent.includes('Diagnostics') || location.href !== before) throw new Error('Revoked Artifact provenance did not fail closed in place: ' + alert?.textContent);
+      return true;
+    `);
+    state.artifactProvenanceFlow = 'allow';
+    await call(`
+      const retry = Array.from(document.querySelectorAll('[role="alert"] button')).find((button) => button.textContent?.trim() === 'Retry');
+      retry?.click();
+      const expected = '/workbench/${projectId}/session/${state.currentSessionId}?runId=${encodeURIComponent(runId)}';
+      const deadline = Date.now() + 12000;
+      while (Date.now() < deadline && !location.href.includes(expected)) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!location.href.includes(expected)) throw new Error('Artifact source task did not navigate to the authoritative Session and Run: ' + location.href);
+      if ((document.body.textContent ?? '').includes('artifact_harness_auth') || (document.body.textContent ?? '').includes('sha256:harness-artifact-auth')) throw new Error('Source task navigation exposed Artifact internals in ordinary UI');
+      await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Outputs"]');
+      await h.waitSelector('button[aria-label="Output Interactive dashboard"]', 12000);
       document.querySelector('button[aria-label="Output Interactive dashboard"]')?.click();
       await h.waitText('Preview blocked', 5000);
       const blockedDetails = document.querySelector('[data-artifact-details]');
@@ -2037,11 +2090,15 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       await h.waitText('Safe text preview', 5000);
       return true;
     `);
-    const requestDelta = state.projectArtifactListRequests - requestsBefore;
-    const failedRequestDelta = state.failedProjectArtifactRequests - failedRequestsBefore;
-    if (requestDelta !== 5 || failedRequestDelta !== 3) throw new Error(`Artifact pagination or failure/retry escaped its bounded policy. requests=${requestDelta} failed=${failedRequestDelta}`);
+    state.artifactProvenanceFlow = 'idle';
+    const provenanceListDelta = state.projectArtifactListRequests - listRequestsBeforeProvenance;
+    if (provenanceListDelta !== 3) throw new Error(`Artifact provenance navigation caused unexpected list fanout. requests=${provenanceListDelta}`);
     if (state.artifactPreviewUnsupportedRequests !== 0) throw new Error('Desktop attempted to preview download-only active content.');
     if (state.artifactContentRequests.length < 5 || state.artifactContentRequests.some((entry) => entry.purpose !== 'preview' || entry.actorRef !== 'desktop:user')) throw new Error(`Artifact preview did not use actor-scoped bounded retries and sequential content ranges: ${JSON.stringify(state.artifactContentRequests)}`);
+    const allowedProvenanceKinds = state.artifactProvenanceRequests.filter((entry) => entry.phase === 'allow').map((entry) => entry.kind);
+    const deniedProvenanceKinds = state.artifactProvenanceRequests.filter((entry) => entry.phase === 'deny').map((entry) => entry.kind);
+    for (const kind of ['project', 'run', 'session']) if (!allowedProvenanceKinds.includes(kind)) throw new Error(`Artifact provenance navigation skipped authoritative ${kind} revalidation: ${JSON.stringify(state.artifactProvenanceRequests)}`);
+    if (!deniedProvenanceKinds.includes('project') || deniedProvenanceKinds.includes('session')) throw new Error(`Revoked Artifact provenance did not stop before Session navigation: ${JSON.stringify(state.artifactProvenanceRequests)}`);
     await captureHarnessArtifact(cdp, 'fe-art-02-artifact-center-preview', '[data-artifact-details]');
   });
   await runUserFlowStep(['FE-APP-02', 'FE-FILE-04', 'FE-CHG-02'], 'Review requested change', async () => {

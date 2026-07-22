@@ -8,6 +8,7 @@ export const verifyWorkbenchShellSmoke = async () => {
   const projectOutputsPane = await readProjectFile('src/features/workbench/components/ProjectOutputsPane.tsx');
   const artifactDetailsPanel = await readProjectFile('src/features/workbench/components/ArtifactDetailsPanel.tsx');
   const artifactContent = await readProjectFile('src/features/workbench/artifact-content.ts');
+  const artifactProvenance = await readProjectFile('src/features/workbench/artifact-provenance.ts');
   const runConsolePage = await readProjectFile('src/features/runs/pages/RunConsolePage.tsx');
   const sessionViewModel = await readProjectFile('src/features/workbench/session-view-model.ts');
   assert.match(projectFilesPane, /refreshProjectFiles/);
@@ -50,6 +51,13 @@ export const verifyWorkbenchShellSmoke = async () => {
   assert.match(artifactContent, /response\.range\.offset !== expectedOffset/);
   assert.match(artifactContent, /security\.rendering !== 'text_only'/);
   assert.match(artifactDetailsPanel, /artifactDownload\.append/);
+  assert.match(artifactDetailsPanel, /Open source task/);
+  assert.match(artifactDetailsPanel, /Review changes/);
+  assert.match(artifactDetailsPanel, /projects\.get\(artifact\.projectId\)/);
+  assert.match(artifactDetailsPanel, /projects\.getSession\(target\.projectId, target\.sessionId\)/);
+  assert.match(artifactDetailsPanel, /client\.sdk\.runs\.diff\(diffRef\.runId, diffRef\.diffId\)/);
+  assert.match(artifactProvenance, /project\.status !== 'active'/);
+  assert.match(artifactProvenance, /runId !== evidenceRunId/);
   assert.doesNotMatch(artifactDetailsPanel, /dangerouslySetInnerHTML|<iframe|<object|<embed/);
   assert.match(projectFilesPane, /aria-label=\{activeSidebarTab === 'sessions' \? 'Search sessions'/);
   assert.match(projectFilesPane, /aria-label="Clear search"/);
