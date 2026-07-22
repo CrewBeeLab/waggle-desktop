@@ -29,6 +29,7 @@ const recoveredRunIds = ['run_harness_recovered_a', 'run_harness_recovered_b', '
 const recoveredSessionIds = ['desktop_session_harness_recovered_a', 'desktop_session_harness_recovered_b', 'desktop_session_harness_recovered_c'];
 const recoveredEventSequences = [41, 57, 73];
 const retryableTask = 'Retry the exact harness task after a temporary timeout';
+const outputLimitTask = 'Produce a long report that exceeded the configured output budget';
 const confirmationId = 'confirmation_harness_patch';
 const diffId = 'diff_harness_patch';
 const changedPath = 'src/middleware/auth.ts';
@@ -104,6 +105,7 @@ const state = {
   notificationFlowConfirmationListRequests: 0,
   crossProjectFlowConfirmationListRequests: 0,
   retryConfirmationListRequests: 0,
+  outputLimitRecoveryConfirmationListRequests: 0,
   activeTaskSnapshotFlowConfirmationListRequests: 0,
   sessionPreferenceConfirmationListRequests: 0,
   sessionDraftConfirmationListRequests: 0,
@@ -363,8 +365,39 @@ const retrySucceededEvents = () => [
   },
 ];
 
+const outputLimitFailureEvents = () => [
+  {
+    id: 'event_harness_output_limit_started',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 1,
+    type: 'run.started',
+    timestamp: historicalRunActivityAt,
+    visibility: 'product',
+    payload: { input: { task: outputLimitTask } },
+  },
+  {
+    id: 'event_harness_output_limit_failed',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 2,
+    type: 'run.failed',
+    timestamp: historicalRunActivityAt,
+    visibility: 'product',
+    payload: {
+      code: 'model_output_limit_reached',
+      category: 'output_limit',
+      message: 'The model response reached its configured output limit.',
+      reason: 'The model response reached its configured output limit.',
+      retryable: false,
+    },
+  },
+];
+
 const runEvents = () => state.runFixture === 'retryable_failure'
   ? retryableFailureEvents()
+  : state.runFixture === 'output_limit_failure'
+    ? outputLimitFailureEvents()
   : state.runFixture === 'retry_succeeded'
     ? retrySucceededEvents()
     : [
@@ -571,9 +604,9 @@ const runView = () => ({
   runId,
   projectId,
   sessionId: state.currentSessionId,
-  status: state.runFixture === 'retryable_failure' ? 'failed' : state.runFixture === 'retry_succeeded' ? 'succeeded' : state.decisions.length > 0 ? 'running' : 'waiting_for_confirmation',
-  input: { task: state.runFixture === 'retryable_failure' || state.runFixture === 'retry_succeeded' ? retryableTask : 'Explain this project and identify the key entry points.' },
-  ...(state.runFixture === 'retryable_failure' ? { failure: retryableFailureEvents().at(-1).payload } : {}),
+  status: state.runFixture === 'retryable_failure' || state.runFixture === 'output_limit_failure' ? 'failed' : state.runFixture === 'retry_succeeded' ? 'succeeded' : state.decisions.length > 0 ? 'running' : 'waiting_for_confirmation',
+  input: { task: state.runFixture === 'output_limit_failure' ? outputLimitTask : state.runFixture === 'retryable_failure' || state.runFixture === 'retry_succeeded' ? retryableTask : 'Explain this project and identify the key entry points.' },
+  ...(state.runFixture === 'retryable_failure' ? { failure: retryableFailureEvents().at(-1).payload } : state.runFixture === 'output_limit_failure' ? { failure: outputLimitFailureEvents().at(-1).payload } : {}),
   createdAt: historicalRunActivityAt,
   updatedAt: historicalRunActivityAt,
 });
@@ -2854,6 +2887,55 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       throw new Error(`Retry caused confirmation refresh fanout. requests=${state.retryConfirmationListRequests}`);
     }
   });
+  await runUserFlowStep(['FE-RUN-15', 'FE-A11Y-01', 'FE-SEC-03'], 'Revise an output-limited task without retrying or overwriting a draft', async () => {
+    const confirmationRequestsBefore = state.confirmationListRequests;
+    state.runFixture = 'output_limit_failure';
+    state.runs.set(runId, runView());
+    await call(`
+      location.hash = '#/start';
+      await h.waitText('Recent Projects', 12000);
+      location.hash = '#/workbench/${projectId}/session/${state.currentSessionId}?runId=${runId}';
+      await h.waitText('Response limit reached', 12000);
+      await h.waitText('did not accept the partial response as finished work', 12000);
+      const card = document.querySelector('[data-run-failure-category="output_limit"][data-run-failure-retryable="false"]');
+      const revise = card?.querySelector('button[data-run-failure-action="revise"]');
+      if (!revise || revise.textContent?.trim() !== 'Revise task') throw new Error('Output-limit failure did not expose the dedicated Revise task action');
+      if (card.querySelector('button[data-run-failure-action="retry"]')) throw new Error('Non-retryable output-limit failure exposed a blind Retry action');
+      const bounds = revise.getBoundingClientRect();
+      if (bounds.height < 32 || bounds.width < 32) throw new Error('Revise task action is smaller than the 32px high-frequency target');
+      const draft = 'Keep this newer unsent draft instead of replacing it';
+      await h.setTextarea(draft);
+      revise.click();
+      if (document.querySelector('textarea')?.value !== draft) throw new Error('Revise task overwrote a newer Composer draft');
+      if (document.activeElement !== document.querySelector('textarea')) throw new Error('Revise task did not move focus to the Composer');
+      return true;
+    `);
+    const mutationCountAfterPreservedDraft = state.requestLog.filter((entry) => entry.method === 'POST' && (/\/sessions\/[^/]+\/runs$/.test(entry.pathname) || /\/runs\/[^/]+\/(execute|cancel)$/.test(entry.pathname))).length;
+    await call(`
+      await h.setTextarea('');
+      document.querySelector('button[data-run-failure-action="revise"]')?.click();
+      const recoveryDeadline = Date.now() + 2000;
+      while (Date.now() < recoveryDeadline && document.querySelector('textarea')?.value !== '${outputLimitTask}') {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      if (document.querySelector('textarea')?.value !== '${outputLimitTask}') throw new Error('Revise task did not recover the original task into an empty Composer');
+      if (document.activeElement !== document.querySelector('textarea')) throw new Error('Recovered task did not retain Composer focus');
+      return true;
+    `);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const mutationCountAfterRecoveredTask = state.requestLog.filter((entry) => entry.method === 'POST' && (/\/sessions\/[^/]+\/runs$/.test(entry.pathname) || /\/runs\/[^/]+\/(execute|cancel)$/.test(entry.pathname))).length;
+    if (mutationCountAfterRecoveredTask !== mutationCountAfterPreservedDraft) {
+      throw new Error(`Revise task caused a Run mutation. before=${mutationCountAfterPreservedDraft} after=${mutationCountAfterRecoveredTask}`);
+    }
+    await captureHarnessArtifact(cdp, 'fe-run-15-output-limit-recovery', '[data-run-failure-category="output_limit"][data-run-failure-retryable="false"]');
+    await call(`await h.setTextarea(''); return true;`);
+    state.runFixture = 'retry_succeeded';
+    state.runs.set(runId, runView());
+    state.outputLimitRecoveryConfirmationListRequests = state.confirmationListRequests - confirmationRequestsBefore;
+    if (state.outputLimitRecoveryConfirmationListRequests > 2) {
+      throw new Error(`Output-limit recovery caused confirmation refresh fanout. requests=${state.outputLimitRecoveryConfirmationListRequests}`);
+    }
+  });
   await runUserFlowStep(['FE-SES-18', 'FE-SES-22', 'FE-SES-23', 'FE-SES-24', 'FE-LIFE-01', 'FE-SEC-10'], 'Recover, understand, open, and safely stop server-owned active tasks after a full renderer restart', async () => {
     const snapshotRequestsBefore = state.activeTaskSnapshotRequests.length;
     const projectSessionRequestsBefore = state.projectSessionListRequests.length;
@@ -3201,6 +3283,7 @@ async function main() {
     const confirmationRefreshBudget = 20 + state.rendererReloads;
     const baselineConfirmationListRequests = state.confirmationListRequests
       - state.retryConfirmationListRequests
+      - state.outputLimitRecoveryConfirmationListRequests
       - state.attentionFlowConfirmationListRequests
       - state.notificationFlowConfirmationListRequests
       - state.crossProjectFlowConfirmationListRequests

@@ -768,6 +768,14 @@ export function RunConsolePage() {
     await submitTask(originalTask, failedRunId);
   };
 
+  const reviseFailedTask = (projectedTask?: string) => {
+    setRunActionError(null);
+    const originalTask = projectedTask?.trim();
+    const composer = composerContainerRef.current?.querySelector<HTMLTextAreaElement>('textarea');
+    if (!composer?.value.trim() && originalTask) setComposerText(originalTask);
+    focusWithPaintFallback(() => composerContainerRef.current?.querySelector('textarea'));
+  };
+
   const handleComposerAction = () => {
     if (isOffline) {
       setConnectControlPlaneOpen(true);
@@ -874,6 +882,7 @@ export function RunConsolePage() {
                 confirmationDecisionsInFlight={confirmationDecisionsInFlight}
                 resolvedConfirmationDecisions={effectiveResolvedConfirmationDecisions}
                 onRetryRun={retryFailedRun}
+                onReviseRun={reviseFailedTask}
                 onOpenModelSettings={() => navigate('/settings?focus=models', { state: { returnTo: `${location.pathname}${location.search}` } })}
                 onOpenDiagnostics={() => setDiagnosticsOpen(true)}
                 retryingRunId={retryingRunId}

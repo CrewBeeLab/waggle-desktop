@@ -1286,6 +1286,11 @@ const verifyRunFailureKeepsPublicDetailSmoke = () => {
   const adapter = describeRunFailureRecovery({ category: 'adapter', retryable: false });
   assert.equal(adapter.canRetry, false);
   assert.equal(adapter.showDiagnostics, true);
+  const outputLimit = describeRunFailureRecovery({ category: 'output_limit', retryable: false });
+  assert.equal(outputLimit.title, 'Response limit reached');
+  assert.equal(outputLimit.canRetry, false);
+  assert.equal(outputLimit.canRevise, true);
+  assert.match(outputLimit.guidance, /did not accept the partial response as finished work/);
 
   const quotaHtml = renderToStaticMarkup(createElement(ChatStream, {
     events,
@@ -1327,6 +1332,24 @@ const verifyRunFailureKeepsPublicDetailSmoke = () => {
   }));
   assert.match(retryableHtml, /data-run-failure-action="retry"/);
   assert.match(retryableHtml, /Retry task/);
+
+  const outputLimitEvents = [{ ...events[0], id: 'event_provider_output_limit', payload: {
+    code: 'model_output_limit_reached',
+    category: 'output_limit',
+    message: 'The model response reached its configured output limit.',
+    retryable: false,
+  } }] as unknown as RunViewState['events'];
+  const outputLimitHtml = renderToStaticMarkup(createElement(ChatStream, {
+    events: outputLimitEvents,
+    developerMode: false,
+    onRetryRun: () => undefined,
+    onReviseRun: () => undefined,
+    onOpenDiagnostics: () => undefined,
+  }));
+  assert.match(outputLimitHtml, /data-run-failure-category="output_limit"/);
+  assert.match(outputLimitHtml, /Response limit reached/);
+  assert.match(outputLimitHtml, /data-run-failure-action="revise"/);
+  assert.doesNotMatch(outputLimitHtml, /data-run-failure-action="retry"/);
 
   const retryTask = 'Retry this exact timeout task';
   const retryTimeline = buildTimelineSegments([{
@@ -1522,6 +1545,9 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /projectedTask\?\.trim\(\)/);
   assert.match(runConsole, /submitTask\(originalTask, failedRunId\)/);
   assert.match(runConsole, /onRetryRun=\{retryFailedRun\}/);
+  assert.match(runConsole, /const reviseFailedTask/);
+  assert.match(runConsole, /!composer\?\.value\.trim\(\) && originalTask/);
+  assert.match(runConsole, /onReviseRun=\{reviseFailedTask\}/);
   assert.match(runConsole, /\/settings\?focus=models/);
   assert.match(runConsole, /runCreationInFlightRef\.current/);
   assert.match(runConsole, /runCreationInFlightRef\.current = true/);
@@ -1535,6 +1561,7 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(chatStream, /Sending…/);
   assert.match(chatStream, /data-run-failure-retryable/);
   assert.match(chatStream, /data-run-failure-action="retry"/);
+  assert.match(chatStream, /data-run-failure-action="revise"/);
   assert.match(chatStream, /data-run-failure-technical/);
   assert.match(runConsole, /stableSessionMessages/);
   assert.match(runConsole, /liveRunHasAssistantEvents/);

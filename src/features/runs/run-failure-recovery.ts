@@ -13,6 +13,7 @@ export interface RunFailureRecovery {
   title: string;
   guidance: string;
   canRetry: boolean;
+  canRevise: boolean;
   showModelSettings: boolean;
   showDiagnostics: boolean;
 }
@@ -25,6 +26,7 @@ export const describeRunFailureRecovery = (failure: PublicRunFailure): RunFailur
         title: 'Model authentication needs attention',
         guidance: 'Update the credential reference or provider account before trying this task again.',
         canRetry,
+        canRevise: false,
         showModelSettings: true,
         showDiagnostics: true,
       };
@@ -33,6 +35,7 @@ export const describeRunFailureRecovery = (failure: PublicRunFailure): RunFailur
         title: 'Model quota unavailable',
         guidance: 'Check the provider balance, plan, or resource package before trying this task again.',
         canRetry,
+        canRevise: false,
         showModelSettings: true,
         showDiagnostics: true,
       };
@@ -41,6 +44,7 @@ export const describeRunFailureRecovery = (failure: PublicRunFailure): RunFailur
         title: 'Model provider rate limit reached',
         guidance: canRetry ? 'Wait briefly, then retry this task.' : 'Wait before trying again or check the provider account limits.',
         canRetry,
+        canRevise: false,
         showModelSettings: false,
         showDiagnostics: true,
       };
@@ -49,6 +53,7 @@ export const describeRunFailureRecovery = (failure: PublicRunFailure): RunFailur
         title: 'Model connection interrupted',
         guidance: canRetry ? 'The provider connection failed temporarily. Retry when the network is stable.' : 'Check the model endpoint and network path before trying again.',
         canRetry,
+        canRevise: false,
         showModelSettings: !canRetry,
         showDiagnostics: true,
       };
@@ -57,6 +62,16 @@ export const describeRunFailureRecovery = (failure: PublicRunFailure): RunFailur
         title: 'Model response timed out',
         guidance: canRetry ? 'The provider did not respond in time. You can retry this task.' : 'Check provider availability and Diagnostics before trying again.',
         canRetry,
+        canRevise: false,
+        showModelSettings: false,
+        showDiagnostics: true,
+      };
+    case 'output_limit':
+      return {
+        title: 'Response limit reached',
+        guidance: 'The model stopped before completing this task, so Waggle did not accept the partial response as finished work. Shorten or split the request, then send it again.',
+        canRetry: false,
+        canRevise: true,
         showModelSettings: false,
         showDiagnostics: true,
       };
@@ -65,6 +80,7 @@ export const describeRunFailureRecovery = (failure: PublicRunFailure): RunFailur
         title: 'Model returned an invalid response',
         guidance: 'Review Diagnostics and the selected model adapter before trying again.',
         canRetry,
+        canRevise: false,
         showModelSettings: false,
         showDiagnostics: true,
       };
@@ -73,6 +89,7 @@ export const describeRunFailureRecovery = (failure: PublicRunFailure): RunFailur
         title: 'Model adapter failed',
         guidance: 'Review Diagnostics and the selected model adapter before trying again.',
         canRetry,
+        canRevise: false,
         showModelSettings: false,
         showDiagnostics: true,
       };
@@ -81,6 +98,7 @@ export const describeRunFailureRecovery = (failure: PublicRunFailure): RunFailur
         title: 'Task failed',
         guidance: canRetry ? 'The Control Plane marked this failure as retryable.' : 'Open Diagnostics for the public failure details before trying again.',
         canRetry,
+        canRevise: false,
         showModelSettings: false,
         showDiagnostics: true,
       };

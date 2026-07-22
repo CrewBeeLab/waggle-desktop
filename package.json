@@ -55,7 +55,7 @@
     "test:desktop:ui-cases": "node .codex/skills/frontend-ui-interaction-testing/scripts/run-ui-cases.mjs --cases tests/ui/waggle-desktop.cases.json"
   },
   "dependencies": {
-    "@crewbeelab/waggle-sdk": "0.8.19",
+    "@crewbeelab/waggle-sdk": "0.8.20",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
     "clsx": "^2.1.1",
