@@ -104,6 +104,58 @@ const verifyRepeatedToolLifecycleSnapshotsStayIdempotentSmoke = () => {
   assert.equal(tool.outputPreview?.content?.match(/SNAPSHOT_ONCE/g)?.length, 1);
 };
 
+const verifyHighFrequencyToolLifecycleProjectionSmoke = () => {
+  const runId = 'run_high_frequency_tools';
+  const sessionId = 'session_high_frequency_tools';
+  const toolCount = 40;
+  const events = Array.from({ length: toolCount }, (_, index) => {
+    const toolCallId = `call_high_frequency_${String(index + 1).padStart(2, '0')}`;
+    const toolName = index % 4 === 0 ? 'workspace.search'
+      : index % 4 === 1 ? 'workspace.read'
+        : index % 4 === 2 ? 'workspace.patch'
+          : 'shell.exec';
+    const terminalType = index === 7 ? 'tool.call.failed' : index === 19 ? 'tool.call.denied' : 'tool.call.completed';
+    const terminalStatus = terminalType === 'tool.call.failed' ? 'failed' : terminalType === 'tool.call.denied' ? 'denied' : 'succeeded';
+    const publicView = (status: 'running' | 'succeeded' | 'failed' | 'denied') => ({
+      toolCallId,
+      toolName,
+      displayName: `Tool ${index + 1}`,
+      title: `Tool ${index + 1}`,
+      summary: `Bounded operation ${index + 1}`,
+      status,
+      effect: toolName === 'workspace.patch' ? 'write' : 'read',
+      riskLevel: toolName === 'workspace.patch' ? 'medium' : 'low',
+      inputPreview: { kind: 'text', label: 'Input', content: `input-${index + 1}`, truncated: false },
+      ...(status === 'running' ? {} : { outputPreview: { kind: 'text', label: 'Result', content: `result-${index + 1}`, truncated: false } }),
+    });
+    const baseSequence = index * 2 + 1;
+    return [
+      {
+        kind: 'run_event', id: `event_high_frequency_started_${index + 1}`, runId, sessionId, sequence: baseSequence,
+        type: 'tool.call.started', timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, 0, baseSequence)).toISOString(), visibility: 'product',
+        correlation: { toolCallId }, payload: { toolCallId, toolName, publicView: publicView('running') },
+      },
+      {
+        kind: 'run_event', id: `event_high_frequency_terminal_${index + 1}`, runId, sessionId, sequence: baseSequence + 1,
+        type: terminalType, timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, 0, baseSequence + 1)).toISOString(), visibility: 'product',
+        correlation: { toolCallId }, payload: { toolCallId, toolName, publicView: publicView(terminalStatus) },
+      },
+    ];
+  }).flat().reverse() as unknown as RunViewState['events'];
+
+  const startedAt = performance.now();
+  const tools = buildTimelineSegments(events, [], false, false).filter((segment) => segment.type === 'tool_call');
+  const elapsedMs = performance.now() - startedAt;
+  assert.equal(tools.length, toolCount);
+  assert.equal(new Set(tools.map((tool) => tool.toolCallId)).size, toolCount);
+  assert.equal(tools.filter((tool) => tool.status === 'succeeded').length, 38);
+  assert.equal(tools.filter((tool) => tool.status === 'failed').length, 1);
+  assert.equal(tools.filter((tool) => tool.status === 'denied').length, 1);
+  assert.equal(tools[0]?.outputPreview?.content, 'result-1');
+  assert.equal(tools.at(-1)?.outputPreview?.content, 'result-40');
+  assert.ok(elapsedMs < 1000, `40-tool out-of-order projection exceeded the 1000ms smoke budget: ${elapsedMs.toFixed(1)}ms`);
+};
+
 const verifyComposerFileReferencesSmoke = () => {
   const text = 'Review @src/auth.ts and @"docs/My Guide.md" with @src\\auth.ts';
   assert.deepEqual(extractComposerFileReferences(text), ['src/auth.ts', 'docs/My Guide.md']);
@@ -1404,6 +1456,7 @@ export const verifyRunComposerSmoke = async () => {
   verifyServerModelConnectionSelectionSmoke();
   verifyDuplicateToolEventsPreserveRichOutputSmoke();
   verifyRepeatedToolLifecycleSnapshotsStayIdempotentSmoke();
+  verifyHighFrequencyToolLifecycleProjectionSmoke();
   verifyMessageDeltaStreamingSmoke();
   verifySlimSparsePublicTimelineSmoke();
   verifyThinkingStartDoesNotPreloadFullReasoningSmoke();
