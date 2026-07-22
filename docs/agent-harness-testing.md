@@ -87,11 +87,11 @@ Run the current production Desktop and execute the reusable interaction suite:
 ```powershell
 npm run build
 powershell -ExecutionPolicy Bypass -File scripts/desktop-start-current.ps1 -StopExisting -PreserveState -DebugPort 19224
-npm run test:desktop:ui-cases
+npm run test:desktop:ui-cases:live-safe
 npm run test:desktop:project-picker
 ```
 
-`desktop-start-current.ps1` launches the existing `dist-electron` output. It does not compile changed source, so production UI acceptance after a code change must build first. Confirm the target route/precondition before running a selected suite: Workbench cases require a restored Workbench, while Project-picker cases finish on `/start`.
+`desktop-start-current.ps1` launches the existing `dist-electron` output. It does not compile changed source, so production UI acceptance after a code change must build first. `test:desktop:ui-cases:live-safe` is the arbitrary-deployment gate: it requires only a healthy Control Plane with at least one Project and performs zero Session/Run/model mutations. The unfiltered `test:desktop:ui-cases` command is the controlled-fixture catalog; Session management, terminal replay, and structured Quota recovery cases require the matching Ready/Done/Failed fixtures and must fail visibly when those preconditions are absent. The runner never creates or executes a paid model task to make those fixtures appear. Confirm the target route/precondition before running any selected suite: Workbench cases require a restored Workbench, while Project-picker cases finish on `/start`.
 
 The suite covers semantic click/input/keyboard operations, focus restoration, target geometry, viewport containment, responsive emulation, overflow, redacted CDP Network request counts, and PNG capture. Artifacts and `report.json` are written below `.local/ui-test-artifacts`. Agents must inspect relevant screenshots; a green DOM report is not a substitute for visual QA. Network evidence stores URL paths and query keys only, never headers, bodies, credentials, or query values.
 

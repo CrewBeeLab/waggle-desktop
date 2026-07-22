@@ -383,17 +383,18 @@ export function ServerModelConnectionDialog({
     : customDefaultOptions;
 
   return (
-    <div className="fixed inset-0 z-[85] flex items-start justify-center overflow-y-auto bg-black/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) requestClose(); }}>
-      <div ref={containerRef} role="dialog" aria-modal="true" aria-hidden={discardPromptOpen || undefined} aria-labelledby="server-model-connection-title" tabIndex={-1} onKeyDown={onKeyDown} className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5 shadow-2xl custom-scrollbar">
-        <div className="sticky top-0 z-10 -mx-5 -mt-5 mb-4 flex items-start justify-between gap-4 border-b border-wg-border-subtle bg-wg-bg-panel/95 px-5 py-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[85] flex items-center justify-center bg-black/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) requestClose(); }}>
+      <div ref={containerRef} role="dialog" aria-modal="true" aria-hidden={discardPromptOpen || undefined} aria-labelledby="server-model-connection-title" tabIndex={-1} onKeyDown={onKeyDown} className="flex max-h-[calc(100dvh-2rem)] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-wg-border-subtle bg-wg-bg-panel shadow-2xl">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-wg-border-subtle px-5 py-4">
           <div>
             <h2 id="server-model-connection-title" className="text-lg font-medium text-wg-text-primary">{initialConnection ? 'Edit server connection' : 'Add server connection'}</h2>
             <p className="mt-1 text-sm text-wg-text-muted">Choose the endpoint, models, scope, and credential reference available through this Control Plane. Raw keys are not accepted here.</p>
           </div>
           <button type="button" onClick={requestClose} disabled={saving} aria-label="Close server connection dialog" className="min-h-7 min-w-7 rounded text-wg-text-muted hover:bg-wg-bg-surface hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">×</button>
         </div>
-        <form onSubmit={(event) => { event.preventDefault(); void save(); }} noValidate>
-          <div className="grid gap-3">
+        <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); void save(); }} noValidate>
+          <div data-server-connection-form-scroll className="min-h-0 overflow-y-auto px-5 py-4 custom-scrollbar">
+            <div className="grid gap-3">
             {!initialConnection && (
               <div className="flex gap-2" role="group" aria-label="Connection source">
                 <button type="button" aria-pressed={source === 'catalog'} disabled={!catalog?.providers.length} onClick={() => { setSource('catalog'); const provider = firstCatalogProvider(catalog, providerId) ?? firstCatalogProvider(catalog); if (provider) chooseCatalogProvider(provider); }} className="rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary aria-pressed:border-wg-honey/50 aria-pressed:text-wg-honey disabled:opacity-50">Catalog</button>
@@ -499,9 +500,10 @@ export function ServerModelConnectionDialog({
               </label>}
               {fieldErrors.credential && <p id="server-connection-credential-error" className={fieldErrorClass}>{fieldErrors.credential}</p>}
             </div>
+            </div>
+            {message && <div ref={alertRef} tabIndex={-1} role="alert" className="mt-3 rounded border border-wg-danger/35 bg-wg-danger/5 px-3 py-2 text-xs leading-relaxed text-wg-danger">{message}</div>}
           </div>
-          {message && <div ref={alertRef} tabIndex={-1} role="alert" className="mt-3 rounded border border-wg-danger/35 bg-wg-danger/5 px-3 py-2 text-xs leading-relaxed text-wg-danger">{message}</div>}
-          <div className="mt-5 flex justify-end gap-2">
+          <div className="flex shrink-0 justify-end gap-2 border-t border-wg-border-subtle px-5 py-4">
             <button type="button" data-cancel-server-connection onClick={requestClose} disabled={saving} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary disabled:cursor-not-allowed disabled:opacity-50">Cancel</button>
             <button type="submit" disabled={saving || server.mode !== 'live' || server.status !== 'connected'} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey disabled:cursor-not-allowed disabled:opacity-50">{saving ? 'Saving…' : 'Save connection'}</button>
           </div>

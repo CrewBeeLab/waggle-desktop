@@ -56,7 +56,8 @@ Both paths must honor the same runtime configuration contract:
 | `npm run test:frontend:user-flows` | Same Electron/CDP user-operation functional flow, named from the frontend feature matrix. |
 | `npm run test:frontend:matrix` | Verifies every FE-* frontend test case is documented and mapped to executable code or manual/live steps. |
 | `npm run test:ui-toolkit` | Self-tests the reusable project-local UI interaction skill and validates Waggle Desktop's declarative cases. |
-| `npm run test:desktop:ui-cases` | Drives the already-running production Desktop over CDP using `tests/ui/waggle-desktop.cases.json`; writes screenshots and a report under `.local/ui-test-artifacts`. |
+| `npm run test:desktop:ui-cases` | Drives all declarative cases against an already-running production Desktop. The full catalog requires a controlled Project containing Ready/Done/Failed Session fixtures, including the bounded public Quota failure used by FE-RUN-14; it never creates those model fixtures implicitly. |
+| `npm run test:desktop:ui-cases:live-safe` | Runs the five zero-Run-mutation cases that are safe on any healthy deployment with at least one Project: Project-list network/privacy, progressive disclosure, bounded Settings, Catalog/Connection inspection, and local New Session draft behavior. It never creates or executes a model Run. |
 | `npm run test:desktop:project-picker` | Live CDP/Network acceptance for safe Project workspace summaries: one list request, zero filesystem-detail fanout, labels/paths visible. |
 | `npm run test:desktop:settings` | Live CDP/visual acceptance for bounded, scrollable Desktop Settings at the minimum supported viewport. |
 | `node scripts/tests/live-ui-send.mjs` | Sends a real UI message through a live Control Plane and verifies SSE deltas. |
