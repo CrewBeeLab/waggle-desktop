@@ -76,6 +76,8 @@ Development packages are not final release installers and may be blocked by OS t
 
 Local development build-install reports `installerBoundary=passed` only after the current installer executes successfully. If Windows blocks NSIS generation or execution, it reports `installerBoundary=failed` and may validate the newly rebuilt unpacked application instead. That fallback is explicit development evidence, not installer evidence; release-channel packaging remains fail-closed.
 
+Package scripts emit `build-provenance.json` beside local artifacts with the exact Git commit, tracked-source cleanliness, version, platform/channel, and packaged `app.asar` SHA-256. Release packaging requires a clean tracked worktree. Installed acceptance compares that record with the current repository commit, built artifact, installed artifact, and executable version before UI tests begin. Authenticode status is reported separately and is never inferred from electron-builder's internal signing-tool step.
+
 ## Release artifacts
 
 Release packages are produced by pushing a semver tag such as `v0.1.0` or by manually dispatching `Package release builds`.

@@ -90,7 +90,14 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(desktopBuildInstallScript, /\$Channel -ne 'development'/);
   assert.match(desktopBuildInstallScript, /-DirOnly/);
   assert.match(desktopBuildInstallScript, /-PreferUnpacked/);
+  assert.match(desktopBuildScript, /Release packaging requires a clean tracked worktree/);
+  assert.match(desktopBuildScript, /build-provenance\.json/);
+  assert.match(desktopBuildScript, /appAsarSha256/);
+  assert.match(desktopBuildScript, /buildGitCommit=/);
   assert.match(desktopInstalledLiveSafeScript, /FE-PRJ-04,FE-PRJ-05,FE-SET-09,FE-SET-10,FE-SES-12,FE-VIS-10/);
+  assert.match(desktopInstalledLiveSafeScript, /Installed Desktop provenance does not match/);
+  assert.match(desktopInstalledLiveSafeScript, /installedAppAsarSha256=/);
+  assert.match(desktopInstalledLiveSafeScript, /installedSignatureStatus=/);
   assert.match(desktopInstalledLiveSafeScript, /installedLiveSafe=passed/);
   assert.match(releaseVersionScript, /version === '0\.0\.0'/);
   assert.match(releaseVersionScript, /GITHUB_REF_NAME/);

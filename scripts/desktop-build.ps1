@@ -39,6 +39,20 @@ function Resolve-Platform {
 
 $TargetPlatform = Resolve-Platform
 $ShouldRunCi = ($Channel -eq 'release' -and -not $SkipChecks) -or $WithChecks
+$Package = Get-Content -LiteralPath (Join-Path $Root 'package.json') -Raw | ConvertFrom-Json
+Push-Location -LiteralPath $Root
+try {
+  $GitCommit = (& git rev-parse HEAD).Trim()
+  if ($LASTEXITCODE -ne 0 -or -not $GitCommit) { throw 'Unable to resolve the source Git commit for build provenance.' }
+  $TrackedStatus = (& git status --porcelain --untracked-files=no) -join "`n"
+  if ($LASTEXITCODE -ne 0) { throw 'Unable to inspect the tracked source state for build provenance.' }
+} finally {
+  Pop-Location
+}
+$SourceClean = [string]::IsNullOrWhiteSpace($TrackedStatus)
+if ($Channel -eq 'release' -and -not $SourceClean) {
+  throw 'Release packaging requires a clean tracked worktree so the installable artifact can be traced to one Git commit.'
+}
 
 Write-Host "Building Waggle Desktop ($Channel) for $TargetPlatform..."
 Write-Host "Output: $OutputDir"
@@ -76,5 +90,41 @@ switch ($TargetPlatform) {
     Invoke-RepoCommand npx electron-builder --linux $LinuxTarget @CommonConfig
   }
 }
+
+$PlatformDirectoryPattern = switch ($TargetPlatform) {
+  'win' { '*win-unpacked*' }
+  'mac' { '*mac*' }
+  'linux' { '*linux-unpacked*' }
+}
+$AppAsar = Get-ChildItem -LiteralPath (Join-Path $Root $OutputDir) -Recurse -Filter 'app.asar' -File |
+  Where-Object { $_.FullName -like $PlatformDirectoryPattern } |
+  Sort-Object LastWriteTimeUtc -Descending |
+  Select-Object -First 1
+if (-not $AppAsar) {
+  throw "Packaged app.asar was not found for $TargetPlatform build provenance."
+}
+$AppAsarHash = (Get-FileHash -LiteralPath $AppAsar.FullName -Algorithm SHA256).Hash
+$RootPrefix = $Root.Path.TrimEnd([char[]]@('\', '/')) + [System.IO.Path]::DirectorySeparatorChar
+if (-not $AppAsar.FullName.StartsWith($RootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+  throw 'Packaged app.asar resolved outside the repository root.'
+}
+$AppAsarRelativePath = $AppAsar.FullName.Substring($RootPrefix.Length).Replace('\', '/')
+$Provenance = [ordered]@{
+  schemaVersion = 1
+  channel = $Channel
+  platform = $TargetPlatform
+  version = [string]$Package.version
+  gitCommit = $GitCommit
+  sourceClean = $SourceClean
+  appAsarPath = $AppAsarRelativePath
+  appAsarSha256 = $AppAsarHash
+  createdAt = [DateTime]::UtcNow.ToString('o')
+}
+$ProvenancePath = Join-Path $Root "$OutputDir/build-provenance.json"
+$Provenance | ConvertTo-Json | Set-Content -LiteralPath $ProvenancePath -Encoding utf8
+Write-Host "buildProvenance=$ProvenancePath"
+Write-Host "buildGitCommit=$GitCommit"
+Write-Host "buildSourceClean=$SourceClean"
+Write-Host "buildAppAsarSha256=$AppAsarHash"
 
 Write-Host "Desktop $Channel build complete. Artifacts are under: $OutputDir"

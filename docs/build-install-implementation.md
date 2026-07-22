@@ -62,6 +62,8 @@ release/local/development/
 
 The `.exe` is the installer boundary. `win-unpacked/` exists for inspection and development fallback only.
 
+Every package command also writes `release/local/<channel>/build-provenance.json`. It records the channel, platform, package version, exact Git commit, whether tracked source was clean, and the SHA-256 of the packaged `app.asar`. Release packaging fails before producing an artifact when tracked source is dirty. The installed live-safe gate requires this provenance to match the current commit and verifies the built and installed `app.asar` hashes plus executable version before launching UI acceptance; a usable stale installation cannot pass as evidence for current source.
+
 ## 3. Shared environment contract
 
 Both launch paths must agree on runtime configuration:

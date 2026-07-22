@@ -20,6 +20,39 @@ $Executable = Join-Path $InstallDir "$ProductName.exe"
 if (-not (Test-Path -LiteralPath $Executable)) {
   throw "Installed executable not found: $Executable"
 }
+$ProvenancePath = Join-Path $Root "release/local/$Channel/build-provenance.json"
+if (-not (Test-Path -LiteralPath $ProvenancePath)) {
+  throw "Build provenance not found: $ProvenancePath. Rebuild and install the current source before running the installed gate."
+}
+$Provenance = Get-Content -LiteralPath $ProvenancePath -Raw | ConvertFrom-Json
+$Package = Get-Content -LiteralPath (Join-Path $Root 'package.json') -Raw | ConvertFrom-Json
+$CurrentCommit = (& git -C $Root rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $CurrentCommit) { throw 'Unable to resolve the current Git commit.' }
+$ProvenanceMatches = $Provenance.schemaVersion -eq 1 -and
+  $Provenance.channel -eq $Channel -and
+  $Provenance.version -eq $Package.version -and
+  $Provenance.gitCommit -eq $CurrentCommit
+if (-not $ProvenanceMatches) {
+  throw 'Installed Desktop provenance does not match the current channel, version, and Git commit. Rebuild and reinstall before acceptance.'
+}
+if ($Channel -eq 'release' -and $Provenance.sourceClean -ne $true) {
+  throw 'Release provenance must record a clean tracked worktree.'
+}
+$BuiltAsar = Join-Path $Root ([string]$Provenance.appAsarPath)
+$InstalledAsar = Join-Path $InstallDir 'resources/app.asar'
+if (-not (Test-Path -LiteralPath $BuiltAsar) -or -not (Test-Path -LiteralPath $InstalledAsar)) {
+  throw 'The built or installed app.asar is unavailable for provenance verification.'
+}
+$BuiltAsarHash = (Get-FileHash -LiteralPath $BuiltAsar -Algorithm SHA256).Hash
+$InstalledAsarHash = (Get-FileHash -LiteralPath $InstalledAsar -Algorithm SHA256).Hash
+if ($BuiltAsarHash -ne $Provenance.appAsarSha256 -or $InstalledAsarHash -ne $Provenance.appAsarSha256) {
+  throw 'Installed Desktop app.asar does not match the current build provenance.'
+}
+$FileVersion = (Get-Item -LiteralPath $Executable).VersionInfo.FileVersion
+if ($FileVersion -ne $Package.version) {
+  throw "Installed executable version $FileVersion does not match package version $($Package.version)."
+}
+$SignatureStatus = (Get-AuthenticodeSignature -LiteralPath $Executable).Status.ToString()
 if (Get-NetTCPConnection -LocalPort $DebugPort -State Listen -ErrorAction SilentlyContinue) {
   throw "Debug port $DebugPort is already in use."
 }
@@ -62,6 +95,11 @@ try {
   }
 
   Write-Host 'installedLiveSafe=passed'
+  Write-Host "installedGitCommit=$CurrentCommit"
+  Write-Host "installedSourceClean=$($Provenance.sourceClean)"
+  Write-Host "installedVersion=$FileVersion"
+  Write-Host "installedAppAsarSha256=$InstalledAsarHash"
+  Write-Host "installedSignatureStatus=$SignatureStatus"
   Write-Host "installedExecutable=$Executable"
   Write-Host "artifacts=$ArtifactsDir"
 } finally {
