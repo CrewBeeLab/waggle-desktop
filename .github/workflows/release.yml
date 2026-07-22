@@ -62,6 +62,9 @@ jobs:
       - name: Run diagnostics and tests
         run: npm run lint && npm test
 
+      - name: Verify release tag and package version
+        run: npm run test:release-version
+
       - name: Build release package
         run: npm run package:release
         env:

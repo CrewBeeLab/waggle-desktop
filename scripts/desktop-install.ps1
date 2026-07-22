@@ -5,7 +5,8 @@ param(
   [string]$InstallDir,
   [switch]$LaunchCheck,
   [switch]$StartAfterInstall,
-  [switch]$NoUnpackedFallback
+  [switch]$NoUnpackedFallback,
+  [switch]$PreferUnpacked
 )
 
 $ErrorActionPreference = 'Stop'
@@ -67,27 +68,38 @@ function Test-InstalledExecutableLaunch {
   Write-Host 'processStopped=True'
 }
 
-$Installer = Resolve-InstallerPath
 $Parent = Split-Path -Parent $InstallDir
 if (-not (Test-Path -LiteralPath $Parent)) {
   New-Item -ItemType Directory -Path $Parent | Out-Null
 }
 
-Write-Host "Installing Waggle Desktop ($Channel) from: $Installer"
 Write-Host "InstallDir: $InstallDir"
 
-try {
-  $InstallProcess = Start-Process -FilePath $Installer -ArgumentList @('/S', "/D=$InstallDir") -Wait -PassThru
-  if ($InstallProcess.ExitCode -ne 0) {
-    throw "Installer failed with exit code $($InstallProcess.ExitCode)."
-  }
-} catch {
+if ($PreferUnpacked) {
   if ($Channel -ne 'development' -or $NoUnpackedFallback) {
-    throw
+    throw 'PreferUnpacked is only available for development builds with unpacked fallback enabled.'
   }
-
-  Write-Host "Development installer could not be executed: $($_.Exception.Message)"
+  Write-Warning 'Installer boundary was not produced; validating the development unpacked fallback instead.'
+  Write-Host 'installerBoundary=failed'
   Install-UnpackedDevelopmentBuild
+} else {
+  $Installer = Resolve-InstallerPath
+  Write-Host "Installing Waggle Desktop ($Channel) from: $Installer"
+  try {
+    $InstallProcess = Start-Process -FilePath $Installer -ArgumentList @('/S', "/D=$InstallDir") -Wait -PassThru
+    if ($InstallProcess.ExitCode -ne 0) {
+      throw "Installer failed with exit code $($InstallProcess.ExitCode)."
+    }
+    Write-Host 'installerBoundary=passed'
+  } catch {
+    if ($Channel -ne 'development' -or $NoUnpackedFallback) {
+      throw
+    }
+
+    Write-Warning "Development installer could not be executed: $($_.Exception.Message)"
+    Write-Host 'installerBoundary=failed'
+    Install-UnpackedDevelopmentBuild
+  }
 }
 
 $Executable = Join-Path $InstallDir $ExecutableName

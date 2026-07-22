@@ -123,6 +123,7 @@ See [`cicd.md`](./cicd.md) for workflow triggers, artifact names, and release pu
 | `-LaunchCheck` | false | Launch installed app, wait 8 seconds, close. |
 | `-StartAfterInstall` | false | Launch installed app without closing it. |
 | `-NoUnpackedFallback` | false | Disable development `win-unpacked` fallback. |
+| `-PreferUnpacked` | false | Internal development-build handoff when NSIS packaging was blocked; never accepted for release. |
 
 ### `scripts/desktop-build-install.ps1`
 
@@ -134,6 +135,8 @@ See [`cicd.md`](./cicd.md) for workflow triggers, artifact names, and release pu
 | `-WithChecks` | false | Pass through to build script. |
 | `-SkipChecks` | false | Pass through to build script. |
 | `-NoLaunchCheck` | false | Do not launch after install. Development default avoids unsigned EXE launch checks. |
+
+On Windows, a host trust policy can block NSIS uninstaller generation even after the packaged application has been written. The development build-install command reports `installerBoundary=failed`, rebuilds `win-unpacked`, and validates that fallback explicitly. It never selects an older installer. Release builds remain fail-closed: an installer build or launch failure fails the command and cannot use the unpacked fallback.
 
 ## 6. Recommended flows
 
@@ -165,7 +168,10 @@ Add `node scripts/tests/live-ui-send.mjs` for live Control Plane / model / strea
 ```bash
 npm run ci
 npm run desktop:build-install
+npm run test:desktop:installed-live-safe
 ```
+
+The installed live-safe gate launches the executable from the installation directory with an isolated profile and runs the Project/Settings/Catalog/Session/right-context interaction suite against the real Control Plane. It creates no Session, Run, Connection, or paid model request.
 
 Release-channel validation:
 

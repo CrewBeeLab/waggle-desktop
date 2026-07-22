@@ -74,9 +74,13 @@ They are launchable CI artifacts for inspection and internal testing, not the ca
 
 Development packages are not final release installers and may be blocked by OS trust policy if unsigned.
 
+Local development build-install reports `installerBoundary=passed` only after the current installer executes successfully. If Windows blocks NSIS generation or execution, it reports `installerBoundary=failed` and may validate the newly rebuilt unpacked application instead. That fallback is explicit development evidence, not installer evidence; release-channel packaging remains fail-closed.
+
 ## Release artifacts
 
 Release packages are produced by pushing a semver tag such as `v0.1.0` or by manually dispatching `Package release builds`.
+
+The release workflow rejects placeholder versions and requires a tag such as `v0.1.0` to match `package.json` version `0.1.0` exactly before packaging.
 
 | Platform | Release assets | Install / launch method |
 | --- | --- | --- |

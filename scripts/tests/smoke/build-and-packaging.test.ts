@@ -4,6 +4,7 @@ import { readPackageJson, readProjectFile } from '../helpers/project.ts';
 export const verifyBuildAndPackagingSmoke = async () => {
   const packageJson = await readPackageJson();
 
+  assert.equal(packageJson.version, '0.1.0');
   assert.equal(packageJson.dependencies?.['@crewbeelab/waggle-sdk'], '0.8.21');
   assert.equal(packageJson.scripts?.test, 'tsx scripts/tests/desktop-smoke.ts');
   assert.equal(packageJson.scripts?.ci, 'npm run typecheck && npm test && npm run test:ui-toolkit && npm run build && npm run build:web && npm run test:bundle');
@@ -22,6 +23,8 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.equal(packageJson.scripts?.['desktop:build'], 'npm run desktop:build:development');
   assert.equal(packageJson.scripts?.['desktop:install'], 'npm run desktop:install:development');
   assert.equal(packageJson.scripts?.['desktop:build-install'], 'npm run desktop:build-install:development');
+  assert.match(packageJson.scripts?.['test:desktop:installed-live-safe'] ?? '', /desktop-installed-live-safe\.ps1 -Channel development/);
+  assert.equal(packageJson.scripts?.['test:release-version'], 'node scripts/tests/release-version.mjs');
   assert.equal(packageJson.scripts?.['desktop:start'], 'npm run desktop:start:development');
   assert.match(packageJson.scripts?.['desktop:build:development'] ?? '', /scripts\/desktop-build\.ps1 -Channel development -Platform win/);
   assert.match(packageJson.scripts?.['desktop:install:development'] ?? '', /scripts\/desktop-install\.ps1 -Channel development$/);
@@ -42,6 +45,8 @@ export const verifyBuildAndPackagingSmoke = async () => {
   const desktopStartCurrentScript = await readProjectFile('scripts/desktop-start-current.ps1');
   const desktopInstallScript = await readProjectFile('scripts/desktop-install.ps1');
   const desktopBuildInstallScript = await readProjectFile('scripts/desktop-build-install.ps1');
+  const desktopInstalledLiveSafeScript = await readProjectFile('scripts/desktop-installed-live-safe.ps1');
+  const releaseVersionScript = await readProjectFile('scripts/tests/release-version.mjs');
   const liveUiSendScript = await readProjectFile('scripts/tests/live-ui-send.mjs');
   const uiTestingSkill = await readProjectFile('.codex/skills/frontend-ui-interaction-testing/SKILL.md');
   const uiCaseRunner = await readProjectFile('.codex/skills/frontend-ui-interaction-testing/scripts/run-ui-cases.mjs');
@@ -75,11 +80,23 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(desktopInstallScript, /Test-InstalledExecutableLaunch/);
   assert.match(desktopInstallScript, /LaunchCheck/);
   assert.match(desktopInstallScript, /NoUnpackedFallback/);
+  assert.match(desktopInstallScript, /PreferUnpacked/);
+  assert.match(desktopInstallScript, /installerBoundary=passed/);
+  assert.match(desktopInstallScript, /installerBoundary=failed/);
   assert.match(desktopInstallScript, /win-unpacked/);
   assert.match(desktopBuildInstallScript, /desktop-build\.ps1/);
   assert.match(desktopBuildInstallScript, /desktop-install\.ps1/);
   assert.match(desktopBuildInstallScript, /waggle-desktop-development/);
   assert.match(desktopBuildInstallScript, /\$Channel -ne 'development'/);
+  assert.match(desktopBuildInstallScript, /-DirOnly/);
+  assert.match(desktopBuildInstallScript, /-PreferUnpacked/);
+  assert.match(desktopInstalledLiveSafeScript, /FE-PRJ-04,FE-PRJ-05,FE-SET-09,FE-SET-10,FE-SES-12,FE-VIS-10/);
+  assert.match(desktopInstalledLiveSafeScript, /installedLiveSafe=passed/);
+  assert.match(releaseVersionScript, /version === '0\.0\.0'/);
+  assert.match(releaseVersionScript, /GITHUB_REF_NAME/);
+  assert.equal(packageJson.build?.win?.icon, 'WaggleIcon.png');
+  assert.equal(packageJson.build?.mac?.icon, 'WaggleIcon.png');
+  assert.equal(packageJson.build?.linux?.icon, 'WaggleIcon.png');
   assert.match(liveUiSendScript, /tool-calls\/\$\{encodeURIComponent\(toolCallId\)\}/);
   assert.match(liveUiSendScript, /output\?view=preview/);
   assert.match(liveUiSendScript, /no governed stdoutPreview/);
@@ -167,6 +184,7 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(developmentWorkflow, /npm run package:development/);
   assert.match(developmentWorkflow, /upload-artifact@v4/);
   assert.match(releaseWorkflow, /npm run package:release/);
+  assert.match(releaseWorkflow, /npm run test:release-version/);
   assert.match(releaseWorkflow, /softprops\/action-gh-release@v2/);
   assert.match(cicdDocs, /Development artifacts/);
   assert.match(cicdDocs, /Release artifacts/);

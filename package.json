@@ -1,7 +1,7 @@
 {
   "name": "waggle-desktop",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Waggle Desktop reference client and Direct Mode agent workbench.",
   "author": "CrewBeeLab",
   "type": "module",
@@ -50,6 +50,8 @@
     "test:desktop:live-attention-recovery:success": "npm run build && node scripts/tests/desktop-live-attention-recovery.mjs --require-success",
     "test:ui-toolkit": "node .codex/skills/frontend-ui-interaction-testing/scripts/test-toolkit.mjs && node .codex/skills/frontend-ui-interaction-testing/scripts/validate-ui-cases.mjs tests/ui/waggle-desktop.cases.json",
     "test:desktop:live-audit": "npm run test:desktop:ui-cases:live-safe",
+    "test:desktop:installed-live-safe": "powershell -ExecutionPolicy Bypass -File scripts/desktop-installed-live-safe.ps1 -Channel development",
+    "test:release-version": "node scripts/tests/release-version.mjs",
     "test:desktop:project-picker": "node .codex/skills/frontend-ui-interaction-testing/scripts/run-ui-cases.mjs --cases tests/ui/waggle-desktop.cases.json --case FE-PRJ-04,FE-PRJ-05",
     "test:desktop:settings": "node .codex/skills/frontend-ui-interaction-testing/scripts/run-ui-cases.mjs --cases tests/ui/waggle-desktop.cases.json --case FE-SET-09",
     "test:desktop:ui-cases": "node .codex/skills/frontend-ui-interaction-testing/scripts/run-ui-cases.mjs --cases tests/ui/waggle-desktop.cases.json",
@@ -95,6 +97,7 @@
     ],
     "asar": true,
     "mac": {
+      "icon": "WaggleIcon.png",
       "identity": null,
       "target": [
         "dmg",
@@ -102,6 +105,7 @@
       ]
     },
     "win": {
+      "icon": "WaggleIcon.png",
       "target": [
         "nsis"
       ]
@@ -115,6 +119,7 @@
       "shortcutName": "Waggle Desktop"
     },
     "linux": {
+      "icon": "WaggleIcon.png",
       "category": "Development",
       "target": [
         "AppImage",

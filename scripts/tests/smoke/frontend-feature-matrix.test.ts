@@ -174,6 +174,18 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
     notes: 'Covers diagnostics, model provider UI, multi-model server Connection preservation, field-focused validation recovery, System/Project/User scope safety, config/auth safety, low-noise ordinary Settings, Developer Mode disclosure, unavailable sidecar truthfulness, product-reference boundaries, and bounded scrolling at the minimum viewport.',
   },
   {
+    feature: 'Installed release artifact contract',
+    caseIds: ['FE-PKG-01'],
+    layer: 'live',
+    command: 'npm run test:desktop:installed-live-safe',
+    codeRefs: [
+      'scripts/desktop-installed-live-safe.ps1',
+      'scripts/tests/smoke/build-and-packaging.test.ts',
+      'tests/ui/waggle-desktop.cases.json',
+    ],
+    notes: 'Launches the actually installed executable with an isolated profile, proves CDP readiness, then reuses the zero-mutation live-safe interaction suite against the real Control Plane.',
+  },
+  {
     feature: 'Renderer, Electron bridge, and credential security boundaries',
     caseIds: ['FE-SEC-01', 'FE-SEC-02', 'FE-SEC-03', 'FE-SEC-04', 'FE-SEC-05', 'FE-SEC-06', 'FE-SEC-07', 'FE-SEC-08'],
     layer: 'smoke',
