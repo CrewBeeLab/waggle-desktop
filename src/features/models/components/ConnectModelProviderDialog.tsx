@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useUIStore } from '@/app/state/ui-store';
+import { validateModelBaseURL } from '@/features/models/model-base-url';
 import { modelProviderKindLabels, type ModelProviderKind } from '@/features/models/model-provider-catalog';
 import { UnsavedChangesPrompt } from '@/shared/components/UnsavedChangesPrompt';
 import { cn } from '@/shared/lib/cn';
@@ -17,6 +18,10 @@ const zaiDeviceEndpoints = {
 } as const;
 
 type ZaiDeviceEndpoint = keyof typeof zaiDeviceEndpoints | 'custom';
+type DeviceProviderField = 'providerId' | 'baseURL' | 'modelId' | 'credential';
+
+const fieldErrorClass = 'mt-1 block text-[11px] leading-relaxed text-wg-danger';
+const invalidControlClass = 'border-wg-danger/70 focus:border-wg-danger';
 
 const zaiEndpointFromBaseURL = (baseURL: string): ZaiDeviceEndpoint => {
   const normalized = baseURL.trim().replace(/\/$/, '');
@@ -45,7 +50,11 @@ export function ConnectModelProviderDialog() {
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [discardPromptOpen, setDiscardPromptOpen] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<DeviceProviderField, string>>>({});
   const providerIdRef = useRef<HTMLInputElement>(null);
+  const baseURLRef = useRef<HTMLInputElement>(null);
+  const modelIdRef = useRef<HTMLInputElement>(null);
+  const credentialRef = useRef<HTMLInputElement>(null);
   const close = useCallback(() => setOpen(false), [setOpen]);
   const requestClose = useCallback(() => {
     if (saving) return;
@@ -69,19 +78,65 @@ export function ConnectModelProviderDialog() {
     setMessage(null);
     setDirty(false);
     setDiscardPromptOpen(false);
+    setFieldErrors({});
   }, [open]);
+
+  const clearFieldError = (field: DeviceProviderField) => {
+    const clearsLastError = Boolean(fieldErrors[field]) && Object.keys(fieldErrors).length === 1;
+    setFieldErrors((current) => {
+      if (!current[field]) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+    if (clearsLastError && messageKind === 'error') setMessage(null);
+  };
 
   if (!open) return null;
 
   const saveProvider = async () => {
     if (!window.waggleDesktop) {
+      setMessageKind('error');
       setMessage('Desktop model config requires Electron. Web preview cannot write ~/.config/waggle/config.json.');
+      return;
+    }
+
+    const errors: Partial<Record<DeviceProviderField, string>> = {};
+    if (!providerId.trim()) errors.providerId = 'Provider id is required.';
+    const baseURLError = validateModelBaseURL(baseURL);
+    if (baseURLError) errors.baseURL = baseURLError;
+    if ((kind === 'openai-compatible' || kind === 'ollama') && !baseURL.trim()) {
+      errors.baseURL = 'Enter the endpoint used by this provider.';
+    }
+    if (!modelId.trim()) errors.modelId = 'Model id is required.';
+    if (credentialMode === 'env') {
+      if (!envKey.trim()) errors.credential = 'Environment variable name is required.';
+      else if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(envKey.trim())) errors.credential = 'Environment variable must start with a letter or underscore and contain only letters, numbers, and underscores.';
+    } else if (!localSecret.trim()) {
+      errors.credential = 'API key is required.';
+    }
+    const firstError = (Object.keys(errors) as DeviceProviderField[])[0];
+    if (firstError) {
+      setFieldErrors(errors);
+      setMessageKind('error');
+      setMessage('Review the highlighted fields before saving this provider.');
+      const refs: Record<DeviceProviderField, React.RefObject<HTMLInputElement | null>> = {
+        providerId: providerIdRef,
+        baseURL: baseURLRef,
+        modelId: modelIdRef,
+        credential: credentialRef,
+      };
+      requestAnimationFrame(() => {
+        refs[firstError].current?.focus({ preventScroll: true });
+        refs[firstError].current?.scrollIntoView({ block: 'center' });
+      });
       return;
     }
 
     setSaving(true);
     setMessage(null);
     setMessageKind('status');
+    setFieldErrors({});
     try {
       await window.waggleDesktop.waggleConfig.saveModelProvider({
         providerId: providerId.trim(),
@@ -101,6 +156,7 @@ export function ConnectModelProviderDialog() {
       setSelectedModel(selection);
       setLocalSecret('');
       setDirty(false);
+      setFieldErrors({});
       setMessage(credentialMode === 'env'
         ? `Saved. New tasks will read the API key from ${envKey.trim()}; no key was stored by Waggle Desktop.`
         : 'Saved. The API key is kept in local Waggle credentials and is not written to project configuration.');
@@ -113,21 +169,24 @@ export function ConnectModelProviderDialog() {
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-black/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) requestClose(); }}>
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-hidden={discardPromptOpen || undefined} aria-labelledby="model-provider-dialog-title" tabIndex={-1} onKeyDown={onDialogKeyDown} className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5 shadow-2xl custom-scrollbar">
-        <div className="mb-4 flex items-start justify-between gap-4">
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) requestClose(); }}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-hidden={discardPromptOpen || undefined} aria-labelledby="model-provider-dialog-title" tabIndex={-1} onKeyDown={onDialogKeyDown} className="flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-wg-border-subtle bg-wg-bg-panel shadow-2xl">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-wg-border-subtle px-5 py-4">
           <div>
             <h2 id="model-provider-dialog-title" className="text-lg font-medium text-wg-text-primary">Model provider settings</h2>
             <p className="mt-1 text-sm text-wg-text-muted">Configure the model provider used for new tasks. Credentials stay on this device and are never added to project files.</p>
           </div>
           <button type="button" onClick={requestClose} disabled={saving} aria-label="Close model provider dialog" title="Close" className="min-h-7 min-w-7 rounded text-wg-text-muted hover:bg-wg-bg-surface hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">×</button>
         </div>
+        <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); void saveProvider(); }} noValidate>
+        <div data-device-provider-form-scroll className="min-h-0 overflow-y-auto px-5 py-4 custom-scrollbar">
         <div className="grid gap-3">
           <label className="text-xs text-wg-text-muted">Provider id
-            <input ref={providerIdRef} value={providerId} onChange={(event) => { setDirty(true); setProviderId(event.target.value); }} placeholder="zai" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary" />
+            <input ref={providerIdRef} value={providerId} aria-invalid={Boolean(fieldErrors.providerId)} aria-describedby={fieldErrors.providerId ? 'device-provider-id-error' : undefined} onChange={(event) => { setDirty(true); setProviderId(event.target.value); clearFieldError('providerId'); }} placeholder="zai" className={cn('mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary', fieldErrors.providerId && invalidControlClass)} />
+            {fieldErrors.providerId && <span id="device-provider-id-error" className={fieldErrorClass}>{fieldErrors.providerId}</span>}
           </label>
           <label className="text-xs text-wg-text-muted">Provider type
-            <select value={kind} onChange={(event) => { setDirty(true); const next = event.target.value as ModelProviderKind; setKind(next); setDisplayName(modelProviderKindLabels[next]); setBaseURL(next === 'ollama' ? 'http://localhost:11434/v1' : next === 'openai-compatible' ? '' : baseURL); }} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary">
+            <select value={kind} onChange={(event) => { setDirty(true); const next = event.target.value as ModelProviderKind; setKind(next); setDisplayName(modelProviderKindLabels[next]); setBaseURL(next === 'ollama' ? 'http://localhost:11434/v1' : next === 'openai-compatible' ? '' : baseURL); clearFieldError('baseURL'); }} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary">
               {Object.entries(modelProviderKindLabels).filter(([id]) => id !== 'control-plane').map(([id, label]) => <option key={id} value={id}>{label}</option>)}
             </select>
           </label>
@@ -141,6 +200,7 @@ export function ConnectModelProviderDialog() {
                 value={zaiEndpoint}
                 onChange={(event) => {
                   setDirty(true);
+                  clearFieldError('baseURL');
                   const endpoint = event.target.value as ZaiDeviceEndpoint;
                   if (endpoint === 'custom') {
                     setBaseURL('');
@@ -160,31 +220,34 @@ export function ConnectModelProviderDialog() {
             </label>
           )}
           <label className="text-xs text-wg-text-muted">Base URL
-            <input aria-label="Device provider Base URL" value={baseURL} onChange={(event) => { setDirty(true); setBaseURL(event.target.value); }} placeholder="https://api.openai.com/v1" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary" />
+            <input ref={baseURLRef} aria-label="Device provider Base URL" value={baseURL} aria-invalid={Boolean(fieldErrors.baseURL)} aria-describedby={fieldErrors.baseURL ? 'device-provider-base-url-error' : undefined} onChange={(event) => { setDirty(true); setBaseURL(event.target.value); clearFieldError('baseURL'); }} placeholder="https://api.openai.com/v1" className={cn('mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary', fieldErrors.baseURL && invalidControlClass)} />
+            {fieldErrors.baseURL && <span id="device-provider-base-url-error" className={fieldErrorClass}>{fieldErrors.baseURL}</span>}
           </label>
           <div className="grid gap-3 md:grid-cols-2">
             <label className="text-xs text-wg-text-muted">Model id
-              <input aria-label="Device provider model ID" value={modelId} onChange={(event) => { setDirty(true); setModelId(event.target.value); }} placeholder="glm-5.2" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary" />
+              <input ref={modelIdRef} aria-label="Device provider model ID" value={modelId} aria-invalid={Boolean(fieldErrors.modelId)} aria-describedby={fieldErrors.modelId ? 'device-provider-model-id-error' : undefined} onChange={(event) => { setDirty(true); setModelId(event.target.value); clearFieldError('modelId'); }} placeholder="glm-5.2" className={cn('mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary', fieldErrors.modelId && invalidControlClass)} />
+              {fieldErrors.modelId && <span id="device-provider-model-id-error" className={fieldErrorClass}>{fieldErrors.modelId}</span>}
             </label>
             <label className="text-xs text-wg-text-muted">Model name
               <input aria-label="Device provider model name" value={modelName} onChange={(event) => { setDirty(true); setModelName(event.target.value); }} placeholder="GLM-5.2" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary" />
             </label>
           </div>
-          <div className="rounded-md border border-wg-border-subtle bg-wg-bg-surface p-3">
+          <div className={cn('rounded-md border border-wg-border-subtle bg-wg-bg-surface p-3', fieldErrors.credential && 'border-wg-danger/70')}>
             <div className="mb-2 text-[11px] font-medium text-wg-text-secondary">Credential mode</div>
             <div className="mb-3 flex gap-2" role="group" aria-label="Credential mode">
-              <button type="button" aria-pressed={credentialMode === 'local_api_key'} onClick={() => { setDirty(true); setCredentialMode('local_api_key'); }} className={credentialMode === 'local_api_key' ? 'rounded border border-wg-honey/40 bg-wg-honey/10 px-2 py-1 text-xs text-wg-honey' : 'rounded border border-wg-border-subtle px-2 py-1 text-xs text-wg-text-muted'}>Local API key</button>
-              <button type="button" aria-pressed={credentialMode === 'env'} onClick={() => { setDirty(true); setCredentialMode('env'); }} className={credentialMode === 'env' ? 'rounded border border-wg-honey/40 bg-wg-honey/10 px-2 py-1 text-xs text-wg-honey' : 'rounded border border-wg-border-subtle px-2 py-1 text-xs text-wg-text-muted'}>Env ref</button>
+              <button type="button" aria-pressed={credentialMode === 'local_api_key'} onClick={() => { setDirty(true); setCredentialMode('local_api_key'); clearFieldError('credential'); }} className={credentialMode === 'local_api_key' ? 'rounded border border-wg-honey/40 bg-wg-honey/10 px-2 py-1 text-xs text-wg-honey' : 'rounded border border-wg-border-subtle px-2 py-1 text-xs text-wg-text-muted'}>Local API key</button>
+              <button type="button" aria-pressed={credentialMode === 'env'} onClick={() => { setDirty(true); setCredentialMode('env'); clearFieldError('credential'); }} className={credentialMode === 'env' ? 'rounded border border-wg-honey/40 bg-wg-honey/10 px-2 py-1 text-xs text-wg-honey' : 'rounded border border-wg-border-subtle px-2 py-1 text-xs text-wg-text-muted'}>Env ref</button>
             </div>
             {credentialMode === 'env' ? (
               <label className="text-xs text-wg-text-muted">Environment variable
-                <input value={envKey} onChange={(event) => { setDirty(true); setEnvKey(event.target.value); }} placeholder="ZAI_API_KEY" aria-label="Environment variable" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-panel px-3 py-2 font-mono text-xs text-wg-text-primary" />
+                <input ref={credentialRef} value={envKey} aria-invalid={Boolean(fieldErrors.credential)} aria-describedby={fieldErrors.credential ? 'device-provider-credential-error' : undefined} onChange={(event) => { setDirty(true); setEnvKey(event.target.value); clearFieldError('credential'); }} placeholder="ZAI_API_KEY" aria-label="Environment variable" className={cn('mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-panel px-3 py-2 font-mono text-xs text-wg-text-primary', fieldErrors.credential && invalidControlClass)} />
               </label>
             ) : (
               <label className="text-xs text-wg-text-muted">Local API key
-                <input type="password" value={localSecret} onChange={(event) => { setDirty(true); setLocalSecret(event.target.value); }} placeholder="Paste key; saved only to ~/.local/share/waggle/auth.json" className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-panel px-3 py-2 font-mono text-xs text-wg-text-primary" />
+                <input ref={credentialRef} type="password" aria-label="Local API key" value={localSecret} aria-invalid={Boolean(fieldErrors.credential)} aria-describedby={fieldErrors.credential ? 'device-provider-credential-error' : undefined} onChange={(event) => { setDirty(true); setLocalSecret(event.target.value); clearFieldError('credential'); }} placeholder="Paste key; saved only to ~/.local/share/waggle/auth.json" className={cn('mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-panel px-3 py-2 font-mono text-xs text-wg-text-primary', fieldErrors.credential && invalidControlClass)} />
               </label>
             )}
+            {fieldErrors.credential && <p id="device-provider-credential-error" className={fieldErrorClass}>{fieldErrors.credential}</p>}
           </div>
           <div className="rounded border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-[11px] leading-relaxed text-wg-text-muted">
             Raw API keys are never written to project configuration or browser storage.
@@ -199,11 +262,13 @@ export function ConnectModelProviderDialog() {
             {message}
           </div>
         )}
-        <div className="mt-5 flex flex-wrap justify-end gap-2">
+        </div>
+        <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-wg-border-subtle px-5 py-4">
           <button type="button" onClick={() => { setMessageKind('status'); setMessage('The API key is attached only when a task starts and is not retained with run history or evidence.'); }} className="mr-auto rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary hover:bg-wg-bg-surface">Credential security</button>
           <button type="button" data-cancel-device-provider onClick={requestClose} disabled={saving} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary hover:bg-wg-bg-surface disabled:cursor-not-allowed disabled:opacity-50">Cancel</button>
-          <button type="button" onClick={() => void saveProvider()} disabled={saving} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-60">{saving ? 'Saving…' : 'Save provider'}</button>
+          <button type="submit" disabled={saving} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey hover:bg-wg-honey/15 disabled:cursor-not-allowed disabled:opacity-60">{saving ? 'Saving…' : 'Save provider'}</button>
         </div>
+        </form>
       </div>
       <UnsavedChangesPrompt
         open={discardPromptOpen}
