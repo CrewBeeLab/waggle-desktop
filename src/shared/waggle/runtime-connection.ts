@@ -128,7 +128,7 @@ const eventStreamUrl = (apiBaseUrl: string, runId: string, afterSequence: number
   const params = new URLSearchParams({
     fromSequence: String(afterSequence),
     eventName: 'typed',
-    includeDeveloperEvents: 'true',
+    includeDeveloperEvents: 'false',
   });
   return `${apiBaseUrl.replace(/\/$/, '')}/waggle/v1/runs/${encodeURIComponent(runId)}/${path}?${params.toString()}`;
 };
@@ -136,7 +136,7 @@ const eventStreamUrl = (apiBaseUrl: string, runId: string, afterSequence: number
 const eventsReplayUrl = (apiBaseUrl: string, runId: string, afterSequence: number) => {
   const params = new URLSearchParams({
     fromSequence: String(afterSequence),
-    includeDeveloperEvents: 'true',
+    includeDeveloperEvents: 'false',
     limit: '500',
   });
   return `${apiBaseUrl.replace(/\/$/, '')}/waggle/v1/runs/${encodeURIComponent(runId)}/events?${params.toString()}`;

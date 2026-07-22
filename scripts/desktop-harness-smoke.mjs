@@ -2435,10 +2435,10 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     await call(`const refresh = document.querySelector('button[aria-label="Refresh task activity"]'); if (!refresh || refresh.disabled) throw new Error('Task activity refresh is unavailable'); refresh.click(); return true;`);
     const refreshDeadline = Date.now() + 12_000;
     while (Date.now() < refreshDeadline && state.eventRequests.length === refreshRequestStart) await new Promise((resolve) => setTimeout(resolve, 50));
-    const refreshRequests = state.eventRequests.slice(refreshRequestStart).filter((request) => request.pathname === `/waggle/v1/runs/${runId}/events`);
+    const refreshRequests = state.eventRequests.slice(refreshRequestStart).filter((request) => request.pathname === `/waggle/v1/runs/${runId}/events` && new URLSearchParams(request.search).get('limit') === '2000');
     if (refreshRequests.length !== 1 || refreshRequests[0].search.includes('includeDeveloperEvents=true')) throw new Error(`Task activity refresh did not cause one product-only replay: ${JSON.stringify(refreshRequests)}`);
     await call(`await h.waitText('Response completed', 12000); const surface = document.querySelector('[data-product-task-activity]'); if (!surface?.querySelector('ol[aria-label="Task activity timeline"]')) throw new Error('Task activity refresh did not restore the semantic timeline'); return true;`);
-    const productRequests = state.eventRequests.slice(eventRequestStart).filter((request) => request.pathname === `/waggle/v1/runs/${runId}/events`);
+    const productRequests = state.eventRequests.slice(eventRequestStart).filter((request) => request.pathname === `/waggle/v1/runs/${runId}/events` && new URLSearchParams(request.search).get('limit') === '2000');
     if (productRequests.length < 2 || productRequests.length > 5 || productRequests.some((request) => request.search.includes('includeDeveloperEvents=true'))) {
       throw new Error(`Ordinary Activity did not use bounded product-only replay attempts: ${JSON.stringify(productRequests)}`);
     }
