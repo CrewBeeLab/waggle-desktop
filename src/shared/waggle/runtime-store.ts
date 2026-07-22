@@ -82,6 +82,13 @@ let skipDesktopConnectionReadOnce = false;
 let runtimeInitializationInFlight: Promise<void> | undefined;
 let projectSessionsRequestVersion = 0;
 const projectSessionRefreshes = new Map<string, Promise<void>>();
+let pendingActionsRequestVersion = 0;
+interface PendingActionsRefreshEntry {
+  client: WaggleDesktopRuntimeClient;
+  requestVersion: number;
+  promise: Promise<void>;
+}
+const pendingActionsRefreshes = new Map<string, PendingActionsRefreshEntry>();
 
 const initialApiBaseUrl = readStoredControlPlaneUrl();
 const initialEventPreference = readEventPreference();
@@ -919,25 +926,44 @@ export const useWaggleRuntimeStore = create<WaggleRuntimeState>((set, get) => ({
   refreshPendingActions: async (runId?: string) => {
     const server = get().server;
     if (server.mode === 'fixture') {
+      pendingActionsRequestVersion += 1;
       set({ pendingActions: fixturePendingActions() });
       return;
     }
     if (!isLiveConnection(server)) {
+      pendingActionsRequestVersion += 1;
       set({ pendingActions: [] });
       return;
     }
 
     if (!runId) {
+      pendingActionsRequestVersion += 1;
       set({ pendingActions: [] });
       return;
     }
 
-    try {
-      const confirmations = await get().client.listPendingConfirmations(runId);
-      set({ pendingActions: confirmations.map(mapConfirmation) });
-    } catch {
-      set({ pendingActions: [] });
-    }
+    const client = get().client;
+    const existing = pendingActionsRefreshes.get(runId);
+    if (existing?.client === client && existing.requestVersion === pendingActionsRequestVersion) return existing.promise;
+
+    const requestVersion = ++pendingActionsRequestVersion;
+    const entry = { client, requestVersion, promise: Promise.resolve() } satisfies PendingActionsRefreshEntry;
+    entry.promise = (async () => {
+      try {
+        const confirmations = await client.listPendingConfirmations(runId);
+        if (pendingActionsRequestVersion === requestVersion && get().client === client) {
+          set({ pendingActions: confirmations.map(mapConfirmation) });
+        }
+      } catch {
+        if (pendingActionsRequestVersion === requestVersion && get().client === client) {
+          set({ pendingActions: [] });
+        }
+      } finally {
+        if (pendingActionsRefreshes.get(runId) === entry) pendingActionsRefreshes.delete(runId);
+      }
+    })();
+    pendingActionsRefreshes.set(runId, entry);
+    return entry.promise;
   },
 
   decidePendingAction: async (runId, confirmationId, decision) => {

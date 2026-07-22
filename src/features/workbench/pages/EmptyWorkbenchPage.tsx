@@ -46,6 +46,7 @@ export function EmptyWorkbenchPage() {
   const [modelRecoveryReady, setModelRecoveryReady] = useState(false);
   const composerContainerRef = useRef<HTMLDivElement>(null);
   const pendingComposerFocusRef = useRef<string | undefined>(undefined);
+  const pendingErrorFocusRef = useRef<'choose-model' | 'textarea' | undefined>(undefined);
   const runNavigationCommittedRef = useRef(false);
   const project = projects.find((item) => item.id === projectId);
   const routeRunId = new URLSearchParams(location.search).get('runId') ?? undefined;
@@ -131,6 +132,17 @@ export function EmptyWorkbenchPage() {
   }, [text]);
 
   useEffect(() => {
+    if (!error || creatingRun || !pendingErrorFocusRef.current) return;
+    const selector = pendingErrorFocusRef.current === 'choose-model'
+      ? 'button[data-run-error-action="choose-model"]'
+      : 'textarea';
+    const target = composerContainerRef.current?.querySelector<HTMLElement>(selector);
+    if (!target) return;
+    pendingErrorFocusRef.current = undefined;
+    target.focus({ preventScroll: true });
+  }, [creatingRun, error]);
+
+  useEffect(() => {
     if (!modelRecoveryReady || modelNeedsConnection) return;
     setError((current) => typeof current !== 'string' && current?.recoveryAction === 'choose_model' ? null : current);
     setModelRecoveryReady(false);
@@ -168,13 +180,11 @@ export function EmptyWorkbenchPage() {
       navigate(`/workbench/${projectId}/session/${nextSessionId}?runId=${encodeURIComponent(runId.runId)}`, { state: { optimisticUserMessage: text, runId: runId.runId } });
     } catch (nextError) {
       const modelRecovery = describeModelSelectionSetupRecovery(nextError, 'new-task');
+      pendingErrorFocusRef.current = modelRecovery ? 'choose-model' : 'textarea';
       setError(modelRecovery ?? describeComposerSendError(nextError, 'new-task'));
       if (modelRecovery) {
         await refreshModelProvidersFromControlPlane(client.sdk.models);
         setModelRecoveryReady(true);
-        window.requestAnimationFrame(() => composerContainerRef.current?.querySelector<HTMLButtonElement>('button[data-run-error-action="choose-model"]')?.focus({ preventScroll: true }));
-      } else {
-        window.requestAnimationFrame(() => composerContainerRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true }));
       }
     } finally {
       setCreatingRun(false);

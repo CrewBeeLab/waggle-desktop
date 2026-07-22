@@ -102,6 +102,8 @@ const state = {
   denyDiffFile: true,
   failedDiffFileRequests: 0,
   confirmationListRequests: 0,
+  confirmationListRequestFlows: new Map(),
+  currentUserFlow: undefined,
   attentionFlowConfirmationListRequests: 0,
   notificationFlowConfirmationListRequests: 0,
   crossProjectFlowConfirmationListRequests: 0,
@@ -112,6 +114,7 @@ const state = {
   sessionPreferenceConfirmationListRequests: 0,
   sessionDraftConfirmationListRequests: 0,
   capabilityRefreshConfirmationListRequests: 0,
+  rightContextConfirmationListRequests: 0,
   rendererReloads: 0,
   toolPublicViewRequests: [],
   cancelRequests: 0,
@@ -1162,6 +1165,8 @@ function createMockControlPlane() {
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/confirmations`) {
         state.confirmationListRequests += 1;
+        const flow = state.currentUserFlow ?? 'between flows';
+        state.confirmationListRequestFlows.set(flow, (state.confirmationListRequestFlows.get(flow) ?? 0) + 1);
         return json(response, 200, { confirmations: [confirmation()] });
       }
       if (request.method === 'POST' && pathname === `/waggle/v1/runs/${runId}/confirmations/${confirmationId}/decide`) {
@@ -1479,7 +1484,12 @@ const pageHelpers = String.raw`
 
 async function runUserFlowStep(ids, name, action) {
   console.log(`[harness:user-flow] ${ids.join(', ')} - ${name}`);
-  await action();
+  state.currentUserFlow = `${ids.join(', ')} - ${name}`;
+  try {
+    await action();
+  } finally {
+    state.currentUserFlow = undefined;
+  }
 }
 
 async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid) {
@@ -1879,16 +1889,20 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       let refresh = document.querySelector('button[aria-label="Refresh workbench"]');
       const selected = document.querySelector('button[data-session-id][aria-current="page"]');
       if (!refresh || !selected) throw new Error('Capability refresh precondition is unavailable');
-      window.__waggleRefreshHarness = { href: location.href, sessionId: selected.dataset.sessionId, draft: document.querySelector('textarea')?.value ?? '' };
+      window.__waggleRefreshHarness = { href: location.href, sessionId: selected.dataset.sessionId, draft: document.querySelector('textarea')?.value ?? '', sawInFlight: false };
+      const observeRefreshState = () => {
+        const current = document.querySelector('button[aria-label="Refresh workbench"]');
+        if (current?.disabled && current.getAttribute('aria-busy') === 'true' && current.querySelector('.animate-spin')) window.__waggleRefreshHarness.sawInFlight = true;
+      };
+      const refreshObserver = new MutationObserver(observeRefreshState);
+      refreshObserver.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-busy', 'class', 'disabled'] });
       refresh.click();
       refresh.click();
       const inFlightDeadline = Date.now() + 1000;
-      while (Date.now() < inFlightDeadline) {
-        refresh = document.querySelector('button[aria-label="Refresh workbench"]');
-        if (refresh?.disabled) break;
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-      if (!refresh.disabled || refresh.getAttribute('aria-busy') !== 'true' || !refresh.querySelector('.animate-spin')) throw new Error('Refresh did not expose one truthful in-flight state: ' + refresh.outerHTML);
+      while (Date.now() < inFlightDeadline && !window.__waggleRefreshHarness.sawInFlight) await new Promise((resolve) => setTimeout(resolve, 10));
+      refreshObserver.disconnect();
+      refresh = document.querySelector('button[aria-label="Refresh workbench"]');
+      if (!window.__waggleRefreshHarness.sawInFlight) throw new Error('Refresh did not expose one truthful in-flight state: ' + refresh?.outerHTML);
       if (!document.querySelector('button[data-session-id="' + window.__waggleRefreshHarness.sessionId + '"]')) throw new Error('Refresh removed usable Session state while requests were pending');
       await h.waitText('Project data and capabilities refreshed.', 12000);
       if (location.href !== window.__waggleRefreshHarness.href || document.querySelector('textarea')?.value !== window.__waggleRefreshHarness.draft) throw new Error('Successful capability refresh changed the active task or draft');
@@ -2262,12 +2276,15 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     if (!deniedProvenanceKinds.includes('project') || deniedProvenanceKinds.includes('session')) throw new Error(`Revoked Artifact provenance did not stop before Session navigation: ${JSON.stringify(state.artifactProvenanceRequests)}`);
     await captureHarnessArtifact(cdp, 'fe-art-02-artifact-center-preview', '[data-artifact-details]');
   });
+  const rightContextConfirmationRequestsBefore = state.confirmationListRequests;
   await runUserFlowStep(['FE-APP-02', 'FE-FILE-04', 'FE-CHG-02', 'FE-VIS-10'], 'Review requested change through the right governed-workspace context', async () => {
     await call(`await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Changes"]'); await h.waitText('100 changes', 12000); const context = document.querySelector('[data-workbench-context-side="right"]'); const primary = document.querySelector('[data-workbench-primary]'); const contextRect = context?.getBoundingClientRect(); const primaryRect = primary?.getBoundingClientRect(); if (!context || !contextRect || !primaryRect || contextRect.left < primaryRect.right - 1 || document.querySelector('[data-workbench-inspector-mode]') || document.querySelector('button[aria-label="Show Inspector"]')) throw new Error('Changes did not occupy one exclusive right governed-context pane'); const change = document.querySelector('button[aria-label="Change ${changedPath}"]'); if (!change) throw new Error('Governed changed file is missing from Changes'); change.click(); const deadline = Date.now() + 12000; let inspector; let error; while (Date.now() < deadline) { inspector = document.querySelector('[data-workbench-inspector-mode]'); error = inspector?.querySelector('[role="alert"]'); if (error?.textContent?.includes('Could not load governed diff')) break; await new Promise((resolve) => setTimeout(resolve, 100)); } if (document.querySelector('[data-workbench-context-side="right"]') || document.querySelectorAll('[data-workbench-inspector-mode]').length !== 1 || !document.querySelector('[data-workbench-context-side="left"]')) throw new Error('Selecting a governed change did not replace the right list with one Inspector and restore Sessions'); const retry = Array.from(inspector?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Retry diff'); if (!error?.textContent?.includes('Could not load governed diff') || !error.textContent.includes('503 HARNESS_DIFF_TEMPORARILY_UNAVAILABLE') || !retry) throw new Error('Transient diff failure did not expose an understandable retry state: ' + JSON.stringify({ inspector: inspector?.textContent, alerts: Array.from(inspector?.querySelectorAll('[role="alert"]') ?? []).map((item) => item.textContent) })); const reviewApproval = Array.from(inspector.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Review approval'); if (!reviewApproval) throw new Error('Diff failure did not preserve the related approval'); reviewApproval.click(); await h.waitText('The governed diff could not be reviewed', 5000); const approve = Array.from(inspector.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Approve once'); if (!approve?.disabled) throw new Error('Diff-required approval was enabled before a reviewable diff loaded'); const changesTab = Array.from(inspector.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Changes'); if (!changesTab) throw new Error('Inspector Changes tab is unavailable'); changesTab.click(); await new Promise((resolve) => setTimeout(resolve, 100)); if (!Array.from(inspector.querySelectorAll('button')).some((button) => button.textContent?.trim() === 'Retry diff')) throw new Error('Retry diff action disappeared after returning to Changes'); return true;`);
     if (state.failedDiffFileRequests < 1) throw new Error('Desktop did not request the governed diff while the failure fixture was active.');
     state.denyDiffFile = false;
     await call(`const inspector = document.querySelector('[data-workbench-inspector-mode]'); const retry = Array.from(inspector?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Retry diff'); if (!retry) throw new Error('Retry diff action is unavailable after service recovery'); retry.click(); await h.waitText("-import fetch from 'node-fetch';", 12000); await h.waitText('+const response = await fetch(requestUrl);', 12000); await h.waitText('Copy path', 12000); const trigger = document.querySelector('button[title="Open task activity"]'); trigger?.click(); await h.waitText('Task activity', 5000); const dialog = document.querySelector('[role="dialog"][aria-labelledby="drawer-task-activity"]'); const approve = Array.from(dialog?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Approve Once'); if (!approve || approve.disabled) throw new Error('Task activity approval did not unlock after governed diff review: ' + JSON.stringify({ dialog: dialog?.textContent, approveFound: Boolean(approve), disabled: approve?.disabled })); const close = dialog?.querySelector('button[aria-label="Close Task activity"]'); close?.click(); await new Promise((resolve) => setTimeout(resolve, 120)); await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Sessions"]'); return true;`);
   });
+  state.rightContextConfirmationListRequests = state.confirmationListRequests - rightContextConfirmationRequestsBefore;
+  if (state.rightContextConfirmationListRequests > 1) throw new Error(`Right governed-context review caused confirmation refresh fanout. requests=${state.rightContextConfirmationListRequests}`);
   await runUserFlowStep(['FE-CHG-04'], 'Copy a selected changed path with honest feedback', async () => {
     await cdp.send('Page.bringToFront');
     await call(`window.focus(); await new Promise((resolve) => setTimeout(resolve, 80)); await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Changes"]'); const first = document.querySelector('button[aria-label="Change ${changedPath}"]'); if (!first) throw new Error('Primary changed path is unavailable'); first.click(); await h.waitText('Copy path', 12000); const nativeClipboard = navigator.clipboard; const copy = document.querySelector('button[aria-label="Copy path"]'); if (!copy || copy.dataset.copyPathStatus !== 'idle') throw new Error('Copy path did not start idle'); copy.click(); const copiedDeadline = Date.now() + 2000; while (Date.now() < copiedDeadline && copy.dataset.copyPathStatus !== 'copied') await new Promise((resolve) => setTimeout(resolve, 25)); const copied = await nativeClipboard.readText(); if (copied !== '${changedPath}' || copy.dataset.copyPathStatus !== 'copied' || copy.getAttribute('aria-label') !== 'Path copied' || copy.textContent?.trim() !== 'Copied') throw new Error('Successful path copy lacked accurate real-clipboard feedback: ' + JSON.stringify({ copied, status: copy.dataset.copyPathStatus, label: copy.getAttribute('aria-label'), text: copy.textContent })); await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Files"]'); const next = document.querySelector('button[aria-label="File README.md"]'); if (!next) throw new Error('Governed README file is unavailable'); next.click(); const resetDeadline = Date.now() + 2000; let reset; while (Date.now() < resetDeadline) { reset = document.querySelector('button[aria-label="Copy path"]'); if (reset?.dataset.copyPathStatus === 'idle') break; await new Promise((resolve) => setTimeout(resolve, 25)); } if (!reset || reset.dataset.copyPathStatus !== 'idle' || document.querySelector('[data-copy-path-error]')) throw new Error('Copy feedback leaked to a different file path'); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('harness_clipboard_unavailable'); } } }); reset.click(); await h.waitText('Clipboard unavailable. Select the path above and copy it manually.', 3000); if (reset.dataset.copyPathStatus !== 'error' || !document.querySelector('[role="alert"][data-copy-path-error]')) throw new Error('Clipboard failure did not expose an actionable alert'); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: nativeClipboard }); reset.click(); const retryDeadline = Date.now() + 2000; while (Date.now() < retryDeadline && reset.dataset.copyPathStatus !== 'copied') await new Promise((resolve) => setTimeout(resolve, 25)); if (reset.dataset.copyPathStatus !== 'copied' || document.querySelector('[data-copy-path-error]') || await nativeClipboard.readText() !== 'README.md') throw new Error('File path copy did not recover through the real clipboard after access returned'); return true;`);
@@ -3533,8 +3550,9 @@ async function main() {
       - state.activeTaskSnapshotFlowConfirmationListRequests
       - state.sessionPreferenceConfirmationListRequests
       - state.sessionDraftConfirmationListRequests
-      - state.capabilityRefreshConfirmationListRequests;
-    if (baselineConfirmationListRequests > confirmationRefreshBudget) throw new Error(`Expected replay-safe confirmation refresh coalescing. baselineRequests=${baselineConfirmationListRequests} retryRequests=${state.retryConfirmationListRequests} reloads=${state.rendererReloads} budget=${confirmationRefreshBudget}`);
+      - state.capabilityRefreshConfirmationListRequests
+      - state.rightContextConfirmationListRequests;
+    if (baselineConfirmationListRequests > confirmationRefreshBudget) throw new Error(`Expected replay-safe confirmation refresh coalescing. baselineRequests=${baselineConfirmationListRequests} retryRequests=${state.retryConfirmationListRequests} reloads=${state.rendererReloads} budget=${confirmationRefreshBudget} flows=${JSON.stringify(Object.fromEntries(state.confirmationListRequestFlows))}`);
     if (runRequest?.contextPatch?.fileReferences?.[0]?.path !== changedPath || runRequest.contextPatch.fileReferences[0].source !== 'waggle_desktop_project_files') {
       throw new Error(`Expected structured governed contextPatch file reference. request=${JSON.stringify(runRequest).slice(0, 1200)}`);
     }
