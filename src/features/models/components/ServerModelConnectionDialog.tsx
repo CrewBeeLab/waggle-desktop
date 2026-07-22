@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type {
   ModelCatalog,
   ModelCatalogProvider,
@@ -110,6 +110,8 @@ export function ServerModelConnectionDialog({
   const selectedSessionId = useUIStore((state) => state.selectedSessionId);
   const refresh = useUIStore((state) => state.refreshModelProvidersFromControlPlane);
   const upsertServerModelConnection = useUIStore((state) => state.upsertServerModelConnection);
+  const setDefaultModel = useUIStore((state) => state.setDefaultModel);
+  const setSelectedModel = useUIStore((state) => state.setSelectedModel);
   const runtimeClient = useWaggleRuntimeStore((state) => state.client);
   const server = useWaggleRuntimeStore((state) => state.server);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
@@ -189,34 +191,6 @@ export function ServerModelConnectionDialog({
   const customDefaultOptions = customModels
     .map((model) => ({ id: model.id.trim(), name: model.name.trim() || model.id.trim() }))
     .filter((model, index, models) => model.id && models.findIndex((candidate) => candidate.id === model.id) === index);
-
-  useEffect(() => {
-    if (!target) return;
-    const connection = target.mode === 'edit' ? target.connection : undefined;
-    const provider = firstCatalogProvider(catalog, target.mode === 'create' ? target.providerId : connection?.providerId);
-    const nextModelIds = connectionModels(connection, provider);
-    setSource(connection?.source ?? (provider ? 'catalog' : 'custom'));
-    setProviderId(connection?.providerId ?? provider?.id ?? '');
-    setDisplayName(connection?.displayName ?? provider?.displayName ?? '');
-    setProviderKind(connection?.providerKind ?? provider?.kind ?? 'openai-compatible');
-    setBaseURL(connection?.baseURL ?? provider?.defaultBaseURL ?? '');
-    setSelectedModelIds(nextModelIds);
-    setDefaultModelId(connection?.defaultModelId ?? nextModelIds[0] ?? '');
-    setCustomModels(editableCustomModels(connection, provider));
-    setCatalogModelQuery('');
-    setScopeType(initialScopeType(connection));
-    setUserId(connection?.scope.type === 'user' ? connection.scope.userId : currentActorRef);
-    setCredentialType(connection?.credential.type ?? (provider?.credentialEnvKeys.length ? 'env_ref' : 'none'));
-    setCredentialRef(connection?.credential.type === 'env_ref'
-      ? connection.credential.envKey
-      : connection?.credential.type === 'secret_ref'
-        ? connection.credential.secretRef
-        : provider?.credentialEnvKeys[0] ?? '');
-    setMessage(null);
-    setFieldErrors({});
-    setDirty(false);
-    setDiscardPromptOpen(false);
-  }, [catalog, currentActorRef, target]);
 
   if (!target) return null;
 
@@ -377,6 +351,18 @@ export function ServerModelConnectionDialog({
       });
       await refresh(runtimeClient.sdk.models);
       upsertServerModelConnection(savedConnection);
+      if (target.mode === 'create' && savedConnection.status === 'active') {
+        const selectedModelId = savedConnection.defaultModelId ?? Object.keys(savedConnection.models)[0];
+        if (selectedModelId) {
+          const selection = {
+            providerId: `connection:${savedConnection.id}`,
+            modelId: selectedModelId,
+            source: 'global' as const,
+          };
+          setDefaultModel(selection);
+          setSelectedModel(selection);
+        }
+      }
       setDirty(false);
       onClose();
     } catch (error) {

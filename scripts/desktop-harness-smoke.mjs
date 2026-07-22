@@ -2533,6 +2533,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       let createdRow = Array.from(settings.querySelectorAll('[data-model-provider-source="server-connection"]')).find((row) => row.textContent?.includes('Harness Created'));
       if (!createdRow) throw new Error('Created server Connection did not refresh into Settings');
       if (!createdRow.textContent?.includes('Harness catalog model') || !createdRow.textContent?.includes('Harness fast model')) throw new Error('Created server Connection did not retain both selected models');
+      if (!settings.textContent?.includes('Selected for new runs: Harness Created / Harness catalog model')) throw new Error('New server Connection did not become the selected model through its returned stable id and default model: ' + settings.textContent);
       const editCreated = Array.from(createdRow.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Edit');
       if (!editCreated) throw new Error('Server Connection edit action is unavailable');
       editCreated.click();
@@ -2545,6 +2546,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       await h.waitText('Harness Edited', 12000);
       createdRow = Array.from(settings.querySelectorAll('[data-model-provider-source="server-connection"]')).find((row) => row.textContent?.includes('Harness Edited'));
       if (!createdRow?.textContent?.includes('Harness catalog model') || !createdRow.textContent?.includes('Harness fast model')) throw new Error('Editing a server Connection discarded a non-default model');
+      if (!settings.textContent?.includes('Selected for new runs: Harness Edited / Harness catalog model')) throw new Error('Editing the selected Connection did not retain its stable-id selection while updating the display name');
       const disableCreated = Array.from(createdRow?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Disable');
       if (!disableCreated) throw new Error('Server Connection disable action is unavailable');
       disableCreated.click();
