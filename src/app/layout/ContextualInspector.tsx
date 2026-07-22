@@ -114,7 +114,7 @@ export function ContextualInspector() {
   const [productActivityLimit, setProductActivityLimit] = useState(100);
   const [productActivityRefreshRevision, setProductActivityRefreshRevision] = useState(0);
   const [pathCopyStatus, setPathCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
-  const [identifiersCopied, setIdentifiersCopied] = useState(false);
+  const [identifierCopyStatus, setIdentifierCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [fileContent, setFileContent] = useState<ProjectFileContentResponse | null>(null);
   const [fileContentLoading, setFileContentLoading] = useState(false);
   const [fileContentError, setFileContentError] = useState<string | null>(null);
@@ -261,10 +261,10 @@ export function ContextualInspector() {
   const copySelectedIdentifiers = async () => {
     if (selectedIdentifiers.length === 0) return;
     try {
-      await navigator.clipboard.writeText(selectedIdentifiers.map(([key, value]) => `${key}=${value}`).join('\n'));
-      setIdentifiersCopied(true);
+      await writeClipboardText(selectedIdentifiers.map(([key, value]) => `${key}=${value}`).join('\n'));
+      setIdentifierCopyStatus('copied');
     } catch {
-      setIdentifiersCopied(false);
+      setIdentifierCopyStatus('error');
     }
   };
 
@@ -274,7 +274,7 @@ export function ContextualInspector() {
   };
 
   useEffect(() => {
-    setIdentifiersCopied(false);
+    setIdentifierCopyStatus('idle');
   }, [selectedObject]);
 
   useEffect(() => {
@@ -606,8 +606,8 @@ export function ContextualInspector() {
         {developerMode && selectedIdentifiers.length > 0 && (
           <div className="flex min-w-0 items-center gap-1 normal-case">
             {selectedRunId && <span className="max-w-[245px] truncate font-mono text-[10px] text-wg-text-faint">{selectedRunId}</span>}
-            <button type="button" onClick={() => void copySelectedIdentifiers()} aria-label={identifiersCopied ? 'Identifiers copied' : 'Copy selected identifiers'} aria-live="polite" title="Copy selected identifiers" className="shrink-0 rounded p-1 text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary">
-              {identifiersCopied ? <Check size={12} /> : <Copy size={12} />}
+            <button type="button" onClick={() => void copySelectedIdentifiers()} aria-label={identifierCopyStatus === 'copied' ? 'Identifiers copied' : identifierCopyStatus === 'error' ? 'Identifier copy failed' : 'Copy selected identifiers'} aria-live="polite" title="Copy selected identifiers" className={cn('shrink-0 rounded p-1 text-wg-text-muted transition-colors hover:bg-wg-bg-surface hover:text-wg-text-primary', identifierCopyStatus === 'error' && 'text-wg-danger')}>
+              {identifierCopyStatus === 'copied' ? <Check size={12} /> : identifierCopyStatus === 'error' ? <X size={12} /> : <Copy size={12} />}
             </button>
           </div>
         )}

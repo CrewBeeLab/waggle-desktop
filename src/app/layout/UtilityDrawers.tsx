@@ -3,6 +3,7 @@ import { Activity, AlertTriangle, Check, CheckCircle2, Copy, Cpu, Server, Shield
 import { useUIStore } from '@/app/state/ui-store';
 import { ControlPlaneConnectionDialog } from '@/features/projects/components/ControlPlaneConnectionDialog';
 import { cn } from '@/shared/lib/cn';
+import { writeClipboardText } from '@/shared/lib/clipboard';
 import { useModalFocus } from '@/shared/hooks/use-modal-focus';
 import { buildSafeDiagnosticsReport } from '@/shared/security/diagnostics-report';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
@@ -119,7 +120,7 @@ function DiagnosticsDrawer() {
     });
 
     try {
-      await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+      await writeClipboardText(JSON.stringify(report, null, 2));
       setCopyStatus('copied');
     } catch {
       setCopyStatus('failed');

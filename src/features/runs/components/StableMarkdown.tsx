@@ -3,6 +3,7 @@ import ReactMarkdown, { type Components as MarkdownComponents } from 'react-mark
 import remarkGfm from 'remark-gfm';
 import { Check, Copy, X } from 'lucide-react';
 import { cn } from '@/shared/lib/cn';
+import { writeClipboardText } from '@/shared/lib/clipboard';
 import { normalizeAllowedExternalUrl } from '@/shared/security/external-url';
 
 const nodeText = (node: ReactNode): string => {
@@ -23,7 +24,7 @@ function MarkdownCodeBlock({ children }: { children: ReactNode }) {
 
   const copyCode = async () => {
     try {
-      await navigator.clipboard.writeText(content);
+      await writeClipboardText(content);
       setCopyState('copied');
     } catch {
       setCopyState('failed');
