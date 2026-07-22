@@ -53,6 +53,9 @@ if ($FileVersion -ne $Package.version) {
   throw "Installed executable version $FileVersion does not match package version $($Package.version)."
 }
 $SignatureStatus = (Get-AuthenticodeSignature -LiteralPath $Executable).Status.ToString()
+if ($Channel -eq 'release' -and ($Provenance.signingRequired -ne $true -or $Provenance.signingVerified -ne $true -or $SignatureStatus -ne 'Valid')) {
+  throw "Release Desktop must have verified build provenance and a valid Authenticode signature; observed $SignatureStatus."
+}
 if (Get-NetTCPConnection -LocalPort $DebugPort -State Listen -ErrorAction SilentlyContinue) {
   throw "Debug port $DebugPort is already in use."
 }

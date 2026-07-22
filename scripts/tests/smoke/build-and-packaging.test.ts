@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readPackageJson, readProjectFile } from '../helpers/project.ts';
 
 export const verifyBuildAndPackagingSmoke = async () => {
@@ -16,10 +17,10 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.equal(packageJson.scripts?.clean, 'node scripts/clean.mjs');
   assert.equal(packageJson.scripts?.typecheck, 'tsc --noEmit');
   assert.equal(packageJson.scripts?.['package:development'], 'npm run build && electron-builder --dir --publish=never');
-  assert.equal(packageJson.scripts?.['package:release'], 'npm run build && electron-builder --publish=never');
-  assert.ok(packageJson.scripts?.['package:release:win']?.includes('--win nsis'));
-  assert.ok(packageJson.scripts?.['package:release:mac']?.includes('--mac dmg zip'));
-  assert.ok(packageJson.scripts?.['package:release:linux']?.includes('--linux AppImage deb'));
+  assert.equal(packageJson.scripts?.['package:release'], 'node scripts/package-release.mjs');
+  assert.equal(packageJson.scripts?.['package:release:win'], 'node scripts/package-release.mjs --platform=win');
+  assert.equal(packageJson.scripts?.['package:release:mac'], 'node scripts/package-release.mjs --platform=mac');
+  assert.equal(packageJson.scripts?.['package:release:linux'], 'node scripts/package-release.mjs --platform=linux');
   assert.equal(packageJson.scripts?.['desktop:build'], 'npm run desktop:build:development');
   assert.equal(packageJson.scripts?.['desktop:install'], 'npm run desktop:install:development');
   assert.equal(packageJson.scripts?.['desktop:build-install'], 'npm run desktop:build-install:development');
@@ -48,6 +49,7 @@ export const verifyBuildAndPackagingSmoke = async () => {
   const desktopBuildInstallScript = await readProjectFile('scripts/desktop-build-install.ps1');
   const desktopInstalledLiveSafeScript = await readProjectFile('scripts/desktop-installed-live-safe.ps1');
   const releaseVersionScript = await readProjectFile('scripts/tests/release-version.mjs');
+  const releasePackageScript = await readProjectFile('scripts/package-release.mjs');
   const liveUiSendScript = await readProjectFile('scripts/tests/live-ui-send.mjs');
   const uiTestingSkill = await readProjectFile('.codex/skills/frontend-ui-interaction-testing/SKILL.md');
   const uiCaseRunner = await readProjectFile('.codex/skills/frontend-ui-interaction-testing/scripts/run-ui-cases.mjs');
@@ -64,6 +66,8 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(desktopBuildScript, /npm run ci/);
   assert.match(desktopBuildScript, /electron-builder --win \$WinTarget/);
   assert.match(desktopBuildScript, /\$WinTarget = if \(\$DirOnly\) \{ 'dir' \} else \{ 'nsis' \}/);
+  assert.match(desktopBuildScript, /\$MacTargets = if \(\$DirOnly\) \{ @\('dir'\) \} else \{ @\('dmg', 'zip'\) \}/);
+  assert.match(desktopBuildScript, /\$LinuxTargets = if \(\$DirOnly\) \{ @\('dir'\) \} else \{ @\('AppImage', 'deb'\) \}/);
   assert.match(desktopStartCurrentScript, /DefaultServerUrl = 'http:\/\/127\.0\.0\.1:8787'/);
   assert.match(desktopStartCurrentScript, /server-profiles\.json/);
   assert.match(desktopStartCurrentScript, /--user-data-dir=\$UserDataDir/);
@@ -97,15 +101,30 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(desktopBuildScript, /build-provenance\.json/);
   assert.match(desktopBuildScript, /appAsarSha256/);
   assert.match(desktopBuildScript, /buildGitCommit=/);
+  assert.match(desktopBuildScript, /release-signing-prerequisites\.mjs "--platform=\$TargetPlatform"/);
+  assert.match(desktopBuildScript, /--config\.win\.forceCodeSigning=true/);
+  assert.match(desktopBuildScript, /--config\.mac\.forceCodeSigning=true/);
+  assert.match(desktopBuildScript, /--config\.mac\.notarize=true/);
+  assert.match(desktopBuildScript, /Get-AuthenticodeSignature/);
+  assert.match(desktopBuildScript, /codesign --verify --deep --strict/);
+  assert.match(desktopBuildScript, /xcrun stapler validate/);
+  assert.match(desktopBuildScript, /signingVerified = \$SigningVerified/);
   assert.match(desktopInstalledLiveSafeScript, /FE-PRJ-04,FE-PRJ-05,FE-SET-09,FE-SET-10,FE-SES-12,FE-VIS-10/);
   assert.match(desktopInstalledLiveSafeScript, /Installed Desktop provenance does not match/);
   assert.match(desktopInstalledLiveSafeScript, /installedAppAsarSha256=/);
   assert.match(desktopInstalledLiveSafeScript, /installedSignatureStatus=/);
+  assert.match(desktopInstalledLiveSafeScript, /Release Desktop must have verified build provenance and a valid Authenticode signature/);
   assert.match(desktopInstalledLiveSafeScript, /installedLiveSafe=passed/);
   assert.match(releaseVersionScript, /version === '0\.0\.0'/);
   assert.match(releaseVersionScript, /GITHUB_REF_NAME/);
+  assert.match(releasePackageScript, /release-signing-prerequisites\.mjs/);
+  assert.match(releasePackageScript, /--config\.win\.forceCodeSigning=true/);
+  assert.match(releasePackageScript, /--config\.mac\.forceCodeSigning=true/);
+  assert.match(releasePackageScript, /--config\.mac\.notarize=true/);
+  assert.match(releasePackageScript, /native signing platform/);
   assert.equal(packageJson.build?.win?.icon, 'WaggleIcon.png');
   assert.equal(packageJson.build?.mac?.icon, 'WaggleIcon.png');
+  assert.equal('identity' in (packageJson.build?.mac ?? {}), false);
   assert.equal(packageJson.build?.linux?.icon, 'WaggleIcon.png');
   assert.match(liveUiSendScript, /tool-calls\/\$\{encodeURIComponent\(toolCallId\)\}/);
   assert.match(liveUiSendScript, /output\?view=preview/);
@@ -193,7 +212,14 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(ciWorkflow, /npm run ci/);
   assert.match(developmentWorkflow, /npm run package:development/);
   assert.match(developmentWorkflow, /upload-artifact@v4/);
-  assert.match(releaseWorkflow, /npm run package:release/);
+  assert.match(releaseWorkflow, /package:release:win/);
+  assert.match(releaseWorkflow, /package:release:mac/);
+  assert.match(releaseWorkflow, /release-signing-prerequisites\.mjs/);
+  assert.match(releaseWorkflow, /Get-AuthenticodeSignature/);
+  assert.match(releaseWorkflow, /codesign --verify --deep --strict/);
+  assert.match(releaseWorkflow, /xcrun stapler validate/);
+  assert.match(releaseWorkflow, /secrets\.WIN_CSC_LINK/);
+  assert.match(releaseWorkflow, /secrets\.MAC_CSC_LINK/);
   assert.match(releaseWorkflow, /npm run test:release-version/);
   assert.match(releaseWorkflow, /softprops\/action-gh-release@v2/);
   assert.match(cicdDocs, /Development artifacts/);
@@ -204,6 +230,9 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(cicdDocs, /desktop:build-install/);
   assert.match(cicdDocs, /same runtime configuration contract/);
   assert.match(cicdDocs, /build-install-implementation\.md/);
+  assert.match(cicdDocs, /forceCodeSigning/);
+  assert.match(cicdDocs, /WIN_CSC_LINK/);
+  assert.match(cicdDocs, /stapled notarization ticket/);
   assert.match(buildInstallDocs, /Build, Install, and Start/);
   assert.match(buildInstallDocs, /Fast development start/);
   assert.match(buildInstallDocs, /Published install start/);
@@ -219,4 +248,44 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(buildInstallDocs, /win-unpacked\//);
   assert.match(buildInstallDocs, /\.exe` is the installer boundary/);
   assert.match(buildInstallDocs, /Before publishing or validating installer behavior/);
+  assert.match(buildInstallDocs, /release-signing-prerequisites\.mjs/);
+
+  const signingScript = 'scripts/tests/release-signing-prerequisites.mjs';
+  const signingEnvironment = {
+    ...process.env,
+    WIN_CSC_LINK: '',
+    WIN_CSC_KEY_PASSWORD: '',
+    CSC_LINK: '',
+    CSC_KEY_PASSWORD: '',
+    APPLE_API_KEY: '',
+    APPLE_API_KEY_ID: '',
+    APPLE_API_ISSUER: '',
+    APPLE_ID: '',
+    APPLE_APP_SPECIFIC_PASSWORD: '',
+    APPLE_TEAM_ID: '',
+    APPLE_KEYCHAIN: '',
+    APPLE_KEYCHAIN_PROFILE: '',
+  };
+  const missingWindowsSigning = spawnSync(process.execPath, [signingScript, '--platform=win'], { encoding: 'utf8', env: signingEnvironment });
+  assert.equal(missingWindowsSigning.status, 1);
+  assert.match(missingWindowsSigning.stderr, /WIN_CSC_LINK, WIN_CSC_KEY_PASSWORD/);
+  const configuredWindowsSigning = spawnSync(process.execPath, [signingScript, '--platform=win'], {
+    encoding: 'utf8',
+    env: { ...signingEnvironment, WIN_CSC_LINK: 'test-certificate', WIN_CSC_KEY_PASSWORD: 'test-password' },
+  });
+  assert.equal(configuredWindowsSigning.status, 0);
+  assert.doesNotMatch(configuredWindowsSigning.stdout, /test-certificate|test-password/);
+  const configuredMacSigning = spawnSync(process.execPath, [signingScript, '--platform=mac'], {
+    encoding: 'utf8',
+    env: {
+      ...signingEnvironment,
+      CSC_LINK: 'test-certificate',
+      CSC_KEY_PASSWORD: 'test-password',
+      APPLE_ID: 'test-account',
+      APPLE_APP_SPECIFIC_PASSWORD: 'test-app-password',
+      APPLE_TEAM_ID: 'test-team',
+    },
+  });
+  assert.equal(configuredMacSigning.status, 0);
+  assert.doesNotMatch(configuredMacSigning.stdout, /test-certificate|test-password|test-account|test-team/);
 };

@@ -138,7 +138,7 @@ See [`cicd.md`](./cicd.md) for workflow triggers, artifact names, and release pu
 | `-SkipChecks` | false | Pass through to build script. |
 | `-NoLaunchCheck` | false | Do not launch after install. Development default avoids unsigned EXE launch checks. |
 
-On Windows, a host trust policy can block NSIS uninstaller generation even after the packaged application has been written. The development build-install command reports `installerBoundary=failed`, rebuilds `win-unpacked`, and validates that fallback explicitly. It never selects an older installer. Release builds remain fail-closed: an installer build or launch failure fails the command and cannot use the unpacked fallback.
+On Windows, a host trust policy can block NSIS uninstaller generation even after the packaged application has been written. The development build-install command reports `installerBoundary=failed`, rebuilds `win-unpacked`, and validates that fallback explicitly. It never selects an older installer. Release builds remain fail-closed: an installer build or launch failure fails the command and cannot use the unpacked fallback. Windows/macOS release builds also run `release-signing-prerequisites.mjs`, force code signing, and verify the signed/notarized product before writing successful provenance. Local Windows release builds therefore require `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`; macOS requires a Developer ID certificate plus complete Apple notarization credentials. Development builds do not require these secrets.
 
 ## 6. Recommended flows
 

@@ -17,10 +17,10 @@
     "package:development:win": "npm run build && electron-builder --win --dir --publish=never",
     "package:development:mac": "npm run build && electron-builder --mac --dir --publish=never",
     "package:development:linux": "npm run build && electron-builder --linux --dir --publish=never",
-    "package:release": "npm run build && electron-builder --publish=never",
-    "package:release:win": "npm run build && electron-builder --win nsis --publish=never",
-    "package:release:mac": "npm run build && electron-builder --mac dmg zip --publish=never",
-    "package:release:linux": "npm run build && electron-builder --linux AppImage deb --publish=never",
+    "package:release": "node scripts/package-release.mjs",
+    "package:release:win": "node scripts/package-release.mjs --platform=win",
+    "package:release:mac": "node scripts/package-release.mjs --platform=mac",
+    "package:release:linux": "node scripts/package-release.mjs --platform=linux",
     "desktop:build": "npm run desktop:build:development",
     "desktop:install": "npm run desktop:install:development",
     "desktop:build-install": "npm run desktop:build-install:development",
@@ -102,7 +102,6 @@
     "asar": true,
     "mac": {
       "icon": "WaggleIcon.png",
-      "identity": null,
       "target": [
         "dmg",
         "zip"

@@ -25,12 +25,16 @@ jobs:
           - name: windows-x64
             os: windows-latest
             arch: x64
+            node-platform: win
+            package-command: npm run package:release:win
             artifact-path: |
               release/*.exe
               release/*.blockmap
           - name: macos-arm64
             os: macos-latest
             arch: arm64
+            node-platform: mac
+            package-command: npm run package:release:mac
             artifact-path: |
               release/*.dmg
               release/*.zip
@@ -38,6 +42,8 @@ jobs:
           - name: linux-x64
             os: ubuntu-latest
             arch: x64
+            node-platform: linux
+            package-command: npm run package:release:linux
             artifact-path: |
               release/*.AppImage
               release/*.deb
@@ -65,10 +71,52 @@ jobs:
       - name: Verify release tag and package version
         run: npm run test:release-version
 
+      - name: Verify release signing prerequisites
+        run: node scripts/tests/release-signing-prerequisites.mjs --platform=${{ matrix.node-platform }}
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
       - name: Build release package
-        run: npm run package:release
+        run: ${{ matrix.package-command }}
         env:
           npm_config_arch: ${{ matrix.arch }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      - name: Verify Windows Authenticode signatures
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem release -Filter '*.exe' -File)
+          if ($files.Count -eq 0) { throw 'No Windows release executable was produced.' }
+          foreach ($file in $files) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($signature.Status -ne 'Valid') { throw "Invalid Authenticode signature for $($file.Name): $($signature.Status)." }
+          }
+
+      - name: Verify macOS signature and notarization ticket
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app_path="$(find release -type d -name '*.app' -print -quit)"
+          test -n "$app_path"
+          codesign --verify --deep --strict "$app_path"
+          spctl --assess --type execute --verbose=2 "$app_path"
+          dmg_found=false
+          while IFS= read -r dmg_path; do dmg_found=true; xcrun stapler validate "$dmg_path"; done < <(find release -maxdepth 1 -type f -name '*.dmg')
+          $dmg_found
 
       - name: Upload release package artifact
         uses: actions/upload-artifact@v4

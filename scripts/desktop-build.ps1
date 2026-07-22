@@ -53,6 +53,9 @@ $SourceClean = [string]::IsNullOrWhiteSpace($TrackedStatus)
 if ($Channel -eq 'release' -and -not $SourceClean) {
   throw 'Release packaging requires a clean tracked worktree so the installable artifact can be traced to one Git commit.'
 }
+if ($Channel -eq 'release' -and $TargetPlatform -in @('win', 'mac')) {
+  Invoke-RepoCommand node scripts/tests/release-signing-prerequisites.mjs "--platform=$TargetPlatform"
+}
 
 Write-Host "Building Waggle Desktop ($Channel) for $TargetPlatform..."
 Write-Host "Output: $OutputDir"
@@ -77,18 +80,55 @@ switch ($TargetPlatform) {
     $WindowsConfig = @()
     if ($Channel -eq 'development') {
       $WindowsConfig += '--config.nsis.shortcutName=Waggle Desktop Development'
+    } else {
+      $WindowsConfig += '--config.win.forceCodeSigning=true'
     }
     $WinTarget = if ($DirOnly) { 'dir' } else { 'nsis' }
     Invoke-RepoCommand npx electron-builder --win $WinTarget @CommonConfig @WindowsConfig
   }
   'mac' {
-    $MacTarget = if ($DirOnly) { 'dir' } else { 'dmg zip' }
-    Invoke-RepoCommand npx electron-builder --mac $MacTarget @CommonConfig
+    $MacConfig = @()
+    if ($Channel -eq 'release') {
+      $MacConfig += @('--config.mac.forceCodeSigning=true', '--config.mac.notarize=true')
+    }
+    $MacTargets = if ($DirOnly) { @('dir') } else { @('dmg', 'zip') }
+    Invoke-RepoCommand npx electron-builder --mac @MacTargets @CommonConfig @MacConfig
   }
   'linux' {
-    $LinuxTarget = if ($DirOnly) { 'dir' } else { 'AppImage deb' }
-    Invoke-RepoCommand npx electron-builder --linux $LinuxTarget @CommonConfig
+    $LinuxTargets = if ($DirOnly) { @('dir') } else { @('AppImage', 'deb') }
+    Invoke-RepoCommand npx electron-builder --linux @LinuxTargets @CommonConfig
   }
+}
+
+$SigningRequired = $Channel -eq 'release' -and $TargetPlatform -in @('win', 'mac')
+$SigningVerified = $false
+if ($SigningRequired -and $TargetPlatform -eq 'win') {
+  $SignedExecutables = @(
+    Get-ChildItem -LiteralPath (Join-Path $Root $OutputDir) -Filter 'waggle-desktop-*.exe' -File
+    Get-ChildItem -LiteralPath (Join-Path $Root $OutputDir) -Recurse -Filter 'Waggle Desktop.exe' -File
+  )
+  if ($SignedExecutables.Count -lt 2) { throw 'Release signing verification requires both the Windows installer and packaged application executable.' }
+  foreach ($Executable in $SignedExecutables) {
+    $Signature = Get-AuthenticodeSignature -LiteralPath $Executable.FullName
+    if ($Signature.Status -ne 'Valid') {
+      throw "Release signing verification failed for $($Executable.Name): $($Signature.Status)."
+    }
+  }
+  $SigningVerified = $true
+}
+if ($SigningRequired -and $TargetPlatform -eq 'mac') {
+  $AppBundle = Get-ChildItem -LiteralPath (Join-Path $Root $OutputDir) -Recurse -Filter '*.app' -Directory | Select-Object -First 1
+  if (-not $AppBundle) { throw 'Release signing verification found no macOS app bundle.' }
+  Invoke-RepoCommand codesign --verify --deep --strict $AppBundle.FullName
+  Invoke-RepoCommand spctl --assess --type execute --verbose=2 $AppBundle.FullName
+  if (-not $DirOnly) {
+    $DiskImages = Get-ChildItem -LiteralPath (Join-Path $Root $OutputDir) -Filter '*.dmg' -File
+    if ($DiskImages.Count -eq 0) { throw 'Release notarization verification found no DMG.' }
+    foreach ($DiskImage in $DiskImages) {
+      Invoke-RepoCommand xcrun stapler validate $DiskImage.FullName
+    }
+  }
+  $SigningVerified = $true
 }
 
 $PlatformDirectoryPattern = switch ($TargetPlatform) {
@@ -116,6 +156,8 @@ $Provenance = [ordered]@{
   version = [string]$Package.version
   gitCommit = $GitCommit
   sourceClean = $SourceClean
+  signingRequired = $SigningRequired
+  signingVerified = $SigningVerified
   appAsarPath = $AppAsarRelativePath
   appAsarSha256 = $AppAsarHash
   createdAt = [DateTime]::UtcNow.ToString('o')
@@ -125,6 +167,8 @@ $Provenance | ConvertTo-Json | Set-Content -LiteralPath $ProvenancePath -Encodin
 Write-Host "buildProvenance=$ProvenancePath"
 Write-Host "buildGitCommit=$GitCommit"
 Write-Host "buildSourceClean=$SourceClean"
+Write-Host "buildSigningRequired=$SigningRequired"
+Write-Host "buildSigningVerified=$SigningVerified"
 Write-Host "buildAppAsarSha256=$AppAsarHash"
 
 Write-Host "Desktop $Channel build complete. Artifacts are under: $OutputDir"

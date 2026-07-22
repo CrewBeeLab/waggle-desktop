@@ -90,7 +90,17 @@ The release workflow rejects placeholder versions and requires a tag such as `v0
 | macOS arm64 | `waggle-desktop-<version>-mac-arm64.dmg`, `.zip` | Open DMG and drag to Applications, or unzip and run `.app`. |
 | Linux x64 | `.AppImage`, `.deb` | Run AppImage after `chmod +x`, or install `.deb`. |
 
-Release packages are currently unsigned unless signing credentials are added later.
+Windows and macOS release packages are fail-closed on signing. The release workflow checks credential presence before packaging, enables electron-builder `forceCodeSigning`, and verifies the produced Authenticode signature or macOS Developer ID signature plus stapled notarization ticket before upload. Development artifacts remain intentionally unsigned and never satisfy this release boundary.
+
+Required GitHub Actions secrets:
+
+| Platform | Secrets |
+| --- | --- |
+| Windows | `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` |
+| macOS certificate | `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD` |
+| macOS notarization | `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` |
+
+Secret values are passed only to the packaging process. The preflight reports missing variable names, never values; provenance records only whether signing was required and verified. A missing or invalid credential, unsigned executable, failed Gatekeeper assessment, or missing notarization ticket stops the workflow before artifact upload or GitHub Release publication.
 
 ## Release publication
 
@@ -108,4 +118,4 @@ Release packages are currently unsigned unless signing credentials are added lat
 - Renderer remains on the Waggle SDK HTTP/SSE boundary.
 - Smoke tests guard session-first behavior, SDK contracts, Direct Mode, model credential handling, run streaming, and Electron renderer safety constraints.
 - Development quick start and published install flows use the same runtime configuration contract.
-- Signing can be added later without changing the artifact contract.
+- Windows/macOS release publication requires verified signing; unsigned development artifacts keep the same runtime contract but are not publishable releases.
