@@ -221,7 +221,7 @@ Waggle Desktop 应让用户始终能回答六个问题：
 目标：让 Agent 的工作以可消费产物结束，并降低表达复杂任务的摩擦。
 
 - 已建立 Artifact Center 的最小可投产合同：分页清单、权威来源、安全文本预览、主动内容仅下载、严格内容校验和流式原生保存。
-- 已串联来源 Run 与 Diff/Changes：每次跳转重读 Project、Run、Session 并校验引用归属；后续增加普通 Evidence、版本与导出，并按能力逐类增加文档、表格、图片和代码/patch 查看器。
+- 已串联来源 Run、普通 Governed Evidence 与 Diff/Changes：每次跳转重读 Project、Run、Session 并校验引用归属；后续增加版本与导出，并按能力逐类增加文档、表格、图片和代码/patch 查看器。
 - HTML/SVG 等主动内容在隔离合同完成前保持 `download_only`，不因 MIME 类型在 Renderer 内直接执行。
 - 对可交互内容使用隔离 origin、严格 CSP、无 Node 权限和显式外链规则。
 - 在核心持续任务体验稳定后增加 push-to-talk；转写可审阅、可取消、可重录。
@@ -331,7 +331,7 @@ FE-EVID-02 接收 Waggle `7324c07` 与 SDK 0.8.22：只有选中 Run 且 bootstr
 ### Phase 4：热扩展、富产物与跨设备
 
 - AgentPackage/Skill/Tool capability revision 和安全热重载。
-- Artifact Center 后续的版本/普通 Evidence 联动、导出、沙箱富预览，以及语音输入。
+- Artifact Center 后续的版本联动、导出、沙箱富预览，以及语音输入；普通 Governed Evidence 已由 FE-EVID-02 接入。
 - 设备注册、placement、跨设备确认与移动端控制面。
 
 退出条件：热重载不改变活跃 Run 的可复现性；富内容无法越过沙箱；跨设备动作有明确身份、授权、placement 和 evidence。

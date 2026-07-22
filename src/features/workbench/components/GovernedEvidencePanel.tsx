@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { GovernedEvidenceDetail, GovernedRunEvidenceResponse } from '@crewbeelab/waggle-sdk/contracts';
 import { CheckCircle2, CircleAlert, FileOutput, GitPullRequest, LoaderCircle } from 'lucide-react';
 import { useUIStore } from '@/app/state/ui-store';
@@ -35,8 +35,15 @@ export default function GovernedEvidencePanel({ runId, actorRef }: GovernedEvide
   const server = useWaggleRuntimeStore((state) => state.server);
   const setActiveSidebarTab = useUIStore((state) => state.setActiveSidebarTab);
   const [state, setState] = useState<EvidenceViewState>({ status: 'loading', details: [] });
+  const [loadingMore, setLoadingMore] = useState(false);
+  const loadingMoreRef = useRef(false);
 
   const load = async (cursor?: string) => {
+    if (cursor && loadingMoreRef.current) return;
+    if (cursor) {
+      loadingMoreRef.current = true;
+      setLoadingMore(true);
+    }
     try {
       const page = await client.sdk.runs.governedEvidence(runId, { actorRef, limit: 20, ...(cursor ? { cursor } : {}) });
       setState((current) => ({
@@ -47,6 +54,11 @@ export default function GovernedEvidencePanel({ runId, actorRef }: GovernedEvide
       }));
     } catch (error) {
       setState({ status: 'error', details: [], message: evidenceErrorMessage(error) });
+    } finally {
+      if (cursor) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
     }
   };
 
@@ -108,7 +120,7 @@ export default function GovernedEvidencePanel({ runId, actorRef }: GovernedEvide
           </li>
         ))}
       </ol>
-      {state.nextCursor && <button type="button" onClick={() => void load(state.nextCursor)} className="min-h-9 w-full rounded border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-xs font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary">Load more evidence</button>}
+      {state.nextCursor && <button type="button" disabled={loadingMore} aria-busy={loadingMore} onClick={() => void load(state.nextCursor)} className="min-h-9 w-full rounded border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-xs font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary disabled:cursor-wait disabled:opacity-60">{loadingMore ? 'Loading more evidence...' : 'Load more evidence'}</button>}
     </div>
   );
 }

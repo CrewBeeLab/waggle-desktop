@@ -2489,6 +2489,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       if (!text.includes('Succeeded') || !text.includes('Passed') || !text.includes('2 outputs') || !text.includes('1 change')) throw new Error('Governed Evidence summary is incomplete: ' + text);
       const more = Array.from(evidence.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Load more evidence');
       more?.click();
+      more?.click();
       await h.waitText('Governed changes available', 12000);
       return true;
     `);
