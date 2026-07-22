@@ -148,6 +148,29 @@ const authHeaders = (authToken: string, accept: string) => {
   return headers;
 };
 
+export const sseSilenceDeadlineMs = 5_000;
+
+export const readSseChunkWithDeadline = async (
+  reader: Pick<ReadableStreamDefaultReader<Uint8Array>, 'read' | 'cancel'>,
+  timeoutMs = sseSilenceDeadlineMs,
+) => {
+  const silenceError = new Error(`SSE produced no data for ${timeoutMs}ms; reconciling through ordered replay.`);
+  let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      reader.read(),
+      new Promise<never>((_, reject) => {
+        timer = globalThis.setTimeout(() => reject(silenceError), timeoutMs);
+      }),
+    ]);
+  } catch (error) {
+    if (error === silenceError) await reader.cancel(silenceError).catch(() => undefined);
+    throw error;
+  } finally {
+    if (timer !== undefined) globalThis.clearTimeout(timer);
+  }
+};
+
 async function* streamRunEventsFromSse(
   apiBaseUrl: string,
   authToken: string,
@@ -194,7 +217,7 @@ async function* streamRunEventsFromSse(
   };
 
   while (!signal?.aborted) {
-    const { done, value } = await reader.read();
+    const { done, value } = await readSseChunkWithDeadline(reader);
     if (done) break;
     for (const data of takeEvents(decoder.decode(value, { stream: true }))) {
       yield toClientRunEvent(JSON.parse(data));

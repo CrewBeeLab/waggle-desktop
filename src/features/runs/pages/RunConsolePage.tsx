@@ -20,7 +20,7 @@ import { confirmationId, deriveRunLoopSummary, hasAssistantMessageEvents } from 
 import { resolvedConfirmationDecisionsFromEvents, type TimelineToolCallRecord } from '@/features/runs/timeline-segments';
 import { sessionStatusDetail, sessionStatusDotClass, sessionStatusLabel } from '@/features/workbench/session-view-model';
 import { demoRunContext } from '@/shared/fixtures/demo-workspace';
-import { extractLatestRunId } from '@/shared/waggle/runtime-projections';
+import { extractLatestRunId, terminalSessionStatusFromRunStatus } from '@/shared/waggle/runtime-projections';
 import { liveUpdatePresentation } from '@/shared/waggle/live-update-view-model';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 import { focusWithPaintFallback } from '@/shared/lib/focus';
@@ -492,6 +492,34 @@ export function RunConsolePage() {
     }
 
     const controller = new AbortController();
+    let terminalReconciliationInFlight = false;
+    const reconcileTerminalRun = async () => {
+      if (controller.signal.aborted || terminalReconciliationInFlight || !sessionId) return;
+      terminalReconciliationInFlight = true;
+      try {
+        const response = await client.sdk.runs.get(runId);
+        if (controller.signal.aborted || activeSessionIdRef.current !== sessionId) return;
+        const record = response && typeof response === 'object' && !Array.isArray(response) ? response as Record<string, unknown> : undefined;
+        const terminalStatus = terminalSessionStatusFromRunStatus(record?.status);
+        if (!terminalStatus) return;
+        updateSessionRunState(sessionId, {
+          runId,
+          status: terminalStatus,
+          pendingActions: 0,
+          updatedAt: typeof record?.updatedAt === 'string' ? record.updatedAt : undefined,
+        });
+        await loadSessionMessages(sessionId);
+        controller.abort();
+      } catch {
+        // The ordered event transport owns visible reconnect errors. This
+        // low-frequency authority check must not create a second error surface.
+      } finally {
+        terminalReconciliationInFlight = false;
+      }
+    };
+    const terminalReconciliationTimer = window.setInterval(() => {
+      void reconcileTerminalRun();
+    }, 5_000);
     setLiveRunState(null);
     setLiveTimelineEvents([]);
     liveRunEventBufferRef.current.clear();
@@ -554,11 +582,14 @@ export function RunConsolePage() {
         if (!controller.signal.aborted) {
           setLiveRunError(describeLiveRunError(error));
         }
+      } finally {
+        window.clearInterval(terminalReconciliationTimer);
       }
     })();
 
     return () => {
       controller.abort();
+      window.clearInterval(terminalReconciliationTimer);
       clearCurrentRunTransport();
       if (liveRunStateFrameRef.current !== null) {
         window.cancelAnimationFrame(liveRunStateFrameRef.current);
@@ -581,7 +612,7 @@ export function RunConsolePage() {
         pendingActionsTimerRef.current = null;
       }
     };
-  }, [client, isOffline, projectId, refreshPendingActions, refreshProjectChanges, runId, sessionId, setRunEventCursor, setRunTransport]);
+  }, [client, isOffline, projectId, refreshPendingActions, refreshProjectChanges, runId, sessionId, setRunEventCursor, setRunTransport, updateSessionRunState]);
 
   useEffect(() => {
     if (!runId || isOffline) return;

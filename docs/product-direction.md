@@ -262,6 +262,10 @@ Waggle Desktop 应让用户始终能回答六个问题：
 
 FE-SES-20 已补齐每 Session 未发送草稿：Desktop Main 使用 OS `safeStorage` 加密正文，以 Control Plane authority / Project / Session 的 SHA-256 哈希作为作用域键并限制为最近 100 条；Renderer storage 与磁盘均不出现明文。两个 Session 的不同草稿已经过往返切换和完整 Renderer 重载恢复，安全存储不可用时 Composer 会明确告知。SDK 同步升级到 0.8.18，Bootstrap 的 Attention/Active Task capability 直接使用正式类型，不再依赖本地 map 窄化。
 
+最新默认模型 dogfood（2026-07-22）再次证明真实门禁必须高于静态配置成功：Desktop 能用语义 Project 入口创建新 Session、立即显示受治理启动反馈并进入持久 Run，但当前部署的默认 Coding Plan `zai/glm-5.2` 在 `run.started` 后以公开 `model_adapter_failed` 终止且没有增量输出。Desktop 保留真实失败与 Diagnostics，不把 Catalog active 或历史成功证据当作当前可用；WCP-MODEL-LIVE-006 已要求服务端复验适配器、Connection 权益和创建应答延迟。只有“增量 UI、成功持久消息、UI 归档”完整重跑通过后，才恢复默认模型可投产结论。
+
+该 dogfood 同时暴露并修复了“连接表面健康但终态丢失”的客户端假活跃：前台 SSE 五秒无数据会让位给有序 replay；当前 active Run 另以五秒低频精确读取公共 Run 权威终态，发现 terminal 后更新 Session、加载持久消息并停止 reader。真实失败复验已从长期 `Working / Preparing context` 收敛为侧栏/头部 `Failed`、持久失败消息和 backup-updates 提示；整个对账不发送 execute、cancel、ack 或自动重试。
+
 FE-SES-21 已让 Session 列表直接消费现有有界 Attention/审批状态：待处理 Session 从时间历史提升到 `Needs attention`，用 Review/New result 区分原因，顶栏 Session switcher 使用同一投影排序。打开 Session 时同步落已读墓碑，路由 effect 仅作为通知激活等入口的兜底；生产 Electron 门禁证明后台完成实时迁组、精准路由、单项已读、Renderer 重载不复活及普通模式无内部 ID。该能力不新增服务端状态，也不冒充跨设备 read acknowledgement；跨设备一致性仍需独立 Control Plane 合同。
 
 FE-CAP-01 已把 Workbench 刷新从局部文件重读提升为明确的 Project 数据与当前运行能力刷新：Session、Files/Changes、AgentPackages、Model Catalog/Connections 使用一个合并的 busy/error/recovery 流程，重复点击只产生一次逻辑操作。暂时性 Session 或 AgentPackage 错误保留最后可用状态，真实 `503` 与 Diagnostics 可见；服务端未携带 `latestRunSummary` 时不会把更新的事件流审批/终态降级成 `Ready`。Outputs 的首次加载与紧邻刷新共享同一个在途请求，避免将 SDK 有界重试放大。该交付只提供安全的手动刷新，不把当前合同描述成 OpenCode 式 Skill/Tool/AgentPackage 版本化热重载；后者仍属于 Phase 4 的服务端 capability revision/event 工作。

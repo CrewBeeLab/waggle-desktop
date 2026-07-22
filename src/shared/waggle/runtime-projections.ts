@@ -28,6 +28,16 @@ export const createDesktopSessionId = () => `desktop_session_${Date.now().toStri
 
 export const isRunnableAgentPackage = (agentPackage: RuntimeAgentPackage | undefined) => Boolean(agentPackage?.canStartRuns);
 
+export const terminalSessionStatusFromRunStatus = (status: unknown): RuntimeSession['status'] | undefined => {
+  if (typeof status !== 'string') return undefined;
+  const normalized = status.trim().toLowerCase();
+  if (normalized === 'succeeded' || normalized === 'completed') return 'done';
+  if (normalized === 'failed') return 'failed';
+  if (normalized === 'cancelled' || normalized === 'canceled') return 'cancelled';
+  if (normalized === 'expired' || normalized === 'timeout' || normalized === 'timed_out') return 'expired';
+  return undefined;
+};
+
 export const resolveAgentPackageIdForSession = (agentPackages: RuntimeAgentPackage[], explicitAgentPackageId?: string) => {
   if (explicitAgentPackageId) return explicitAgentPackageId;
   const runnablePackages = agentPackages.filter(isRunnableAgentPackage);

@@ -89,6 +89,11 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(liveUiSendScript, /assertDebugPortAvailable/);
   assert.match(liveUiSendScript, /already serving another Chromium target/);
   assert.match(liveUiSendScript, /button\[title=\"Connection & Runtime\"\], button\[title=\"Connection & Runtime diagnostics\"\]/);
+  assert.match(liveUiSendScript, /button\[aria-label\^=\"Open project \"\]/);
+  assert.doesNotMatch(liveUiSendScript, /Honeydo Agent Project|Package Docs/);
+  assert.match(liveUiSendScript, /waitRunSubmission/);
+  assert.match(liveUiSendScript, /Run submission did not navigate or expose the user message/);
+  assert.match(liveUiSendScript, /Run reached \$\{observedTerminalRunStatus\} before realtime completion/);
   assert.match(liveUiSendScript, /WAGGLE_DESKTOP_LIVE_VERIFY_SESSION_RENAME/);
   assert.match(liveUiSendScript, /sessionRenameVerified/);
   assert.match(liveUiSendScript, /WAGGLE_DESKTOP_LIVE_VERIFY_SESSION_ARCHIVE/);

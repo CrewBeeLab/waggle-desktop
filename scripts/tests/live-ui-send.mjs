@@ -237,6 +237,19 @@ const pageHelpers = String.raw`
     }
     throw new Error('Selector not found: ' + selector + '\nVisible text:\n' + textOf().slice(0, 2000));
   };
+  const waitRunSubmission = async (expectedTask, timeout = 60000) => {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+      const text = textOf();
+      if (location.hash.includes('/session/') && location.hash.includes('runId=')) return true;
+      if (text.includes(expectedTask)) return true;
+      if (text.includes('Run setup failed') || text.includes('Task failed') || text.includes('500 Internal Server Error')) {
+        throw new Error('Run submission failed before navigation. Visible text:\n' + text.slice(0, 2000));
+      }
+      await sleep(250);
+    }
+    throw new Error('Run submission did not navigate or expose the user message within ' + timeout + 'ms. Visible text:\n' + textOf().slice(0, 2000));
+  };
   const waitAppReady = async (timeout = 30000) => {
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
@@ -375,17 +388,21 @@ const pageHelpers = String.raw`
     if (isWorkbenchReady()) return true;
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
-      const item = Array.from(document.querySelectorAll('button,a')).find((element) => visible(element) && ((element.innerText || '').includes('Honeydo Agent Project') || (element.innerText || '').includes('Package Docs')));
+      if (isWorkbenchReady()) return true;
+      const item = Array.from(document.querySelectorAll('button[aria-label^="Open project "]')).find(visible);
       if (item) {
         item.click();
         await sleep(500);
         if (isWorkbenchReady()) return true;
       }
+      if (textOf().includes('No projects yet')) {
+        throw new Error('Workbench cannot open because this Control Plane has no active Project. Create a managed workspace or set WAGGLE_DESKTOP_LIVE_PROJECT_ID.');
+      }
       await sleep(250);
     }
-    throw new Error('Workbench did not open. Visible text:\n' + textOf().slice(0, 2000));
+    throw new Error('Workbench did not open from the first visible semantic Project action. Visible text:\n' + textOf().slice(0, 2000));
   };
-  return { textOf, waitText, waitTextNormalized, waitSelector, waitAppReady, waitNotConnecting, waitWorkbenchReady, setTextarea, setFirstTextInput, clickText, clickSend, selectAgent, selectReasoningEffort, openProjectIfNeeded, sleep };
+  return { textOf, waitText, waitTextNormalized, waitSelector, waitRunSubmission, waitAppReady, waitNotConnecting, waitWorkbenchReady, setTextarea, setFirstTextInput, clickText, clickSend, selectAgent, selectReasoningEffort, openProjectIfNeeded, sleep };
 })()
 `;
 
@@ -473,7 +490,7 @@ async function main() {
       console.log('[live-ui] expected local filesystem boundary guidance passed', JSON.stringify({ projectId: resolvedProjectId, submissionFeedback }));
       return;
     }
-    await call(`await h.waitText(${JSON.stringify(task.slice(0, 60))}, 15000); await h.sleep(${requireRealtimeUi ? 100 : 2500}); const text = h.textOf(); if (text.includes('500 Internal Server Error')) throw new Error('UI still shows 500: ' + text.slice(0, 1500)); if (text.includes('Run setup failed')) throw new Error('UI still shows run setup failure: ' + text.slice(0, 1500)); return text.slice(0, 2000);`);
+    await call(`await h.waitRunSubmission(${JSON.stringify(task.slice(0, 60))}, 60000); await h.sleep(${requireRealtimeUi ? 100 : 2500}); const text = h.textOf(); if (text.includes('500 Internal Server Error')) throw new Error('UI still shows 500: ' + text.slice(0, 1500)); if (text.includes('Run setup failed')) throw new Error('UI still shows run setup failure: ' + text.slice(0, 1500)); return text.slice(0, 2000);`);
     const routeHash = await call(`const deadline = Date.now() + 30000; while (Date.now() < deadline) { if (location.hash.includes('/session/') && location.hash.includes('runId=')) return location.hash; await h.sleep(200); } throw new Error('Run route did not expose sessionId/runId: ' + location.hash);`);
     const routeMatch = String(routeHash).match(/#\/workbench\/([^/]+)\/session\/([^?]+)\?[^#]*runId=([^&]+)/);
     const routeProjectId = routeMatch ? decodeURIComponent(routeMatch[1]) : resolvedProjectId;
@@ -488,6 +505,8 @@ async function main() {
       if (!routeSessionId || !routeRunId) throw new Error(`Realtime UI assertion requires a Session/Run route: ${routeHash}`);
       const distinctSnapshots = new Set();
       const realtimeDeadline = Date.now() + 60_000;
+      let observedTerminalRunStatus;
+      let nextRunStatusCheckAt = 0;
       while (Date.now() < realtimeDeadline && distinctSnapshots.size < 2) {
         const snapshot = await call(`
           const messages = Array.from(document.querySelectorAll('[data-message-role="assistant"]'));
@@ -500,9 +519,42 @@ async function main() {
           if (!durableAssistant) distinctSnapshots.add(snapshot);
           else break;
         }
+        if (Date.now() >= nextRunStatusCheckAt) {
+          const runResponse = await fetch(`${baseUrl}/waggle/v1/runs/${routeRunId}`);
+          if (runResponse.ok) {
+            const runRecord = await runResponse.json();
+            if (['failed', 'cancelled', 'expired'].includes(runRecord.status)) {
+              observedTerminalRunStatus = runRecord.status;
+              break;
+            }
+          }
+          nextRunStatusCheckAt = Date.now() + 500;
+        }
         await sleep(120);
       }
       realtimeSnapshots = distinctSnapshots.size;
+      if (!observedTerminalRunStatus) {
+        const terminalResponse = await fetch(`${baseUrl}/waggle/v1/runs/${routeRunId}`);
+        if (terminalResponse.ok) {
+          const terminalRecord = await terminalResponse.json();
+          if (['failed', 'cancelled', 'expired'].includes(terminalRecord.status)) {
+            observedTerminalRunStatus = terminalRecord.status;
+          }
+        }
+      }
+      if (observedTerminalRunStatus) {
+        const visibleFailure = await call(`
+          const deadline = Date.now() + 15000;
+          let text = h.textOf();
+          while (Date.now() < deadline) {
+            text = h.textOf();
+            if (text.includes('Run failed') || text.includes('Task failed') || text.includes('Model runtime adapter failed') || text.includes('Permission denied')) break;
+            await h.sleep(250);
+          }
+          return text.slice(0, 2000);
+        `);
+        throw new Error(`Run reached ${observedTerminalRunStatus} before realtime completion. Visible UI:\n${visibleFailure}`);
+      }
       if (realtimeSnapshots < 2) throw new Error(`Desktop did not expose incremental assistant UI before durable completion for run ${routeRunId}; snapshots=${realtimeSnapshots}`);
     }
     if (requireToolProgressUi) {

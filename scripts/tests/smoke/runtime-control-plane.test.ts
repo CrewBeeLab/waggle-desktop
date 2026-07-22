@@ -5,8 +5,8 @@ import { evaluateConfirmationReview } from '../../../src/features/runs/confirmat
 import { createComposerRunOptions, createRunModelRequest, resolveComposerModel } from '../../../src/features/runs/composer-run-request.ts';
 import { isModelProviderInScope, mergeModelProviderSources, type ModelProviderViewModel } from '../../../src/features/models/model-provider-catalog.ts';
 import { validateModelConnectionBaseURL } from '../../../src/features/models/components/ServerModelConnectionDialog.tsx';
-import { createRuntimeClient, runEventReconnectDelayMs, waitForAbortableDelay } from '../../../src/shared/waggle/runtime-connection.ts';
-import { collectDiffReferences, collectPathCandidates, extractLatestRunStatus, extractLatestRunUpdatedAt, extractPackageList, mapConfirmation, mapConfirmationToChange, mapProject, mapRunDiffFile, mapSession, mergeSessionRunState, resolveAgentPackageIdForSession, titleFromFirstUserMessage } from '../../../src/shared/waggle/runtime-projections.ts';
+import { createRuntimeClient, readSseChunkWithDeadline, runEventReconnectDelayMs, sseSilenceDeadlineMs, waitForAbortableDelay } from '../../../src/shared/waggle/runtime-connection.ts';
+import { collectDiffReferences, collectPathCandidates, extractLatestRunStatus, extractLatestRunUpdatedAt, extractPackageList, mapConfirmation, mapConfirmationToChange, mapProject, mapRunDiffFile, mapSession, mergeSessionRunState, resolveAgentPackageIdForSession, terminalSessionStatusFromRunStatus, titleFromFirstUserMessage } from '../../../src/shared/waggle/runtime-projections.ts';
 import { readProjectFile } from '../helpers/project.ts';
 
 export const verifyRuntimeControlPlaneSmoke = async () => {
@@ -20,6 +20,23 @@ export const verifyRuntimeControlPlaneSmoke = async () => {
   const alreadyAborted = new AbortController();
   alreadyAborted.abort();
   assert.equal(await waitForAbortableDelay(60_000, alreadyAborted.signal), false, 'an aborted retry delay must resolve immediately');
+  assert.equal(terminalSessionStatusFromRunStatus('succeeded'), 'done');
+  assert.equal(terminalSessionStatusFromRunStatus('failed'), 'failed');
+  assert.equal(terminalSessionStatusFromRunStatus('worker_scheduled'), undefined, 'non-terminal authority checks must not stop a live event stream');
+  assert.equal(sseSilenceDeadlineMs, 5_000, 'a foreground SSE must periodically yield data or reconcile through replay');
+  let silentStreamCancelled = 0;
+  const silentReader = new ReadableStream<Uint8Array>({
+    cancel: () => { silentStreamCancelled += 1; },
+  }).getReader();
+  await assert.rejects(readSseChunkWithDeadline(silentReader, 20), /reconciling through ordered replay/);
+  assert.equal(silentStreamCancelled, 1, 'a silent SSE reader must be cancelled before polling takes ownership');
+  const liveReader = new ReadableStream<Uint8Array>({
+    start: (controller) => {
+      controller.enqueue(new TextEncoder().encode('data: live\n\n'));
+      controller.close();
+    },
+  }).getReader();
+  assert.equal((await readSseChunkWithDeadline(liveReader, 100)).done, false, 'live SSE data must not wait for the reconciliation deadline');
 
   const originalFetch = globalThis.fetch;
   const originalDebug = console.debug;

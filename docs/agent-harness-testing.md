@@ -125,7 +125,26 @@ This mode samples semantic `[data-message-role="assistant"]` Thinking and answer
 blocks every 120 ms and fails unless it observes at least two distinct non-empty snapshots before the
 Session history contains the final assistant message. It catches buffering in
 the renderer even when the Network panel shows continuously arriving SSE
-events.
+events. Use a task that produces enough text or tool progress to yield multiple
+snapshots; a one-token answer cannot prove incremental rendering. If the Run
+reaches `failed`, `cancelled`, or `expired`, the gate reports that real terminal
+state and the visible Desktop error before evaluating the snapshot count.
+
+The live adapter opens the first visible semantic `Open project …` action when
+no Project ID is supplied; it never depends on fixture display names. After a
+send it accepts immediate `Starting` feedback, then allows up to 60 seconds for
+the Control Plane to acknowledge Run creation and advance the Session/Run
+route. A visible setup/task/500 failure ends the gate immediately rather than
+being mislabeled as a navigation timeout.
+
+While a foreground Run is active, Desktop also performs a five-second,
+read-only terminal reconciliation against the exact public Run. This is a
+safety net for an SSE connection that remains open but misses its terminal
+event: a terminal authority response updates the Session, reloads durable
+messages, and stops the live reader without executing, cancelling, or retrying
+the Run. An SSE that yields no data for five seconds is cancelled and continued
+through ordered replay, so a nominally open socket cannot keep the UI falsely
+active forever.
 
 The same run records both `submitToVisibleFeedbackMs` and
 `clickToVisibleFeedbackMs`. The latter is measured in one renderer execution
