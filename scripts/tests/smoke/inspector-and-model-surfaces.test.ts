@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readProjectFile } from '../helpers/project.ts';
 import { createBoundedJsonPreview } from '../../../src/app/layout/bounded-json-preview.ts';
-import { countEvidenceItems } from '../../../src/app/layout/inspector-view-model.ts';
+import { countEvidenceItems, projectProductActivity } from '../../../src/app/layout/inspector-view-model.ts';
 
 export const verifyInspectorAndModelSurfacesSmoke = async () => {
   const inspector = await readProjectFile('src/app/layout/ContextualInspector.tsx');
@@ -13,6 +13,16 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(inspector, /Provider Surface/);
   assert.match(inspector, /Permissions & Scope/);
   assert.match(inspector, /Activity Log/);
+  assert.match(inspector, /label: 'Activity'/);
+  assert.match(inspector, /data-product-task-activity/);
+  assert.match(inspector, /includeDeveloperEvents: false, includeUnknown: false/);
+  assert.match(inspector, /event\.visibility !== 'product'/);
+  assert.match(inspector, /Task activity unavailable/);
+  assert.match(inspector, /Retry activity/);
+  assert.match(inspector, /aria-label="Refresh task activity"/);
+  assert.match(inspector, /setProductActivityRefreshRevision\(\(current\) => current \+ 1\)/);
+  assert.match(inspector, /Task activity timeline/);
+  assert.match(inspector, /Message fragments and technical events stay out of this view/);
   assert.match(inspector, /Audit Bundle/);
   assert.match(inspector, /Raw/);
   assert.match(inspector, /Developer audit/);
@@ -54,6 +64,7 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(inspectorViewModel, /countEvidenceItems/);
   assert.match(inspectorViewModel, /settledValue/);
   assert.match(inspectorViewModel, /summarizeRunEvent/);
+  assert.match(inspectorViewModel, /projectProductActivity/);
   assert.doesNotMatch(inspector, /const countEvidenceItems/);
   assert.doesNotMatch(inspector, /const settledValue/);
   assert.match(inspector, /needsEvidence/);
@@ -76,6 +87,17 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   const cyclicEvidence: Record<string, unknown> = { contexts: [{ id: 'context_1' }] };
   cyclicEvidence.self = cyclicEvidence;
   assert.equal(countEvidenceItems(cyclicEvidence, ['contexts']), 1);
+  const productActivity = projectProductActivity([
+    { kind: 'run_event', id: 'internal-start', runId: 'internal-run', sequence: 1, type: 'run.started', timestamp: '2026-07-22T01:02:03.000Z', payload: { secret: 'must-not-render' }, raw: {} },
+    { kind: 'run_event', id: 'internal-delta', runId: 'internal-run', sequence: 2, type: 'message.delta', timestamp: '2026-07-22T01:02:04.000Z', payload: { text: 'private response fragment' }, raw: {} },
+    { kind: 'run_event', id: 'internal-unknown', runId: 'internal-run', sequence: 3, type: 'provider.internal.debug', timestamp: '2026-07-22T01:02:05.000Z', payload: { credential: 'never' }, raw: {} },
+    { kind: 'run_event', id: 'internal-success', runId: 'internal-run', sequence: 4, type: 'run.succeeded', timestamp: '2026-07-22T01:02:06.000Z', payload: {}, raw: {} },
+  ] as Parameters<typeof projectProductActivity>[0]);
+  assert.deepEqual(productActivity.map(({ label, tone }) => ({ label, tone })), [
+    { label: 'Task started', tone: 'working' },
+    { label: 'Task completed', tone: 'success' },
+  ]);
+  assert.doesNotMatch(JSON.stringify(productActivity), /internal-|secret|private response|credential|provider\.internal/);
 
   const utilityDrawers = await readProjectFile('src/app/layout/UtilityDrawers.tsx');
   const taskActivityDrawer = await readProjectFile('src/app/layout/TaskActivityDrawer.tsx');

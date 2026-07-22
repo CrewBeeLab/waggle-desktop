@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ComponentType } from 'react';
 import type { RunEvidenceBundle } from '@crewbeelab/waggle-sdk/interactive';
 import type { JsonObject, ProjectFileContentResponse, RunModelSurface, RunPermissionBoundaryView, RunProviderSurface } from '@crewbeelab/waggle-sdk/contracts';
-import { Activity, Braces, Check, Copy, Download, FileCode2, GitPullRequest, ShieldQuestion, X } from 'lucide-react';
+import { Activity, AlertTriangle, Braces, Check, CheckCircle2, Circle, Clock3, Copy, Download, FileCode2, GitPullRequest, LoaderCircle, RefreshCw, ShieldQuestion, X } from 'lucide-react';
 import { createBoundedJsonPreview } from '@/app/layout/bounded-json-preview';
-import { countEvidenceItems, settledValue, summarizeRunEvent } from '@/app/layout/inspector-view-model';
+import { countEvidenceItems, projectProductActivity, settledValue, summarizeRunEvent } from '@/app/layout/inspector-view-model';
 import { useUIStore, type InspectorTab } from '@/app/state/ui-store';
 import { evaluateConfirmationReview } from '@/features/runs/confirmation-review';
 import { compactWorkbenchQuery, useMediaQuery } from '@/shared/hooks/use-media-query';
@@ -22,6 +22,7 @@ interface InspectorTabDefinition {
 
 const baseTabs: InspectorTabDefinition[] = [
   { id: 'details', label: 'Details', icon: FileCode2 },
+  { id: 'activity', label: 'Activity', icon: Activity },
   { id: 'approval', label: 'Approval', icon: ShieldQuestion },
   { id: 'changes', label: 'Changes', icon: GitPullRequest },
 ];
@@ -33,6 +34,27 @@ const developerTabs: InspectorTabDefinition[] = [
   { id: 'developer.auditBundle', label: 'Audit Bundle', icon: Download, developerOnly: true },
   { id: 'developer.raw', label: 'Raw', icon: Braces, developerOnly: true },
 ];
+
+const productActivityToneClass = {
+  neutral: 'text-wg-text-muted',
+  working: 'text-wg-honey',
+  success: 'text-wg-success',
+  warning: 'text-wg-honey',
+  danger: 'text-wg-danger',
+} as const;
+
+function ProductActivityMarker({ tone }: { tone: keyof typeof productActivityToneClass }) {
+  if (tone === 'working') return <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />;
+  if (tone === 'success') return <CheckCircle2 size={14} aria-hidden="true" />;
+  if (tone === 'warning' || tone === 'danger') return <AlertTriangle size={14} aria-hidden="true" />;
+  return <Circle size={12} aria-hidden="true" />;
+}
+
+const formatProductActivityTime = (timestamp: string) => {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(date);
+};
 
 export function ContextualInspector() {
   const compactWorkbench = useMediaQuery(compactWorkbenchQuery);
@@ -76,6 +98,11 @@ export function ContextualInspector() {
   const [activityError, setActivityError] = useState<string | null>(null);
   const [activityLoading, setActivityLoading] = useState(false);
   const [activityLimit, setActivityLimit] = useState(100);
+  const [productActivityEvents, setProductActivityEvents] = useState<RunEvidenceBundle['events']>([]);
+  const [productActivityError, setProductActivityError] = useState<string | null>(null);
+  const [productActivityLoading, setProductActivityLoading] = useState(false);
+  const [productActivityLimit, setProductActivityLimit] = useState(100);
+  const [productActivityRefreshRevision, setProductActivityRefreshRevision] = useState(0);
   const [pathCopyStatus, setPathCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [identifiersCopied, setIdentifiersCopied] = useState(false);
   const [fileContent, setFileContent] = useState<ProjectFileContentResponse | null>(null);
@@ -152,6 +179,7 @@ export function ContextualInspector() {
   const activeBoundary = runPermissionBoundary ?? evidence?.boundary ?? null;
   const canExportAuditBundle = Boolean(selectedRunId && (evidence || activityEvents.length > 0 || providerSurface || runModelSurface || runTrace || runAudit || activeBoundary));
   const needsEvidence = developerMode && ['developer.auditBundle', 'developer.raw'].includes(activeTab);
+  const needsProductActivity = activeTab === 'activity';
   const needsActivityEvents = developerMode && ['developer.activityLog', 'developer.auditBundle', 'developer.raw'].includes(activeTab);
   const needsBoundary = developerMode && ['developer.boundary', 'developer.auditBundle', 'developer.raw'].includes(activeTab);
   const needsTraceAndAudit = developerMode && ['developer.auditBundle', 'developer.raw'].includes(activeTab);
@@ -255,6 +283,9 @@ export function ContextualInspector() {
     setActivityEvents([]);
     setActivityError(null);
     setActivityLoading(false);
+    setProductActivityEvents([]);
+    setProductActivityError(null);
+    setProductActivityLoading(false);
     setProviderSurface(null);
     setProviderSurfaceError(null);
     setProviderSurfaceExplain(null);
@@ -264,7 +295,31 @@ export function ContextualInspector() {
     setRunModelSurfaceExplain(null);
     setRunModelSurfaceExplainError(null);
     setActivityLimit(100);
+    setProductActivityLimit(100);
+    setProductActivityRefreshRevision(0);
   }, [selectedRunId]);
+
+  useEffect(() => {
+    if (!selectedRunId || server.mode !== 'live' || server.status !== 'connected' || !needsProductActivity || productActivityEvents.length > 0 || productActivityError || productActivityLoading) return;
+    let cancelled = false;
+    setProductActivityLoading(true);
+    void (async () => {
+      const nextEvents: RunEvidenceBundle['events'][number][] = [];
+      try {
+        for await (const event of client.sdk.runs.events(selectedRunId, { fromSequence: 0, limit: 2_000, includeDeveloperEvents: false, includeUnknown: false })) {
+          if (!('runId' in event) || event.visibility !== 'product') continue;
+          nextEvents.push({ kind: 'run_event', id: '', runId: '', sequence: event.sequence, type: event.type, timestamp: event.timestamp, payload: {}, raw: {} });
+          if (nextEvents.length >= 2_000) break;
+        }
+        if (!cancelled) setProductActivityEvents(nextEvents);
+      } catch (error) {
+        if (!cancelled) setProductActivityError(error instanceof Error ? error.message : 'Unable to load task activity.');
+      } finally {
+        if (!cancelled) setProductActivityLoading(false);
+      }
+    })();
+    return () => { cancelled = true; setProductActivityLoading(false); };
+  }, [client, needsProductActivity, productActivityError, productActivityEvents.length, productActivityRefreshRevision, selectedRunId, server.mode, server.status]);
 
   useEffect(() => {
     if (!selectedRunId || server.mode !== 'live' || server.status !== 'connected' || !needsEvidence || evidence || evidenceError || evidenceLoading) return;
@@ -418,6 +473,12 @@ export function ContextualInspector() {
     () => activityEvents.slice(activityStart),
     [activityEvents, activityStart],
   );
+  const productActivityItems = useMemo(() => projectProductActivity(productActivityEvents), [productActivityEvents]);
+  const productActivityStart = Math.max(0, productActivityItems.length - productActivityLimit);
+  const visibleProductActivityItems = useMemo(
+    () => productActivityItems.slice(productActivityStart),
+    [productActivityItems, productActivityStart],
+  );
   const developerDataLoading = evidenceLoading || activityLoading || runPermissionBoundaryLoading || runTraceLoading || runAuditLoading;
   const rawPreview = useMemo(() => {
     if (!developerMode || activeTab !== 'developer.raw') return undefined;
@@ -529,7 +590,7 @@ export function ContextualInspector() {
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
               className={cn(
-                'flex h-[42px] items-center gap-2 whitespace-nowrap px-3 transition-colors hover:text-wg-text-primary border-b-2',
+                'flex h-[42px] items-center gap-1.5 whitespace-nowrap px-2 transition-colors hover:text-wg-text-primary border-b-2',
                 activeTab === tab.id ? 'border-wg-honey text-wg-text-primary' : 'border-transparent',
                 tab.developerOnly && 'font-mono text-[11px]',
               )}
@@ -632,6 +693,57 @@ export function ContextualInspector() {
                 </div>}
               </div>
             )}
+          </div>
+        )}
+
+        {activeTab === 'activity' && (
+          <div className="space-y-3 text-sm" data-product-task-activity>
+            <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-sm font-medium text-wg-text-primary"><Activity size={15} className="text-wg-honey" /> Task history</div>
+                {selectedRunId && server.mode === 'live' && (
+                  <button type="button" aria-label="Refresh task activity" disabled={productActivityLoading} onClick={() => { setProductActivityEvents([]); setProductActivityError(null); setProductActivityRefreshRevision((current) => current + 1); }} className="flex min-h-8 items-center gap-1.5 rounded border border-wg-border-subtle px-2.5 py-1.5 text-xs font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-wait disabled:opacity-60">
+                    <RefreshCw size={12} className={productActivityLoading ? 'animate-spin' : undefined} aria-hidden="true" /> Refresh
+                  </button>
+                )}
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-wg-text-muted">A plain-language record of meaningful task milestones. Message fragments and technical events stay out of this view.</p>
+            </div>
+            {!selectedRunId && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-xs leading-relaxed text-wg-text-muted">Select a task to review its activity.</div>}
+            {selectedRunId && server.mode !== 'live' && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-xs leading-relaxed text-wg-text-muted">Task activity is available for live Control Plane runs.</div>}
+            {productActivityLoading && <div role="status" className="flex items-center gap-2 rounded border border-wg-border-subtle bg-wg-bg-surface p-3 text-xs text-wg-text-muted"><LoaderCircle size={13} className="animate-spin" /> Loading task activity...</div>}
+            {productActivityError && (
+              <div role="alert" className="rounded border border-wg-danger/30 bg-wg-danger/5 p-3 text-xs leading-relaxed text-wg-text-secondary">
+                <div className="font-medium text-wg-danger">Task activity unavailable</div>
+                <p className="mt-1">{productActivityError}</p>
+                <button type="button" onClick={() => setProductActivityError(null)} className="mt-3 min-h-8 rounded border border-wg-border-default px-2.5 py-1.5 font-medium text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary">Retry activity</button>
+              </div>
+            )}
+            {productActivityStart > 0 && (
+              <button type="button" onClick={() => setProductActivityLimit((current) => current + 100)} className="min-h-9 w-full rounded border border-wg-border-subtle bg-wg-bg-surface px-3 py-2 text-xs font-medium text-wg-text-secondary transition-colors hover:text-wg-text-primary">
+                Show 100 earlier updates · {productActivityStart} hidden
+              </button>
+            )}
+            {visibleProductActivityItems.length > 0 && (
+              <ol aria-label="Task activity timeline" className="space-y-2">
+                {visibleProductActivityItems.map((item) => {
+                  const time = formatProductActivityTime(item.timestamp);
+                  return (
+                    <li key={item.key} data-product-activity-tone={item.tone} className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3" style={{ contentVisibility: 'auto', containIntrinsicSize: '72px' }}>
+                      <div className="flex items-start gap-2.5">
+                        <span className={`mt-0.5 shrink-0 ${productActivityToneClass[item.tone]}`}><ProductActivityMarker tone={item.tone} /></span>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-medium text-wg-text-primary">{item.label}</div>
+                          <p className="mt-0.5 text-xs leading-relaxed text-wg-text-muted">{item.detail}</p>
+                        </div>
+                        {time && <time dateTime={item.timestamp} className="flex shrink-0 items-center gap-1 text-[10px] text-wg-text-faint"><Clock3 size={10} aria-hidden="true" />{time}</time>}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+            {selectedRunId && server.mode === 'live' && !productActivityLoading && !productActivityError && visibleProductActivityItems.length === 0 && <div className="rounded border border-wg-border-subtle bg-wg-bg-surface p-4 text-xs leading-relaxed text-wg-text-muted">No meaningful task milestones are available yet. This view updates when the Control Plane publishes product events.</div>}
           </div>
         )}
 

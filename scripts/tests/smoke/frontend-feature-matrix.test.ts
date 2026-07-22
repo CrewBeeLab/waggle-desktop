@@ -148,6 +148,19 @@ export const frontendFeatureTestGroups: FrontendFeatureTestGroup[] = [
     notes: 'Covers base vs Developer tabs, boundary/provider/trace/evidence/raw availability, and audit bundle export seams.',
   },
   {
+    feature: 'Plain-language product task history',
+    caseIds: ['FE-EVID-01'],
+    layer: 'harness',
+    command: 'npm run test:desktop:harness',
+    codeRefs: [
+      'src/app/layout/inspector-view-model.ts',
+      'src/app/layout/ContextualInspector.tsx',
+      'scripts/tests/smoke/inspector-and-model-surfaces.test.ts',
+      'scripts/desktop-harness-smoke.mjs',
+    ],
+    notes: 'Proves an ordinary product-event-only activity timeline with meaningful milestones, bounded rendering, explicit recovery, and no payload, technical event, or identifier disclosure.',
+  },
+  {
     feature: 'Diagnostics, task-oriented settings, model config, and developer reference',
     caseIds: ['FE-SET-01', 'FE-SET-02', 'FE-SET-03', 'FE-SET-04', 'FE-SET-05', 'FE-SET-06', 'FE-SET-07', 'FE-SET-08', 'FE-SET-09', 'FE-SET-10'],
     layer: 'harness',

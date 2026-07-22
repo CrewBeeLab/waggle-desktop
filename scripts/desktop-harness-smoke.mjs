@@ -76,6 +76,7 @@ const state = {
   recoveredEventRequests: [],
   projectSessionListRequests: [],
   eventReplayAttempts: 0,
+  productActivityFailuresRemaining: 0,
   diffSummaryRequests: 0,
   diffFileRequests: [],
   denyDiffFile: true,
@@ -1014,6 +1015,12 @@ function createMockControlPlane() {
         state.eventRequests.push({ method: request.method, pathname, search: url.search, at: now() });
         state.eventReplayAttempts += 1;
         if (state.eventReplayAttempts <= 1) return json(response, 503, { error: 'harness_transient_event_replay_failure' });
+        const productActivityRequest = url.searchParams.get('limit') === '2000'
+          && url.searchParams.get('includeDeveloperEvents') !== 'true';
+        if (productActivityRequest && state.productActivityFailuresRemaining > 0) {
+          state.productActivityFailuresRemaining -= 1;
+          return json(response, 503, { error: 'HARNESS_PRODUCT_ACTIVITY_TEMPORARILY_UNAVAILABLE', message: 'Task history is temporarily unavailable.' });
+        }
         return json(response, 200, { events: url.searchParams.get('includeDeveloperEvents') === 'true' ? evidenceEvents() : runEvents() });
       }
       if (request.method === 'GET' && (pathname === `/waggle/v1/runs/${runId}/events:stream` || pathname === `/waggle/v1/runs/${runId}/events/stream`)) {
@@ -1966,6 +1973,26 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
   });
   await runUserFlowStep(['FE-CHAT-05', 'FE-CHAT-06', 'FE-SEC-08', 'FE-A11Y-01'], 'Keep denied tool details compact and developer events out of Conversation', async () => {
     await call(`await h.waitText('shell_policy_default_deny', 12000); const conversation = document.querySelector('[data-conversation-content]'); if (conversation?.textContent?.includes('developer evidence event')) throw new Error('Developer event leaked into normal Conversation'); const tool = document.querySelector('button[data-tool-call-id="tool_harness_denied"]'); if (!tool) throw new Error('Denied tool row not found'); const card = tool.parentElement; if (tool.getAttribute('aria-expanded') !== 'false' || card?.querySelectorAll('pre').length !== 0 || !card?.textContent?.includes('shell_policy_default_deny') || !tool.textContent?.includes('denied')) throw new Error('Denied tool did not start as a compact, understandable row: ' + card?.textContent); tool.click(); await new Promise((resolve) => setTimeout(resolve, 120)); if (tool.getAttribute('aria-expanded') !== 'true' || card?.querySelectorAll('pre').length !== 2) throw new Error('Denied tool details did not expand on demand'); tool.click(); await new Promise((resolve) => setTimeout(resolve, 120)); if (tool.getAttribute('aria-expanded') !== 'false' || card?.querySelectorAll('pre').length !== 0) throw new Error('Denied tool details did not collapse again'); document.querySelector('button[aria-label="Close Inspector"]')?.click(); return true;`);
+  });
+  await runUserFlowStep(['FE-EVID-01'], 'Review a plain-language product task history without technical payloads', async () => {
+    const eventRequestStart = state.eventRequests.length;
+    state.productActivityFailuresRemaining = 3;
+    await call(`const show = document.querySelector('button[aria-label="Show Inspector"]'); if (!show) throw new Error('Task Inspector cannot be opened'); show.click(); const deadline = Date.now() + 12000; let inspector; while (Date.now() < deadline) { inspector = document.querySelector('[data-workbench-inspector-mode]'); if (inspector) break; await new Promise((resolve) => setTimeout(resolve, 50)); } const tabs = inspector?.querySelector('.no-scrollbar'); const tabButtons = Array.from(tabs?.querySelectorAll('button') ?? []); const activity = tabButtons.find((button) => button.textContent?.trim() === 'Activity'); const changes = tabButtons.find((button) => button.textContent?.trim() === 'Changes'); if (!activity || !changes) throw new Error('Ordinary Activity/Changes tabs are unavailable'); if (tabs.scrollWidth > tabs.clientWidth + 1 || changes.getBoundingClientRect().right > tabs.getBoundingClientRect().right + 1) throw new Error('Ordinary Inspector tabs overflow or clip: ' + JSON.stringify({ scrollWidth: tabs.scrollWidth, clientWidth: tabs.clientWidth, changesRight: changes.getBoundingClientRect().right, tabsRight: tabs.getBoundingClientRect().right })); activity.click(); await h.waitText('Task activity unavailable', 12000); const failedSurface = inspector.querySelector('[data-product-task-activity]'); const retry = Array.from(failedSurface?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Retry activity'); if (!retry || !failedSurface.querySelector('[role="alert"]') || failedSurface.querySelector('ol')) throw new Error('Product task history did not expose a fail-closed retry state'); return true;`);
+    state.productActivityFailuresRemaining = 0;
+    await call(`const surface = document.querySelector('[data-product-task-activity]'); const retry = Array.from(surface?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Retry activity'); if (!retry) throw new Error('Product task history retry is unavailable after service recovery'); retry.click(); await h.waitText('Response completed', 12000); await h.waitText('Action started', 12000); const text = surface?.textContent ?? ''; if (!surface || !surface.querySelector('ol[aria-label="Task activity timeline"]')) throw new Error('Product task history did not recover to a semantic timeline'); for (const forbidden of ['I will inspect the project', 'Collected project context', 'message.delta', 'run_harness_1', 'event_harness_', 'developer evidence event']) { if (text.includes(forbidden)) throw new Error('Technical or payload detail leaked into product task history: ' + forbidden); } if (surface.querySelector('[data-product-activity-tone="success"]') === null) throw new Error('Product task history did not expose a meaningful completion state'); return true;`);
+    const refreshRequestStart = state.eventRequests.length;
+    await call(`const refresh = document.querySelector('button[aria-label="Refresh task activity"]'); if (!refresh || refresh.disabled) throw new Error('Task activity refresh is unavailable'); refresh.click(); return true;`);
+    const refreshDeadline = Date.now() + 12_000;
+    while (Date.now() < refreshDeadline && state.eventRequests.length === refreshRequestStart) await new Promise((resolve) => setTimeout(resolve, 50));
+    const refreshRequests = state.eventRequests.slice(refreshRequestStart).filter((request) => request.pathname === `/waggle/v1/runs/${runId}/events`);
+    if (refreshRequests.length !== 1 || refreshRequests[0].search.includes('includeDeveloperEvents=true')) throw new Error(`Task activity refresh did not cause one product-only replay: ${JSON.stringify(refreshRequests)}`);
+    await call(`await h.waitText('Response completed', 12000); const surface = document.querySelector('[data-product-task-activity]'); if (!surface?.querySelector('ol[aria-label="Task activity timeline"]')) throw new Error('Task activity refresh did not restore the semantic timeline'); return true;`);
+    const productRequests = state.eventRequests.slice(eventRequestStart).filter((request) => request.pathname === `/waggle/v1/runs/${runId}/events`);
+    if (productRequests.length < 2 || productRequests.length > 5 || productRequests.some((request) => request.search.includes('includeDeveloperEvents=true'))) {
+      throw new Error(`Ordinary Activity did not use bounded product-only replay attempts: ${JSON.stringify(productRequests)}`);
+    }
+    await captureHarnessArtifact(cdp, 'fe-evid-01-product-task-history', '[data-product-task-activity]');
+    await call(`document.querySelector('button[aria-label="Close Inspector"]')?.click(); return true;`);
   });
   await runUserFlowStep(['FE-RUN-13'], 'Keep active-Run drafts without creating or cancelling another Run', async () => {
     const runRequestsBefore = state.sessionRunRequests.length;

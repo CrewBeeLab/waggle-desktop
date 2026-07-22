@@ -185,14 +185,15 @@ Reference baselines: [Codex feature maturity](https://learn.chatgpt.com/docs/fea
 | Feature | Status | Primary implementation |
 | --- | --- | --- |
 | Contextual Inspector on Workbench routes | Implemented | `ContextualInspector` |
-| Base tabs: File / Diff / Approval / Activity | Implemented | `baseTabs` |
+| Base tabs: File / Diff / Approval / Activity | Implemented | `baseTabs`; Activity is a product-event-only, plain-language task history and does not require Developer Mode |
 | Developer tabs: Scope / Trace / Evidence / Raw / Provider | Implemented | `developerTabs` gated by `developerMode` |
 | Auto-switch to approval for selected confirmation/tool | Implemented | Inspector selected-object effect |
 | Auto-switch file vs diff for selected path | Implemented | Inspector selected-object effect |
 | RunPermissionBoundary view | Implemented | `sdk.runs.runPermissionBoundary`, Scope tab |
 | RunProviderSurface view/explain | Implemented | `sdk.runs.providerSurface`, Provider tab |
 | RunModelSurface view/explain | Implemented | Loaded and exported; summary not a dedicated user tab |
-| Trace / activity timeline | Implemented | Evidence events rendered in Trace tab |
+| Product task history | Implemented | Activity requests one bounded product-only replay on demand, supports explicit refresh, drops non-product/unknown/delta events, and renders only safe milestone labels, timestamps, and recovery states |
+| Technical activity timeline | Implemented | Developer Activity Log can request developer events and renders a bounded 100-row window |
 | Audit/evidence bundle fetch | Implemented | `client.fetchEvidence`, `trace`, `audit`, boundary/surface fetches |
 | Export audit bundle JSON | Implemented | Electron save dialog or browser download fallback |
 | Raw JSON hidden by default | Implemented | Raw tab is Developer Mode only |
@@ -277,7 +278,7 @@ npm run test:frontend:matrix
 | Approvals, pending actions, attention, notifications | FE-APP-01..FE-APP-07; FE-ATTN-01..FE-ATTN-04; FE-NOTIFY-01..FE-NOTIFY-02 | `npm run test:frontend:user-flows`; `npm run test:desktop:attention-recovery`; `npm run test:desktop:live-attention-recovery`; `npm test` cursor/access/notification-activation guards; live/manual for real shell and file-change approval | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/desktop-attention-recovery.mjs`; `scripts/tests/desktop-live-attention-recovery.mjs`; `scripts/tests/smoke/attention-feed.test.ts`; `scripts/tests/smoke/task-notifications.test.ts`; `scripts/tests/smoke/run-composer.test.ts`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts` |
 | Files, changes, diff review | FE-FILE-01..FE-FILE-05; FE-CHG-01..FE-CHG-04 | `npm run test:frontend:user-flows`; manual/live for real file content/diff | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/workbench-shell.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts` |
 | Artifact Center | FE-ART-01..FE-ART-03 | `npm run test:desktop:harness`; `npm test` range/security/provenance/store guards; read-only live Control Plane check; manual native save-dialog boundary | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/artifact-content.test.ts`; `scripts/tests/smoke/artifact-provenance.test.ts`; `scripts/tests/smoke/artifact-download-store.test.ts`; `scripts/tests/smoke/workbench-shell.test.ts`; `scripts/tests/smoke/build-and-packaging.test.ts` |
-| Inspector, Developer Mode, evidence | FE-DEV-01..FE-DEV-07 | `npm run test:frontend:user-flows`; `npm test` guard | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts`; `scripts/tests/smoke/workbench-shell.test.ts` |
+| Inspector, product task history, Developer Mode, evidence | FE-EVID-01; FE-DEV-01..FE-DEV-07 | `npm run test:frontend:user-flows`; `npm test` guard | `src/app/layout/inspector-view-model.ts`; `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts`; `scripts/tests/smoke/workbench-shell.test.ts` |
 | Diagnostics, settings, model config, reference | FE-SET-01..FE-SET-11 | `npm run test:frontend:user-flows`; `npm run test:desktop:settings`; manual Electron for provider save variants | `scripts/desktop-harness-smoke.mjs`; `tests/ui/waggle-desktop.cases.json`; `scripts/tests/smoke/inspector-and-model-surfaces.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts` |
 | Desktop lifecycle | FE-LIFE-01 | `npm run test:desktop:harness`; `npm test` guard | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/active-task-exit.test.ts`; `scripts/tests/smoke/build-and-packaging.test.ts` |
 | Renderer/Electron/security boundaries | FE-SEC-01..FE-SEC-08 | `npm run test:frontend:user-flows`; `npm test` guard | `scripts/desktop-harness-smoke.mjs`; `scripts/tests/smoke/renderer-boundaries.test.ts`; `scripts/tests/smoke/runtime-control-plane.test.ts` |
@@ -416,6 +417,7 @@ npm run test:frontend:matrix
 | FE-DEV-05 | Trace timeline | Harness/manual | Events are summarized; unknown/missing events do not crash UI. |
 | FE-DEV-06 | Evidence/audit export | Harness/manual | Export contains schema, run id, evidence, boundary, trace/audit/surface records, and unavailable errors. |
 | FE-DEV-07 | Raw JSON | Manual | Raw tab only appears in Developer Mode and includes unavailable reasons without hiding errors. |
+| FE-EVID-01 | Plain-language product task history | Production Electron Harness + smoke + visual | Opening Inspector Activity issues one bounded product-only event replay and renders a semantic milestone timeline with loading, empty, failure, retry, and earlier-update states. The projector discards message deltas, unknown events, developer visibility, payloads, raw types, and identifiers; Harness deliberately returns payload fragments plus a developer context event and proves neither reaches the ordinary UI. Visual evidence: `.local/desktop-harness-artifacts/fe-evid-01-product-task-history.png`. |
 
 ### 3.8 Diagnostics, settings, model config, and reference content
 

@@ -23,6 +23,7 @@ export type { ComposerAgentSelection, ReasoningEffort } from '@/app/state/compos
 
 export type InspectorTab =
   | 'details'
+  | 'activity'
   | 'approval'
   | 'changes'
   | 'developer.providerSurface'

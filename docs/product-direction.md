@@ -171,7 +171,7 @@ Waggle Desktop 应让用户始终能回答六个问题：
 | Session-first 路由和持久消息 | 已有长期任务的正确主对象；同一 Project 内多个 active Run 已按 `runId` 独立观察并投影 Session 摘要；待审批和未读终态已在 Session 列表注意力优先呈现 | Timeline 与确认详情仍主要围绕当前 Session；更高基数和跨设备已读一致性仍需长期证明 |
 | SSE + 有序 polling fallback | 已有断线恢复基础 | 需要跨客户端 lease、通知和 resume 语义的产品化证明 |
 | 显式模型/Connection 选择 | 已避免 Catalog 等于可执行能力 | 尚无可观察的编排与父子 Run 模型策略 |
-| Boundary / Approval / Evidence | Waggle 的治理差异化已经存在 | 编排、跨设备和扩展重载还未继承同等级治理语义 |
+| Boundary / Approval / Evidence | Waggle 的治理差异化已经存在；普通 Inspector 已能按需读取 product-only RunEvent 并以无 ID、无 payload 的里程碑解释任务进展 | 尚缺面向普通用户的完整 Evidence 投影；编排、跨设备和扩展重载还未继承同等级治理语义 |
 | Artifact / Files / Changes 投影 | SDK 0.8.19 已提供分页 Artifact Center、权威元数据/来源、惰性安全文本预览、仅下载主动内容、原生流式保存，以及重新鉴权的来源任务与 Diff/Changes 导航 | 仍缺版本分组、普通 Evidence 视图、富类型查看器、导出与大产物长时门禁 |
 | Sidecar 占位与本地目录错误说明 | 已诚实暴露当前部署边界 | 尚无 Desktop-managed sidecar 生命周期 |
 
@@ -275,6 +275,8 @@ FE-CAP-01 已把 Workbench 刷新从局部文件重读提升为明确的 Project
 FE-ART-02 已验收 WCP-ART-019 / SDK 0.8.19：Desktop 按精确 capability 读取稳定不透明分页，使用权威元数据与来源摘要；安全文本以 Base64 解码后仅在惰性 `<pre>` 中分页展示，HTML 等主动内容保持仅下载且不会发起预览请求。内容读取对 Project、Artifact、revision、hash、range、用途与 security disposition 全部 fail closed；原生下载由 Main 进程顺序写入分块，取消、切换、Renderer 故障和退出都会清理未完成文件。生产 Electron Harness 覆盖分页、重复项、三次 `503` 后恢复、键盘焦点、路由/草稿保持与无主动内容节点；纯测试覆盖内容反例和精确流式字节，部署态 Control Plane 只读核验确认 capability、权威元数据和安全预览。`artifactRichPreview` 与 `artifactExport` 当前为 false，因此版本分组、普通 Evidence 视图、导出和沙箱富预览仍是明确后续，而不是隐含承诺。
 
 FE-ART-03 将 Artifact provenance 从静态说明变为可操作闭环：普通用户可回到来源任务，存在 `diffRef` 时可直接打开精确 governed Changes；两个动作都先重读 active Project、Run 与所属 Session，并校验 `runRef/evidenceRef/diffRef` 一致性。陈旧、撤权、跨 Project 或引用漂移只会在原位显示可恢复错误，不会把缓存引用当作授权，也不会产生 execute/cancel。生产 Electron Harness 已注入 Project `403` 并证明请求在 Session 导航前停止，恢复后精确打开权威 Session/Run；关联变更跳转与完整 Diff/审批回归同时通过。后续缺口收敛为普通 Evidence 视图、版本分组、导出和富类型沙箱，而不再笼统声称来源 Run/Diff 未串联。
+
+FE-EVID-01 修正了 Inspector 文档与产品实现的漂移：普通标签此前声称包含 Activity，实际只有 Developer Activity Log。现在用户可按需打开 product-only Task history；客户端再次检查 `visibility=product`，把 delta、未知事件、payload、raw type 和所有标识丢弃后，只保留创建、准备、工具、审批、产物与终态等可理解里程碑。生产 Harness 故意返回开发事件和消息正文，并连续注入三次 `503`，证明界面 fail closed、一次 Retry 原位恢复、请求次数有界且没有横向标签溢出；视觉证据为 `.local/desktop-harness-artifacts/fe-evid-01-product-task-history.png`。这补齐的是普通任务活动摘要，不冒充完整 Evidence projection；Evidence 详情仍需服务端提供专门的面向用户合同。
 
 ### Phase 1：多任务工作台
 

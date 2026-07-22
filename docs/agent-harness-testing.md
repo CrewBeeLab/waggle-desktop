@@ -58,14 +58,15 @@ It verifies:
 17. accessible names for every visible Workbench button in the exercised state;
 18. governed file search with exact match and query-specific empty state;
 19. file selection preserving the active Session/Run context across navigation and reload;
-20. Developer Mode scope data;
-21. lazy Settings route loading through Electron `file://`;
-22. Diagnostics and Settings access;
-23. an injected new-task `500` rendered as one accessible, transparent error notice with the real backend code, user impact, preserved draft, no fake Conversation, Diagnostics focus management, and a stable idempotency key across SDK retries;
-24. a configured default model with a missing `{waggle_auth:...}` credential blocks Run creation, preserves the draft, exposes one accessible recovery alert, opens model provider settings with contained focus, and restores the Composer trigger on Esc;
-25. Waggle model config/auth fallback: temp config uses `{waggle_auth:zai}`, local auth stores the raw key, run payload carries `modelRequest.credential.type="inline_api_key"` with `persist=false`, and config does not contain the raw key; Markdown and Electron external navigation share an `http/https/mailto` protocol allowlist.
-26. two independently active Session Runs: the second public event stream stays open for 15 seconds without stealing foreground focus, then completes independently; one-watcher baseline, second-watcher increment, and 8-second steady resource samples are gated for the complete Electron process tree and renderer heap.
-27. two Session-specific unsent drafts: pointer navigation and a full Renderer reload restore each exact draft independently; Electron renderer storage contains no draft text, while Main-process storage is inspected for hashed scope keys, OS-encrypted ciphertext, and bounded entries.
+20. an ordinary product-only Task history that rejects developer visibility, message fragments, payloads, raw types, and identifiers; injected `503` retries fail closed and recover in place, while the four ordinary Inspector tabs remain fully visible without horizontal overflow;
+21. Developer Mode scope data;
+22. lazy Settings route loading through Electron `file://`;
+23. Diagnostics and Settings access;
+24. an injected new-task `500` rendered as one accessible, transparent error notice with the real backend code, user impact, preserved draft, no fake Conversation, Diagnostics focus management, and a stable idempotency key across SDK retries;
+25. a configured default model with a missing `{waggle_auth:...}` credential blocks Run creation, preserves the draft, exposes one accessible recovery alert, opens model provider settings with contained focus, and restores the Composer trigger on Esc;
+26. Waggle model config/auth fallback: temp config uses `{waggle_auth:zai}`, local auth stores the raw key, run payload carries `modelRequest.credential.type="inline_api_key"` with `persist=false`, and config does not contain the raw key; Markdown and Electron external navigation share an `http/https/mailto` protocol allowlist.
+27. two independently active Session Runs: the second public event stream stays open for 15 seconds without stealing foreground focus, then completes independently; one-watcher baseline, second-watcher increment, and 8-second steady resource samples are gated for the complete Electron process tree and renderer heap.
+28. two Session-specific unsent drafts: pointer navigation and a full Renderer reload restore each exact draft independently; Electron renderer storage contains no draft text, while Main-process storage is inspected for hashed scope keys, OS-encrypted ciphertext, and bounded entries.
 
 This test does not require a live backend or external model provider. It is the local regression guard for frontend, Electron shell, IPC, routing, and run request behavior.
 
