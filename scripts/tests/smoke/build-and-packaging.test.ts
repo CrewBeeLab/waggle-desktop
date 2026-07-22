@@ -104,6 +104,10 @@ export const verifyBuildAndPackagingSmoke = async () => {
   assert.match(liveUiSendScript, /sessionRenameVerified/);
   assert.match(liveUiSendScript, /WAGGLE_DESKTOP_LIVE_VERIFY_SESSION_ARCHIVE/);
   assert.match(liveUiSendScript, /sessionArchiveVerified/);
+  assert.match(liveUiSendScript, /WAGGLE_DESKTOP_LIVE_COMPLETION_TIMEOUT_MS/);
+  assert.match(liveUiSendScript, /produced no durable assistant message within/);
+  assert.match(liveUiSendScript, /desktop:live-acceptance/);
+  assert.match(liveUiSendScript, /cleaned up failed test Session/);
   assert.match(liveUiSendScript, /CDP websocket \$\{reason\} while waiting/);
   assert.match(liveUiSendScript, /CDP \$\{method\} timed out after \$\{timeoutMs\}ms/);
   assert.match(liveUiSendScript, /socket\.readyState !== WebSocket\.OPEN/);

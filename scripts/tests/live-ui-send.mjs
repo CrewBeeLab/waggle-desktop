@@ -49,6 +49,11 @@ const verifySessionArchive = process.env.WAGGLE_DESKTOP_LIVE_VERIFY_SESSION_ARCH
 const requestedEventPreference = process.env.WAGGLE_DESKTOP_LIVE_EVENT_PREFERENCE === 'polling' ? 'polling' : undefined;
 const expectLocalFilesystemError = process.env.WAGGLE_DESKTOP_LIVE_EXPECT_LOCAL_FILESYSTEM_ERROR === '1';
 const approvalTimeoutMs = Math.max(30_000, Number(process.env.WAGGLE_DESKTOP_LIVE_APPROVAL_TIMEOUT_MS ?? 300_000));
+const requestedCompletionTimeoutMs = Number(process.env.WAGGLE_DESKTOP_LIVE_COMPLETION_TIMEOUT_MS ?? 600_000);
+if (!Number.isFinite(requestedCompletionTimeoutMs) || requestedCompletionTimeoutMs <= 0) {
+  throw new Error(`Invalid WAGGLE_DESKTOP_LIVE_COMPLETION_TIMEOUT_MS: ${process.env.WAGGLE_DESKTOP_LIVE_COMPLETION_TIMEOUT_MS}`);
+}
+const completionTimeoutMs = Math.min(900_000, Math.max(60_000, requestedCompletionTimeoutMs));
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -436,6 +441,10 @@ async function main() {
   await writeServerProfile(userDataDir, baseUrl);
   let electron;
   let cdp;
+  let acceptanceProjectId;
+  let acceptanceSessionId;
+  let acceptanceRunId;
+  let acceptanceSessionArchived = false;
 
   try {
     electron = spawn(electronPath, [
@@ -684,12 +693,15 @@ async function main() {
     if (!created) throw new Error(`Could not find UI-created session for task: ${task}`);
 
     const sessionId = created.sessionId ?? created.id;
+    acceptanceProjectId = createdProjectId;
+    acceptanceSessionId = sessionId;
     const runsResponse = await fetch(`${baseUrl}/waggle/v1/sessions/${sessionId}/runs`);
     if (!runsResponse.ok) throw new Error(`Unable to list UI-created session runs: ${runsResponse.status}`);
     const runs = await runsResponse.json();
     if (!Array.isArray(runs.runs) || runs.runs.length < 1) throw new Error(`UI-created session has no runs: ${JSON.stringify(runs).slice(0, 1000)}`);
     const run = routeRunId ? runs.runs.find((candidate) => (candidate.id ?? candidate.runId) === routeRunId) ?? runs.runs.at(-1) : runs.runs.at(-1);
     const runId = routeRunId ?? run.id ?? run.runId;
+    acceptanceRunId = runId;
     await call(`
       window.location.hash = ${JSON.stringify(`#/workbench/${createdProjectId}/session/${sessionId}?runId=${runId}`)};
       await h.waitText(${JSON.stringify(task.slice(0, 72))}, 30000);
@@ -825,7 +837,7 @@ async function main() {
     }
 
     let assistantMessage;
-    const messageDeadline = Date.now() + 180000;
+    const messageDeadline = Date.now() + completionTimeoutMs;
     while (Date.now() < messageDeadline) {
       const messagesResponse = await fetch(`${baseUrl}/waggle/v1/sessions/${sessionId}/messages`);
       if (messagesResponse.ok) {
@@ -835,7 +847,16 @@ async function main() {
       }
       await sleep(1000);
     }
-    if (!assistantMessage) throw new Error(`No assistant message recorded for UI-created run ${runId}`);
+    if (!assistantMessage) {
+      const [runResponse, eventsResponse] = await Promise.all([
+        fetch(`${baseUrl}/waggle/v1/runs/${runId}`),
+        fetch(`${baseUrl}/waggle/v1/runs/${runId}/events`),
+      ]);
+      const latestRun = runResponse.ok ? await runResponse.json() : undefined;
+      const latestEvents = eventsResponse.ok ? (await eventsResponse.json()).events ?? [] : [];
+      const latestEvent = latestEvents.at(-1);
+      throw new Error(`Run ${runId} produced no durable assistant message within ${completionTimeoutMs}ms; status=${latestRun?.status ?? `http_${runResponse.status}`}; eventCount=${latestEvents.length}; lastSequence=${latestEvent?.sequence ?? 'none'}; lastEventType=${latestEvent?.type ?? 'none'}`);
+    }
     if (expectedShellMarker && !assistantMessage.content.includes(expectedShellMarker)) {
       throw new Error(`Assistant did not report expected shell marker ${expectedShellMarker} for run ${runId}`);
     }
@@ -1054,10 +1075,37 @@ async function main() {
         return true;
       `, 45_000);
       sessionArchiveVerified = true;
+      acceptanceSessionArchived = true;
     }
 
     console.log('[live-ui] desktop UI send test passed', JSON.stringify({ projectId: createdProjectId, sessionId, runId, streamEventCount, realtimeSnapshots, observedRunningToolCallId, sessionRenameVerified, sessionArchiveVerified, submissionFeedback, submissionMethod: sendReceipt?.method, timing, eventPreference: requestedEventPreference ?? 'auto', pollingTransportVerified, decision: liveDecision, shellToolCallId, shellTerminalStatus, shellTerminalEventType, shellExitCode, shellStdoutPreview: Boolean(expectedAssistantShellStdout), shellStderrPreview: Boolean(shellStderrPreview), title: created.metadata.title, assistantPreview: assistantMessage.content.slice(0, 80) }));
   } finally {
+    if (forceNewSession && acceptanceProjectId && acceptanceSessionId && !acceptanceSessionArchived) {
+      if (acceptanceRunId) {
+        try {
+          const runResponse = await fetch(`${baseUrl}/waggle/v1/runs/${acceptanceRunId}`);
+          const latestRun = runResponse.ok ? await runResponse.json() : undefined;
+          const terminalStatuses = new Set(['succeeded', 'failed', 'cancelled', 'expired']);
+          if (!latestRun?.status || !terminalStatuses.has(latestRun.status)) {
+            const cancelResponse = await fetch(`${baseUrl}/waggle/v1/runs/${acceptanceRunId}/cancel`, { method: 'POST' });
+            if (!cancelResponse.ok) console.warn(`[live-ui] cleanup could not cancel test Run: ${cancelResponse.status}`);
+          }
+        } catch (error) {
+          console.warn(`[live-ui] cleanup could not inspect/cancel test Run: ${error instanceof Error ? error.message : error}`);
+        }
+      }
+      try {
+        const archiveResponse = await fetch(`${baseUrl}/waggle/v1/projects/${acceptanceProjectId}/sessions/${acceptanceSessionId}/archive`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ archivedBy: 'desktop:live-acceptance' }),
+        });
+        if (!archiveResponse.ok) console.warn(`[live-ui] cleanup could not archive test Session: ${archiveResponse.status}`);
+        else console.log('[live-ui] cleaned up failed test Session');
+      } catch (error) {
+        console.warn(`[live-ui] cleanup could not archive test Session: ${error instanceof Error ? error.message : error}`);
+      }
+    }
     cdp?.close();
     if (electron && !electron.killed) {
       electron.kill();

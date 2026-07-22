@@ -158,6 +158,14 @@ acceptance Run explicitly use the Desktop's Low reasoning option instead of a
 persisted user/default setting. This drives the real composer selector and does
 not bypass normal Run creation.
 
+The runner waits up to ten minutes for a durable assistant message by default,
+which accommodates model providers whose reasoning phase can legitimately run
+longer than the initial three-minute smoke window while remaining bounded. Set
+`WAGGLE_DESKTOP_LIVE_COMPLETION_TIMEOUT_MS` to tune that gate between 60,000 and
+900,000 ms. A timeout reports the public Run status, event count, last sequence,
+and last event type so a silent stream can be distinguished from a model that
+continues emitting but does not converge.
+
 Set `WAGGLE_DESKTOP_LIVE_EVENT_PREFERENCE=polling` to verify the restrictive-
 network path. The runner changes the preference through Settings, verifies the
 pressed/persisted state, then records only redacted request paths and query-key
@@ -207,6 +215,11 @@ It confirms the dialog starts on the safe Cancel action, archives through the
 Desktop UI, removes the Session from the route and active navigation, checks
 that the default API list excludes it while `includeArchived=true` reports
 `status=archived`, then reloads and verifies it does not return.
+
+Failure cleanup is also session-safe: when `WAGGLE_DESKTOP_LIVE_NEW_SESSION=1`
+created the acceptance Session, an interrupted or failed gate cancels only its
+exact non-terminal Run and archives only that test Session. Existing user
+Sessions and Projects are never selected for cleanup.
 
 Requirements:
 

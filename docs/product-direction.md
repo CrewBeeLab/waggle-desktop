@@ -264,6 +264,8 @@ FE-SES-20 已补齐每 Session 未发送草稿：Desktop Main 使用 OS `safeSto
 
 最新默认模型 dogfood（2026-07-22）再次证明真实门禁必须高于静态配置成功：Desktop 能用语义 Project 入口创建新 Session、立即显示受治理启动反馈并进入持久 Run，但当前部署的默认 Coding Plan `zai/glm-5.2` 在 `run.started` 后以公开 `model_adapter_failed` 终止且没有增量输出。Desktop 保留真实失败与 Diagnostics，不把 Catalog active 或历史成功证据当作当前可用；WCP-MODEL-LIVE-006 已要求服务端复验适配器、Connection 权益和创建应答延迟。只有“增量 UI、成功持久消息、UI 归档”完整重跑通过后，才恢复默认模型可投产结论。
 
+Waggle `d8451b1` 部署后，WCP-MODEL-LIVE-006 的基础闭环已恢复：Desktop 在不提交 model/provider override、显式 Low reasoning 的新 Session 中得到 26 条 delta，精确持久化 `GLM52_WCP006_OK`，约 157 秒到达终态并通过 UI 归档。live adapter 的持久消息门限由固定 180 秒改为默认 10 分钟、可在 1–15 分钟间配置；失败时报告公共状态和事件进度，并只取消/归档本次新建的精确测试 Run/Session。该成功不能掩盖另一轮四个简短要点任务连续推进到 220 条 delta、超过 8 分钟仍无持久消息或终态的体验问题：它不触发 120 秒“无事件”watchdog，却仍不满足普通桌面任务的有界收敛和指令遵循。当前结论因此是默认模型短响应可用，常规任务成熟度仍需以受限输出、收敛时延和稳定终态继续联合验收。
+
 该 dogfood 同时暴露并修复了“连接表面健康但终态丢失”的客户端假活跃：前台 SSE 五秒无数据会让位给有序 replay；当前 active Run 另以五秒低频精确读取公共 Run 权威终态，发现 terminal 后更新 Session、加载持久消息并停止 reader。真实失败复验已从长期 `Working / Preparing context` 收敛为侧栏/头部 `Failed`、持久失败消息和 backup-updates 提示；整个对账不发送 execute、cancel、ack 或自动重试。
 
 Polling-only 的后续真实网络验收纠正了一个测试误判而没有制造产品噪声：设置切换确实重建 runtime client，精确新 Run 产生 ordered replay 且 SSE 请求为 0；普通模式继续显示泛化 `Live updates ready`，只有技术/Developer Mode 才需要 `Polling live`。同一验收的默认 GLM 从前三次 `model_adapter_failed` 变化为发出 24 条 delta 后长期停滞且未终态，测试已取消并归档自己的 Session；这证明 WCP-MODEL-LIVE-006 是间歇性 adapter/stream 生命周期问题，而非单一静态凭据错误。
