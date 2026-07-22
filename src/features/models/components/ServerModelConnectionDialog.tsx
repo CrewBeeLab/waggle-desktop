@@ -122,10 +122,6 @@ export function ServerModelConnectionDialog({
   const runtimeClient = useWaggleRuntimeStore((state) => state.client);
   const server = useWaggleRuntimeStore((state) => state.server);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
-  const { containerRef, onKeyDown } = useModalFocus<HTMLDivElement>({
-    open: Boolean(target),
-    onClose,
-  });
   const providerSelectRef = useRef<HTMLSelectElement>(null);
   const providerInputRef = useRef<HTMLInputElement>(null);
   const displayNameRef = useRef<HTMLInputElement>(null);
@@ -137,6 +133,7 @@ export function ServerModelConnectionDialog({
   const credentialRefInput = useRef<HTMLInputElement>(null);
   const credentialTypeRef = useRef<HTMLSelectElement>(null);
   const alertRef = useRef<HTMLDivElement>(null);
+  const keepEditingRef = useRef<HTMLButtonElement>(null);
 
   const initialConnection = target?.mode === 'edit' ? target.connection : undefined;
   const initialProvider = firstCatalogProvider(catalog, target?.mode === 'create' ? target.providerId : initialConnection?.providerId);
@@ -162,6 +159,31 @@ export function ServerModelConnectionDialog({
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<ConnectionFieldErrors>({});
+  const [dirty, setDirty] = useState(false);
+  const [discardPromptOpen, setDiscardPromptOpen] = useState(false);
+
+  const requestClose = () => {
+    if (saving) return;
+    if (dirty) {
+      setDiscardPromptOpen(true);
+      return;
+    }
+    onClose();
+  };
+  const discardChanges = () => {
+    setDirty(false);
+    setDiscardPromptOpen(false);
+    onClose();
+  };
+  const { containerRef, onKeyDown } = useModalFocus<HTMLDivElement>({
+    open: Boolean(target),
+    onClose: requestClose,
+  });
+  const { containerRef: discardPromptRef, onKeyDown: onDiscardPromptKeyDown } = useModalFocus<HTMLDivElement>({
+    open: discardPromptOpen,
+    onClose: () => setDiscardPromptOpen(false),
+    initialFocusRef: keepEditingRef,
+  });
 
   const catalogProvider = useMemo(() => catalog?.providers.find((provider) => provider.id === providerId), [catalog, providerId]);
   const catalogModelEntries = useMemo(() => {
@@ -207,6 +229,8 @@ export function ServerModelConnectionDialog({
         : provider?.credentialEnvKeys[0] ?? '');
     setMessage(null);
     setFieldErrors({});
+    setDirty(false);
+    setDiscardPromptOpen(false);
   }, [catalog, currentActorRef, target]);
 
   if (!target) return null;
@@ -235,6 +259,7 @@ export function ServerModelConnectionDialog({
   };
 
   const chooseCatalogProvider = (provider: ModelCatalogProvider) => {
+    setDirty(true);
     const nextModelId = Object.keys(provider.models)[0] ?? '';
     setProviderId(provider.id);
     setDisplayName(provider.displayName);
@@ -250,6 +275,7 @@ export function ServerModelConnectionDialog({
   };
 
   const toggleCatalogModel = (modelId: string) => {
+    setDirty(true);
     clearFieldError('models');
     setSelectedModelIds((current) => {
       const next = current.includes(modelId) ? current.filter((id) => id !== modelId) : [...current, modelId];
@@ -260,6 +286,7 @@ export function ServerModelConnectionDialog({
   };
 
   const updateCustomModel = (key: number, patch: Partial<Pick<EditableCustomModel, 'id' | 'name'>>) => {
+    setDirty(true);
     clearFieldError('models');
     setCustomModels((current) => current.map((model) => {
       if (model.key !== key) return model;
@@ -270,6 +297,7 @@ export function ServerModelConnectionDialog({
   };
 
   const removeCustomModel = (key: number) => {
+    setDirty(true);
     clearFieldError('models');
     setCustomModels((current) => {
       const removed = current.find((model) => model.key === key);
@@ -363,6 +391,7 @@ export function ServerModelConnectionDialog({
         ...(source === 'catalog' && catalog ? { catalogVersion: catalog.version } : {}),
       });
       await refresh(runtimeClient.sdk.models);
+      setDirty(false);
       onClose();
     } catch (error) {
       const field = error instanceof WaggleAPIError && error.code ? errorField[error.code] : undefined;
@@ -382,21 +411,21 @@ export function ServerModelConnectionDialog({
     : customDefaultOptions;
 
   return (
-    <div className="fixed inset-0 z-[85] flex items-start justify-center overflow-y-auto bg-black/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div ref={containerRef} role="dialog" aria-modal="true" aria-labelledby="server-model-connection-title" tabIndex={-1} onKeyDown={onKeyDown} className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5 shadow-2xl custom-scrollbar">
+    <div className="fixed inset-0 z-[85] flex items-start justify-center overflow-y-auto bg-black/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) requestClose(); }}>
+      <div ref={containerRef} role="dialog" aria-modal="true" aria-hidden={discardPromptOpen || undefined} aria-labelledby="server-model-connection-title" tabIndex={-1} onKeyDown={onKeyDown} className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5 shadow-2xl custom-scrollbar">
         <div className="sticky top-0 z-10 -mx-5 -mt-5 mb-4 flex items-start justify-between gap-4 border-b border-wg-border-subtle bg-wg-bg-panel/95 px-5 py-4 backdrop-blur-sm">
           <div>
             <h2 id="server-model-connection-title" className="text-lg font-medium text-wg-text-primary">{initialConnection ? 'Edit server connection' : 'Add server connection'}</h2>
             <p className="mt-1 text-sm text-wg-text-muted">Choose the endpoint, models, scope, and credential reference available through this Control Plane. Raw keys are not accepted here.</p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close server connection dialog" className="min-h-7 min-w-7 rounded text-wg-text-muted hover:bg-wg-bg-surface hover:text-wg-text-primary">×</button>
+          <button type="button" onClick={requestClose} disabled={saving} aria-label="Close server connection dialog" className="min-h-7 min-w-7 rounded text-wg-text-muted hover:bg-wg-bg-surface hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-50">×</button>
         </div>
         <form onSubmit={(event) => { event.preventDefault(); void save(); }} noValidate>
           <div className="grid gap-3">
             {!initialConnection && (
               <div className="flex gap-2" role="group" aria-label="Connection source">
                 <button type="button" aria-pressed={source === 'catalog'} disabled={!catalog?.providers.length} onClick={() => { setSource('catalog'); const provider = firstCatalogProvider(catalog, providerId) ?? firstCatalogProvider(catalog); if (provider) chooseCatalogProvider(provider); }} className="rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary aria-pressed:border-wg-honey/50 aria-pressed:text-wg-honey disabled:opacity-50">Catalog</button>
-                <button type="button" aria-pressed={source === 'custom'} onClick={() => { setSource('custom'); setMessage(null); setFieldErrors({}); if (!customModels.length) setCustomModels([{ key: nextCustomModelKey++, id: '', name: '' }]); }} className="rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary aria-pressed:border-wg-honey/50 aria-pressed:text-wg-honey">Custom</button>
+                <button type="button" aria-pressed={source === 'custom'} onClick={() => { setDirty(true); setSource('custom'); setMessage(null); setFieldErrors({}); if (!customModels.length) setCustomModels([{ key: nextCustomModelKey++, id: '', name: '' }]); }} className="rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary aria-pressed:border-wg-honey/50 aria-pressed:text-wg-honey">Custom</button>
               </div>
             )}
             {source === 'catalog' ? (
@@ -409,22 +438,22 @@ export function ServerModelConnectionDialog({
               </label>
             ) : (
               <label className="text-xs text-wg-text-muted">Provider ID
-                <input ref={providerInputRef} value={providerId} aria-invalid={Boolean(fieldErrors.provider)} aria-describedby={fieldErrors.provider ? 'server-connection-provider-error' : undefined} onChange={(event) => { setProviderId(event.target.value); clearFieldError('provider'); }} placeholder="zai" className={`mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary ${fieldErrors.provider ? invalidControlClass : ''}`} />
+                <input ref={providerInputRef} value={providerId} aria-invalid={Boolean(fieldErrors.provider)} aria-describedby={fieldErrors.provider ? 'server-connection-provider-error' : undefined} onChange={(event) => { setDirty(true); setProviderId(event.target.value); clearFieldError('provider'); }} placeholder="zai" className={`mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary ${fieldErrors.provider ? invalidControlClass : ''}`} />
                 {fieldErrors.provider && <span id="server-connection-provider-error" className={fieldErrorClass}>{fieldErrors.provider}</span>}
               </label>
             )}
             <label className="text-xs text-wg-text-muted">Connection name
-              <input ref={displayNameRef} aria-label="Server connection name" value={displayName} aria-invalid={Boolean(fieldErrors.displayName)} aria-describedby={fieldErrors.displayName ? 'server-connection-name-error' : undefined} onChange={(event) => { setDisplayName(event.target.value); clearFieldError('displayName'); }} className={`mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary ${fieldErrors.displayName ? invalidControlClass : ''}`} />
+              <input ref={displayNameRef} aria-label="Server connection name" value={displayName} aria-invalid={Boolean(fieldErrors.displayName)} aria-describedby={fieldErrors.displayName ? 'server-connection-name-error' : undefined} onChange={(event) => { setDirty(true); setDisplayName(event.target.value); clearFieldError('displayName'); }} className={`mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary ${fieldErrors.displayName ? invalidControlClass : ''}`} />
               {fieldErrors.displayName && <span id="server-connection-name-error" className={fieldErrorClass}>{fieldErrors.displayName}</span>}
             </label>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="text-xs text-wg-text-muted">Adapter
-                <select value={providerKind} disabled={source === 'catalog'} onChange={(event) => setProviderKind(event.target.value as ModelProviderKind)} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary disabled:opacity-60">
+                <select value={providerKind} disabled={source === 'catalog'} onChange={(event) => { setDirty(true); setProviderKind(event.target.value as ModelProviderKind); }} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary disabled:opacity-60">
                   {providerKinds.map((kind) => <option key={kind} value={kind}>{kind}</option>)}
                 </select>
               </label>
               <label className="text-xs text-wg-text-muted">Scope
-                <select ref={scopeRef} aria-label="Server connection scope" value={scopeType} aria-invalid={Boolean(fieldErrors.scope)} aria-describedby={fieldErrors.scope ? 'server-connection-scope-error' : undefined} onChange={(event) => { setScopeType(event.target.value as ScopeType); clearFieldError('scope'); }} className={`mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary ${fieldErrors.scope ? invalidControlClass : ''}`}>
+                <select ref={scopeRef} aria-label="Server connection scope" value={scopeType} aria-invalid={Boolean(fieldErrors.scope)} aria-describedby={fieldErrors.scope ? 'server-connection-scope-error' : undefined} onChange={(event) => { setDirty(true); setScopeType(event.target.value as ScopeType); clearFieldError('scope'); }} className={`mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary ${fieldErrors.scope ? invalidControlClass : ''}`}>
                   <option value="system">Everyone on this server</option>
                   <option value="project" disabled={!selectedProjectId}>Current Project</option>
                   <option value="user">One Control Plane user</option>
@@ -432,12 +461,12 @@ export function ServerModelConnectionDialog({
               </label>
             </div>
             {scopeType === 'user' && <label className="text-xs text-wg-text-muted">Control Plane user ID
-              <input ref={userIdRef} aria-label="Server connection user ID" value={userId} aria-invalid={Boolean(fieldErrors.scope)} aria-describedby="server-connection-user-help" onChange={(event) => { setUserId(event.target.value); clearFieldError('scope'); }} className={`mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary ${fieldErrors.scope ? invalidControlClass : ''}`} />
+              <input ref={userIdRef} aria-label="Server connection user ID" value={userId} aria-invalid={Boolean(fieldErrors.scope)} aria-describedby="server-connection-user-help" onChange={(event) => { setDirty(true); setUserId(event.target.value); clearFieldError('scope'); }} className={`mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary ${fieldErrors.scope ? invalidControlClass : ''}`} />
               <span id="server-connection-user-help" className={fieldErrors.scope ? fieldErrorClass : 'mt-1 block text-[11px] text-wg-text-faint'}>{fieldErrors.scope ?? 'Use the exact identity recognized by the connected Control Plane.'}</span>
             </label>}
             {scopeType !== 'user' && fieldErrors.scope && <p id="server-connection-scope-error" className={fieldErrorClass}>{fieldErrors.scope}</p>}
             <label className="text-xs text-wg-text-muted">Base URL <span className="text-wg-text-faint">(optional when the provider supplies one)</span>
-              <input ref={baseURLRef} aria-label="Server connection Base URL" value={baseURL} aria-invalid={Boolean(fieldErrors.baseURL)} aria-describedby={fieldErrors.baseURL ? 'server-connection-base-url-error' : undefined} onChange={(event) => { setBaseURL(event.target.value); clearFieldError('baseURL'); }} placeholder="https://api.example.com/v1" className={`mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary ${fieldErrors.baseURL ? invalidControlClass : ''}`} />
+              <input ref={baseURLRef} aria-label="Server connection Base URL" value={baseURL} aria-invalid={Boolean(fieldErrors.baseURL)} aria-describedby={fieldErrors.baseURL ? 'server-connection-base-url-error' : undefined} onChange={(event) => { setDirty(true); setBaseURL(event.target.value); clearFieldError('baseURL'); }} placeholder="https://api.example.com/v1" className={`mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 font-mono text-xs text-wg-text-primary ${fieldErrors.baseURL ? invalidControlClass : ''}`} />
               {fieldErrors.baseURL && <span id="server-connection-base-url-error" className={fieldErrorClass}>{fieldErrors.baseURL}</span>}
             </label>
 
@@ -471,14 +500,14 @@ export function ServerModelConnectionDialog({
                     <input aria-label={`Custom model ${index + 1} name`} value={model.name} onChange={(event) => updateCustomModel(model.key, { name: event.target.value })} placeholder="Display name" className="min-w-0 rounded-md border border-wg-border-default bg-wg-bg-panel px-2 py-1.5 text-xs text-wg-text-primary" />
                     <button type="button" aria-label={`Remove custom model ${index + 1}`} onClick={() => removeCustomModel(model.key)} disabled={customModels.length === 1} className="min-h-8 min-w-8 rounded border border-wg-border-subtle text-wg-text-muted hover:text-wg-danger disabled:cursor-not-allowed disabled:opacity-35">×</button>
                   </div>)}
-                  <button type="button" onClick={() => setCustomModels((current) => [...current, { key: nextCustomModelKey++, id: '', name: '' }])} className="justify-self-start rounded border border-wg-border-default px-2 py-1.5 text-xs text-wg-text-secondary">+ Add model</button>
+                  <button type="button" onClick={() => { setDirty(true); setCustomModels((current) => [...current, { key: nextCustomModelKey++, id: '', name: '' }]); }} className="justify-self-start rounded border border-wg-border-default px-2 py-1.5 text-xs text-wg-text-secondary">+ Add model</button>
                 </div>
               )}
               {fieldErrors.models && <p id="server-connection-models-error" className={fieldErrorClass}>{fieldErrors.models}</p>}
             </div>
 
             <label className="text-xs text-wg-text-muted">Default model
-              <select ref={defaultModelRef} aria-label="Server connection default model" value={modelOptions.some((model) => model.id === defaultModelId) ? defaultModelId : ''} disabled={!modelOptions.length} aria-invalid={Boolean(fieldErrors.defaultModel)} aria-describedby={fieldErrors.defaultModel ? 'server-connection-default-model-error' : undefined} onChange={(event) => { setDefaultModelId(event.target.value); clearFieldError('defaultModel'); }} className={`mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary disabled:opacity-50 ${fieldErrors.defaultModel ? invalidControlClass : ''}`}>
+              <select ref={defaultModelRef} aria-label="Server connection default model" value={modelOptions.some((model) => model.id === defaultModelId) ? defaultModelId : ''} disabled={!modelOptions.length} aria-invalid={Boolean(fieldErrors.defaultModel)} aria-describedby={fieldErrors.defaultModel ? 'server-connection-default-model-error' : undefined} onChange={(event) => { setDirty(true); setDefaultModelId(event.target.value); clearFieldError('defaultModel'); }} className={`mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-surface px-3 py-2 text-xs text-wg-text-primary disabled:opacity-50 ${fieldErrors.defaultModel ? invalidControlClass : ''}`}>
                 {!modelOptions.length && <option value="">Include a model first</option>}
                 {modelOptions.map((model) => <option key={model.id} value={model.id}>{model.name} ({model.id})</option>)}
               </select>
@@ -487,25 +516,37 @@ export function ServerModelConnectionDialog({
 
             <div className={`rounded-md border bg-wg-bg-surface p-3 ${fieldErrors.credential ? 'border-wg-danger/70' : 'border-wg-border-subtle'}`}>
               <label className="text-xs text-wg-text-muted">Credential reference type
-                <select ref={credentialTypeRef} value={credentialType} onChange={(event) => { setCredentialType(event.target.value as ModelConnectionCredential['type']); clearFieldError('credential'); }} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-panel px-3 py-2 text-xs text-wg-text-primary">
+                <select ref={credentialTypeRef} value={credentialType} onChange={(event) => { setDirty(true); setCredentialType(event.target.value as ModelConnectionCredential['type']); clearFieldError('credential'); }} className="mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-panel px-3 py-2 text-xs text-wg-text-primary">
                   <option value="env_ref">Environment variable</option>
                   <option value="secret_ref">Server secret reference</option>
                   <option value="none">No credential</option>
                 </select>
               </label>
               {credentialType !== 'none' && <label className="mt-3 block text-xs text-wg-text-muted">{credentialType === 'env_ref' ? 'Environment variable name' : 'Secret reference'}
-                <input ref={credentialRefInput} aria-label="Server connection credential reference" value={credentialRef} aria-invalid={Boolean(fieldErrors.credential)} aria-describedby={fieldErrors.credential ? 'server-connection-credential-error' : undefined} onChange={(event) => { setCredentialRef(event.target.value); clearFieldError('credential'); }} autoComplete="off" className={`mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-panel px-3 py-2 font-mono text-xs text-wg-text-primary ${fieldErrors.credential ? invalidControlClass : ''}`} />
+                <input ref={credentialRefInput} aria-label="Server connection credential reference" value={credentialRef} aria-invalid={Boolean(fieldErrors.credential)} aria-describedby={fieldErrors.credential ? 'server-connection-credential-error' : undefined} onChange={(event) => { setDirty(true); setCredentialRef(event.target.value); clearFieldError('credential'); }} autoComplete="off" className={`mt-1 w-full rounded-md border border-wg-border-default bg-wg-bg-panel px-3 py-2 font-mono text-xs text-wg-text-primary ${fieldErrors.credential ? invalidControlClass : ''}`} />
               </label>}
               {fieldErrors.credential && <p id="server-connection-credential-error" className={fieldErrorClass}>{fieldErrors.credential}</p>}
             </div>
           </div>
           {message && <div ref={alertRef} tabIndex={-1} role="alert" className="mt-3 rounded border border-wg-danger/35 bg-wg-danger/5 px-3 py-2 text-xs leading-relaxed text-wg-danger">{message}</div>}
           <div className="mt-5 flex justify-end gap-2">
-            <button type="button" onClick={onClose} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary">Cancel</button>
+            <button type="button" data-cancel-server-connection onClick={requestClose} disabled={saving} className="rounded border border-wg-border-subtle px-3 py-1.5 text-xs text-wg-text-secondary disabled:cursor-not-allowed disabled:opacity-50">Cancel</button>
             <button type="submit" disabled={saving || server.mode !== 'live' || server.status !== 'connected'} className="rounded border border-wg-honey/40 bg-wg-honey/10 px-3 py-1.5 text-xs font-medium text-wg-honey disabled:cursor-not-allowed disabled:opacity-50">{saving ? 'Saving…' : 'Save connection'}</button>
           </div>
         </form>
       </div>
+      {discardPromptOpen && (
+        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/55 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setDiscardPromptOpen(false); }}>
+          <div ref={discardPromptRef} role="alertdialog" aria-modal="true" aria-labelledby="discard-server-connection-title" aria-describedby="discard-server-connection-description" tabIndex={-1} onKeyDown={onDiscardPromptKeyDown} className="w-full max-w-sm rounded-xl border border-wg-border-subtle bg-wg-bg-panel p-5 shadow-2xl">
+            <h3 id="discard-server-connection-title" className="text-base font-medium text-wg-text-primary">Discard connection changes?</h3>
+            <p id="discard-server-connection-description" className="mt-2 text-sm leading-relaxed text-wg-text-muted">Your unsaved endpoint, model, scope, and credential reference changes will be lost.</p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button ref={keepEditingRef} type="button" data-keep-server-connection-editing onClick={() => setDiscardPromptOpen(false)} className="rounded border border-wg-border-default px-3 py-1.5 text-xs font-medium text-wg-text-primary hover:bg-wg-bg-surface">Keep editing</button>
+              <button type="button" data-discard-server-connection-changes onClick={discardChanges} className="rounded border border-wg-danger/45 bg-wg-danger/10 px-3 py-1.5 text-xs font-medium text-wg-danger hover:bg-wg-danger/15">Discard changes</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
