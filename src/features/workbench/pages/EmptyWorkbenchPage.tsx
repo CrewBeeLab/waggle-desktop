@@ -7,6 +7,7 @@ import { WorkbenchComposerInput } from '@/features/runs/components/WorkbenchComp
 import { RunErrorNoticePanel } from '@/features/runs/components/RunErrorNoticePanel';
 import { createComposerRunOptions, resolveComposerModel } from '@/features/runs/composer-run-request';
 import { describeComposerSendError, type RunErrorNotice } from '@/features/runs/run-error-view-model';
+import { describeModelSelectionSetupRecovery } from '@/features/runs/model-selection-setup-recovery';
 import { latestSessionForProject } from '@/shared/waggle/runtime-projections';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 import { useComposerDraft } from '@/features/runs/use-composer-draft';
@@ -29,17 +30,20 @@ export function EmptyWorkbenchPage() {
   const selectedModel = useUIStore((state) => state.selectedModel);
   const reasoningEffort = useUIStore((state) => state.reasoningEffort);
   const modelProviders = useUIStore((state) => state.modelProviders);
+  const refreshModelProvidersFromControlPlane = useUIStore((state) => state.refreshModelProvidersFromControlPlane);
   const setConnectProviderOpen = useUIStore((state) => state.setConnectProviderOpen);
   const setConnectControlPlaneOpen = useUIStore((state) => state.setConnectControlPlaneOpen);
   const setDiagnosticsOpen = useUIStore((state) => state.setDiagnosticsOpen);
   const composerAuthority = useUIStore((state) => state.composerAuthority);
   const server = useWaggleRuntimeStore((state) => state.server);
+  const client = useWaggleRuntimeStore((state) => state.client);
   const projects = useWaggleRuntimeStore((state) => state.projects);
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
   const createWorkbenchRun = useWaggleRuntimeStore((state) => state.createWorkbenchRun);
   const refreshProjectSessions = useWaggleRuntimeStore((state) => state.refreshProjectSessions);
   const [creatingRun, setCreatingRun] = useState(false);
   const [error, setError] = useState<RunErrorNotice | string | null>(null);
+  const [modelRecoveryReady, setModelRecoveryReady] = useState(false);
   const composerContainerRef = useRef<HTMLDivElement>(null);
   const pendingComposerFocusRef = useRef<string | undefined>(undefined);
   const runNavigationCommittedRef = useRef(false);
@@ -126,6 +130,12 @@ export function EmptyWorkbenchPage() {
     textarea?.setSelectionRange(text.length, text.length);
   }, [text]);
 
+  useEffect(() => {
+    if (!modelRecoveryReady || modelNeedsConnection) return;
+    setError((current) => typeof current !== 'string' && current?.recoveryAction === 'choose_model' ? null : current);
+    setModelRecoveryReady(false);
+  }, [modelNeedsConnection, modelRecoveryReady]);
+
   const useSuggestedTask = (prompt: string) => {
     pendingComposerFocusRef.current = prompt;
     setText(prompt);
@@ -145,6 +155,7 @@ export function EmptyWorkbenchPage() {
     }
 
     setCreatingRun(true);
+    setModelRecoveryReady(false);
     setError(null);
     try {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
@@ -156,10 +167,22 @@ export function EmptyWorkbenchPage() {
       runNavigationCommittedRef.current = true;
       navigate(`/workbench/${projectId}/session/${nextSessionId}?runId=${encodeURIComponent(runId.runId)}`, { state: { optimisticUserMessage: text, runId: runId.runId } });
     } catch (nextError) {
-      setError(describeComposerSendError(nextError, 'new-task'));
+      const modelRecovery = describeModelSelectionSetupRecovery(nextError, 'new-task');
+      setError(modelRecovery ?? describeComposerSendError(nextError, 'new-task'));
+      if (modelRecovery) {
+        await refreshModelProvidersFromControlPlane(client.sdk.models);
+        setModelRecoveryReady(true);
+        window.requestAnimationFrame(() => composerContainerRef.current?.querySelector<HTMLButtonElement>('button[data-run-error-action="choose-model"]')?.focus({ preventScroll: true }));
+      } else {
+        window.requestAnimationFrame(() => composerContainerRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true }));
+      }
     } finally {
       setCreatingRun(false);
     }
+  };
+
+  const openComposerModelPicker = () => {
+    composerContainerRef.current?.querySelector<HTMLButtonElement>('button[aria-label="Choose model"]')?.click();
   };
 
   return (
@@ -174,7 +197,7 @@ export function EmptyWorkbenchPage() {
           </header>
 
           <div ref={composerContainerRef} className="relative w-full rounded-md border border-wg-border-default bg-wg-bg-surface shadow-sm focus-within:border-wg-border-strong focus-within:ring-1 focus-within:ring-wg-border-strong transition-all">
-            {error && <RunErrorNoticePanel notice={error} onOpenDiagnostics={() => setDiagnosticsOpen(true)} className="m-2" />}
+            {error && <RunErrorNoticePanel notice={error} onOpenDiagnostics={() => setDiagnosticsOpen(true)} onChooseModel={openComposerModelPicker} className="m-2" />}
             <WorkbenchComposerInput
               value={text}
               onValueChange={setText}

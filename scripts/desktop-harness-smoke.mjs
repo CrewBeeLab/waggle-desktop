@@ -30,6 +30,7 @@ const recoveredSessionIds = ['desktop_session_harness_recovered_a', 'desktop_ses
 const recoveredEventSequences = [41, 57, 73];
 const retryableTask = 'Retry the exact harness task after a temporary timeout';
 const outputLimitTask = 'Produce a long report that exceeded the configured output budget';
+const staleModelTask = 'Keep this task while the server model changes';
 const confirmationId = 'confirmation_harness_patch';
 const diffId = 'diff_harness_patch';
 const changedPath = 'src/middleware/auth.ts';
@@ -106,6 +107,7 @@ const state = {
   crossProjectFlowConfirmationListRequests: 0,
   retryConfirmationListRequests: 0,
   outputLimitRecoveryConfirmationListRequests: 0,
+  modelPolicyRecoveryConfirmationListRequests: 0,
   activeTaskSnapshotFlowConfirmationListRequests: 0,
   sessionPreferenceConfirmationListRequests: 0,
   sessionDraftConfirmationListRequests: 0,
@@ -129,6 +131,9 @@ const state = {
   artifactProvenanceRequests: [],
   failNextSessionRun: false,
   failedSessionRunRequests: 0,
+  failNextModelPolicyDenied: false,
+  modelPolicyDeniedIdempotencyKey: undefined,
+  modelPolicyDeniedRequests: 0,
   runFixture: 'approval',
   failBootstrapRequests: false,
   bootstrapFailureRequests: 0,
@@ -977,6 +982,19 @@ function createMockControlPlane() {
       if (request.method === 'POST' && pathname.match(/^\/waggle\/v1\/sessions\/[^/]+\/runs$/)) {
         const body = await readJson(request);
         state.sessionRunRequests.push(body);
+        if (state.failNextModelPolicyDenied || (state.modelPolicyDeniedIdempotencyKey && body?.runOptions?.idempotencyKey === state.modelPolicyDeniedIdempotencyKey)) {
+          state.failNextModelPolicyDenied = false;
+          state.modelPolicyDeniedIdempotencyKey = body?.runOptions?.idempotencyKey;
+          state.modelPolicyDeniedRequests += 1;
+          state.modelConnections = state.modelConnections.map((connection) => connection.id === 'harness-team'
+            ? { ...connection, status: 'disabled', updatedAt: now() }
+            : connection);
+          return json(response, 409, {
+            error: 'run_model_policy_denied',
+            message: 'HARNESS_PRIVATE_MODEL_POLICY_BODY',
+            details: { reason: 'model_connection_disabled', connectionId: 'harness-team', privateDetail: 'HARNESS_PRIVATE_MODEL_POLICY_BODY' },
+          });
+        }
         // Keep creation open long enough to verify immediate submission
         // feedback before the Control Plane returns a canonical Run id.
         await new Promise((resolve) => setTimeout(resolve, 1_500));
@@ -1858,13 +1876,18 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     };
     state.capabilityRefreshDelayMs = 250;
     await call(`
-      const refresh = document.querySelector('button[aria-label="Refresh workbench"]');
+      let refresh = document.querySelector('button[aria-label="Refresh workbench"]');
       const selected = document.querySelector('button[data-session-id][aria-current="page"]');
       if (!refresh || !selected) throw new Error('Capability refresh precondition is unavailable');
       window.__waggleRefreshHarness = { href: location.href, sessionId: selected.dataset.sessionId, draft: document.querySelector('textarea')?.value ?? '' };
       refresh.click();
       refresh.click();
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const inFlightDeadline = Date.now() + 1000;
+      while (Date.now() < inFlightDeadline) {
+        refresh = document.querySelector('button[aria-label="Refresh workbench"]');
+        if (refresh?.disabled) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
       if (!refresh.disabled || refresh.getAttribute('aria-busy') !== 'true' || !refresh.querySelector('.animate-spin')) throw new Error('Refresh did not expose one truthful in-flight state: ' + refresh.outerHTML);
       if (!document.querySelector('button[data-session-id="' + window.__waggleRefreshHarness.sessionId + '"]')) throw new Error('Refresh removed usable Session state while requests were pending');
       await h.waitText('Project data and capabilities refreshed.', 12000);
@@ -2936,6 +2959,89 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       throw new Error(`Output-limit recovery caused confirmation refresh fanout. requests=${state.outputLimitRecoveryConfirmationListRequests}`);
     }
   });
+  await runUserFlowStep(['FE-RUN-16', 'FE-A11Y-01', 'FE-SEC-03'], 'Recover a stale server model selection without losing the draft or leaking policy details', async () => {
+    const catalogRequestsBefore = state.modelCatalogRequests;
+    const connectionRequestsBefore = state.modelConnectionRequests;
+    const sessionRunRequestsBefore = state.sessionRunRequests.length;
+    const confirmationRequestsBefore = state.confirmationListRequests;
+    const runMutationCountBefore = state.requestLog.filter((entry) => entry.method === 'POST' && (/\/sessions\/[^/]+\/runs$/.test(entry.pathname) || /\/runs\/[^/]+\/(execute|cancel)$/.test(entry.pathname))).length;
+    state.failNextModelPolicyDenied = true;
+    await call(`
+      let model = document.querySelector('button[aria-label="Choose model"]');
+      if (!model?.textContent?.includes('Harness Team')) {
+        model?.click();
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        const team = document.querySelector('button[title="Use Harness team model"]');
+        if (!team) throw new Error('Stale-model fixture could not select Harness Team');
+        team.click();
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        model = document.querySelector('button[aria-label="Choose model"]');
+      }
+      if (!model?.textContent?.includes('Harness Team') || !model.textContent.includes('Harness team model')) throw new Error('Stale-model fixture did not start from the selected Harness Team connection: ' + model?.textContent);
+      await h.setTextarea('${staleModelTask}');
+      const send = document.querySelector('button[title="Send message"]');
+      if (!send) throw new Error('Stale-model fixture could not find the Send action');
+      send.click();
+      await h.waitText('Model connection changed', 12000);
+      await h.waitText('was disabled on this Control Plane', 12000);
+      await h.waitText('Choose an active model connection, then send again.', 12000);
+      const action = document.querySelector('button[data-run-error-action="choose-model"]');
+      const bounds = action?.getBoundingClientRect();
+      if (!action || !bounds || bounds.height < 32 || bounds.width < 32) throw new Error('Choose model recovery action is smaller than 32px');
+      if (document.activeElement !== action) throw new Error('Stale-model recovery did not focus Choose model after refreshing Catalog and Connections');
+      if (document.querySelector('textarea')?.value !== '${staleModelTask}') throw new Error('Stale-model rejection changed the Composer draft');
+      const body = document.body.innerText;
+      for (const privateValue of ['HARNESS_PRIVATE_MODEL_POLICY_BODY', 'harness-team', 'model_connection_disabled']) {
+        if (body.includes(privateValue)) throw new Error('Stale-model recovery leaked private policy data: ' + privateValue);
+      }
+      if (!model.textContent.includes('Harness Team')) throw new Error('Catalog refresh silently replaced the selected model');
+      if (!document.querySelector('button[title="Choose or connect a model"]')) throw new Error('Disabled model selection did not block resubmission');
+      return true;
+    `);
+    const staleAttempts = state.sessionRunRequests.slice(sessionRunRequestsBefore);
+    const staleIdempotencyKeys = new Set(staleAttempts.map((request) => request?.runOptions?.idempotencyKey).filter(Boolean));
+    if (staleAttempts.length < 1 || staleAttempts.length !== state.modelPolicyDeniedRequests || staleIdempotencyKeys.size !== 1) {
+      throw new Error(`Stale-model transport retries did not preserve one rejected logical Run. attempts=${staleAttempts.length} denied=${state.modelPolicyDeniedRequests} keys=${staleIdempotencyKeys.size}`);
+    }
+    if (state.modelCatalogRequests !== catalogRequestsBefore + 1 || state.modelConnectionRequests !== connectionRequestsBefore + 1) {
+      throw new Error(`Stale-model recovery did not refresh Catalog and Connections exactly once. catalog=${state.modelCatalogRequests - catalogRequestsBefore} connections=${state.modelConnectionRequests - connectionRequestsBefore}`);
+    }
+    const staleRequest = staleAttempts[0];
+    if (staleRequest?.input?.task !== staleModelTask || staleRequest?.modelRequest?.connectionId !== 'harness-team') {
+      throw new Error(`Stale-model request did not preserve its governed selection. request=${JSON.stringify(staleRequest).slice(0, 1200)}`);
+    }
+    if (staleRequest.modelRequest?.baseURL || staleRequest.modelRequest?.credential || staleRequest.modelRequest?.provider) {
+      throw new Error(`Stale-model request mixed server and device model authority. request=${JSON.stringify(staleRequest.modelRequest)}`);
+    }
+    await captureHarnessArtifact(cdp, 'fe-run-16-stale-model-recovery', 'button[data-run-error-action="choose-model"]');
+    await call(`
+      const action = document.querySelector('button[data-run-error-action="choose-model"]');
+      action?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      action?.click();
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      const dialog = document.querySelector('[role="dialog"][aria-label="Choose model"]');
+      const search = document.querySelector('input[aria-label="Search models"]');
+      if (!dialog || document.activeElement !== search) throw new Error('Choose model recovery did not open the picker with search focus');
+      const disabledTeam = Array.from(dialog.querySelectorAll('button[data-model-option][disabled]')).find((button) => button.textContent?.includes('Harness team model'));
+      if (!disabledTeam) throw new Error('Refreshed picker did not mark the stale Harness Team option unavailable');
+      const gateway = document.querySelector('button[title="Use Harness gateway model"]');
+      if (!gateway) throw new Error('Active Harness Gateway recovery option is unavailable');
+      gateway.click();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const model = document.querySelector('button[aria-label="Choose model"]');
+      if (!model?.textContent?.includes('Harness Gateway') || !model.textContent.includes('Harness gateway model')) throw new Error('Active recovery model was not selected: ' + model?.textContent);
+      if (document.querySelector('button[data-run-error-action="choose-model"]') || document.body.innerText.includes('Model connection changed')) throw new Error('Resolved model recovery notice remained visible');
+      if (document.querySelector('textarea')?.value !== '${staleModelTask}') throw new Error('Choosing a replacement model changed the Composer draft');
+      return true;
+    `);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const runMutationCountAfter = state.requestLog.filter((entry) => entry.method === 'POST' && (/\/sessions\/[^/]+\/runs$/.test(entry.pathname) || /\/runs\/[^/]+\/(execute|cancel)$/.test(entry.pathname))).length;
+    if (runMutationCountAfter !== runMutationCountBefore + state.modelPolicyDeniedRequests) throw new Error(`Model recovery caused a blind Run mutation beyond the SDK's idempotent transport retries. before=${runMutationCountBefore} after=${runMutationCountAfter} policyAttempts=${state.modelPolicyDeniedRequests}`);
+    state.modelPolicyRecoveryConfirmationListRequests = state.confirmationListRequests - confirmationRequestsBefore;
+    if (state.modelPolicyRecoveryConfirmationListRequests > 2) throw new Error(`Model policy recovery caused confirmation refresh fanout. requests=${state.modelPolicyRecoveryConfirmationListRequests}`);
+    state.modelConnections = state.modelConnections.map((connection) => connection.id === 'harness-team' ? { ...connection, status: 'active', updatedAt: now() } : connection);
+    await call(`await h.setTextarea(''); return true;`);
+  });
   await runUserFlowStep(['FE-SES-18', 'FE-SES-22', 'FE-SES-23', 'FE-SES-24', 'FE-LIFE-01', 'FE-SEC-10'], 'Recover, understand, open, and safely stop server-owned active tasks after a full renderer restart', async () => {
     const snapshotRequestsBefore = state.activeTaskSnapshotRequests.length;
     const projectSessionRequestsBefore = state.projectSessionListRequests.length;
@@ -3255,7 +3361,7 @@ async function main() {
     if (state.decisionAttempts !== 2 || state.decisions.length !== 1) {
       throw new Error(`Expected one deduplicated failed attempt followed by one successful retry. attempts=${state.decisionAttempts} decisions=${state.decisions.length}`);
     }
-    const successfulRunRequests = state.sessionRunRequests.filter((request) => request?.input?.task !== 'Trigger a transparent run setup failure' && request?.input?.task !== retryableTask);
+    const successfulRunRequests = state.sessionRunRequests.filter((request) => request?.input?.task !== 'Trigger a transparent run setup failure' && request?.input?.task !== retryableTask && request?.input?.task !== staleModelTask);
     if (successfulRunRequests.length !== 1 || state.projectRunRequests.length !== 0) {
       throw new Error(`Expected one successful session-scoped run plus idempotent failure retries and no project-scoped runs. successfulSessionRuns=${successfulRunRequests.length} failedSessionRuns=${state.failedSessionRunRequests} projectRuns=${state.projectRunRequests.length}`);
     }
@@ -3284,6 +3390,7 @@ async function main() {
     const baselineConfirmationListRequests = state.confirmationListRequests
       - state.retryConfirmationListRequests
       - state.outputLimitRecoveryConfirmationListRequests
+      - state.modelPolicyRecoveryConfirmationListRequests
       - state.attentionFlowConfirmationListRequests
       - state.notificationFlowConfirmationListRequests
       - state.crossProjectFlowConfirmationListRequests

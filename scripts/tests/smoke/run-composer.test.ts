@@ -13,6 +13,7 @@ import {
 } from '../../../src/features/runs/composer-file-references.ts';
 import { AssistantTextStreamBuffer, buildTimelineSegments } from '../../../src/features/runs/timeline-segments.ts';
 import { describeComposerSendError, describeLiveRunError } from '../../../src/features/runs/run-error-view-model.ts';
+import { describeModelSelectionSetupRecovery } from '../../../src/features/runs/model-selection-setup-recovery.ts';
 import { describeRunFailureRecovery, formatRunFailureTechnicalDetails, retryTaskForFailure } from '../../../src/features/runs/run-failure-recovery.ts';
 import { createComposerRunOptions } from '../../../src/features/runs/composer-run-request.ts';
 import { deriveRunLoopSummary, hasAssistantMessageEvents, taskStatusLabel } from '../../../src/features/runs/run-view-model.ts';
@@ -1624,6 +1625,10 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runConsole, /Choose or connect a model/);
   assert.match(runConsole, /createComposerRunOptions/);
   assert.match(runConsole, /describeComposerSendError\(error, 'follow-up'\)/);
+  assert.match(runConsole, /describeModelSelectionSetupRecovery\(error, 'follow-up'\)/);
+  assert.match(runConsole, /refreshModelProvidersFromControlPlane\(client\.sdk\.models\)/);
+  assert.match(runConsole, /data-run-error-action="choose-model"/);
+  assert.match(runConsole, /button\[aria-label="Choose model"\]/);
   assert.match(runConsole, /describeLiveRunError\(error\)/);
   assert.match(runConsole, /RunErrorNoticePanel/);
   assert.match(runConsole, /resolveComposerModel/);
@@ -1674,6 +1679,10 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(emptyWorkbench, /flex h-8 w-8 items-center justify-center/);
   assert.match(emptyWorkbench, /createComposerRunOptions/);
   assert.match(emptyWorkbench, /describeComposerSendError\(nextError, 'new-task'\)/);
+  assert.match(emptyWorkbench, /describeModelSelectionSetupRecovery\(nextError, 'new-task'\)/);
+  assert.match(emptyWorkbench, /refreshModelProvidersFromControlPlane\(client\.sdk\.models\)/);
+  assert.match(emptyWorkbench, /data-run-error-action="choose-model"/);
+  assert.match(emptyWorkbench, /button\[aria-label="Choose model"\]/);
   assert.match(emptyWorkbench, /RunErrorNoticePanel/);
   assert.match(emptyWorkbench, /resolveComposerModel/);
   assert.match(emptyWorkbench, /routeSessionId/);
@@ -1733,6 +1742,38 @@ export const verifyRunComposerSmoke = async () => {
   assert.equal(composerServerError.rawError, 'Waggle API request failed: 500 Internal Server Error');
   assert.equal(composerServerError.userImpact, 'Message was not sent.');
 
+  const policyReasons = [
+    'model_connection_not_found',
+    'model_connection_disabled',
+    'model_connection_scope_denied',
+    'model_not_available_on_connection',
+  ];
+  for (const reason of policyReasons) {
+    const recovery = describeModelSelectionSetupRecovery({
+      status: 409,
+      code: 'run_model_policy_denied',
+      responseBody: {
+        error: 'run_model_policy_denied',
+        message: 'PRIVATE_SERVER_POLICY_DETAIL',
+        details: { reason, connectionId: 'private-connection-id', secret: 'PRIVATE_SECRET' },
+      },
+    }, 'follow-up');
+    assert.ok(recovery);
+    assert.equal(recovery.title, 'Model connection changed');
+    assert.equal(recovery.userImpact, 'Message was not sent.');
+    assert.equal(recovery.recoveryAction, 'choose_model');
+    assert.doesNotMatch(JSON.stringify(recovery), /PRIVATE|private-connection-id/);
+  }
+  const newTaskRecovery = describeModelSelectionSetupRecovery({
+    status: 409,
+    code: 'run_model_policy_denied',
+    responseBody: { details: { reason: 'model_connection_disabled' } },
+  }, 'new-task');
+  assert.equal(newTaskRecovery?.userImpact, 'Task was not started.');
+  assert.equal(describeModelSelectionSetupRecovery({ status: 409, code: 'run_model_policy_denied', responseBody: { details: { reason: 'unknown_reason' } } }, 'follow-up'), undefined);
+  assert.equal(describeModelSelectionSetupRecovery(new Error('409 run_model_policy_denied model_connection_disabled'), 'follow-up'), undefined);
+  assert.equal(describeModelSelectionSetupRecovery({ status: 400, code: 'run_model_policy_denied', responseBody: { details: { reason: 'model_connection_disabled' } } }, 'follow-up'), undefined);
+
   const liveServerError = describeLiveRunError(new Error('Waggle API request failed: 500 Internal Server Error'));
   assert.equal(liveServerError.title, 'Control Plane request failed: 500 Internal Server Error');
   assert.equal(liveServerError.reason, 'Run updates failed on the Control Plane.');
@@ -1743,5 +1784,7 @@ export const verifyRunComposerSmoke = async () => {
   assert.match(runErrorNoticePanel, /role="alert"/);
   assert.match(runErrorNoticePanel, /normalized\.rawError/);
   assert.match(runErrorNoticePanel, /Impact:/);
+  assert.match(runErrorNoticePanel, /data-run-error-action="choose-model"/);
+  assert.match(runErrorNoticePanel, /min-h-8/);
   assert.doesNotMatch(runErrorNoticePanel, /<details/);
 };

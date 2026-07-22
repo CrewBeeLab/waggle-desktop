@@ -280,6 +280,8 @@ FE-SES-24 把 Task activity 从“只能跳转到任务”推进为安全的全�
 
 FE-RUN-15 接收 SDK 0.8.20 的 `model_output_limit_reached/output_limit` 合同，把模型因输出预算停止从泛化失败提升为可恢复的产品语义：普通用户会明确知道部分响应未被 Waggle 当作完成结果，并被引导缩短或拆分任务；服务端判定 `retryable=false` 时不显示盲目 Retry。`Revise task` 只在 Composer 为空时恢复原任务，已有 Session 草稿保持不变，并在同一帧快速输入/点击下读取受控输入的当前值。生产 Electron Harness 证明两条路径均恢复焦点且不产生 Run create/execute/cancel；视觉证据为 `.local/desktop-harness-artifacts/fe-run-15-output-limit-recovery.png`。这直接闭合模型预算合同，不在客户端伪造更高预算或自动重跑。
 
+FE-RUN-16 把模型选择从“提交前静态配置”推进为可恢复的运行时控制面：当 Control Plane 以结构化 `409 run_model_policy_denied` 表明连接已删除、禁用、越权或不再提供该模型时，新任务与会话 follow-up 都保留草稿，并各刷新一次 Catalog/Connections。界面不会静默切换默认模型，也不会展示服务端 message、连接 ID 或私有 details；它阻断再次发送、把焦点交给 `Choose model`，并只在用户明确选中可用连接后解除恢复状态。SDK 的幂等传输重试仍被视为一个逻辑请求，选模型动作不创建额外 Run。这与 OpenCode 风格的显式状态和可恢复控制面一致，同时保留 Waggle 的服务端治理权威。
+
 FE-CAP-01 已把 Workbench 刷新从局部文件重读提升为明确的 Project 数据与当前运行能力刷新：Session、Files/Changes、AgentPackages、Model Catalog/Connections 使用一个合并的 busy/error/recovery 流程，重复点击只产生一次逻辑操作。暂时性 Session 或 AgentPackage 错误保留最后可用状态，真实 `503` 与 Diagnostics 可见；服务端未携带 `latestRunSummary` 时不会把更新的事件流审批/终态降级成 `Ready`。Outputs 的首次加载与紧邻刷新共享同一个在途请求，避免将 SDK 有界重试放大。该交付只提供安全的手动刷新，不把当前合同描述成 OpenCode 式 Skill/Tool/AgentPackage 版本化热重载；后者仍属于 Phase 4 的服务端 capability revision/event 工作。
 
 FE-ART-02 已验收 WCP-ART-019 / SDK 0.8.19：Desktop 按精确 capability 读取稳定不透明分页，使用权威元数据与来源摘要；安全文本以 Base64 解码后仅在惰性 `<pre>` 中分页展示，HTML 等主动内容保持仅下载且不会发起预览请求。内容读取对 Project、Artifact、revision、hash、range、用途与 security disposition 全部 fail closed；原生下载由 Main 进程顺序写入分块，取消、切换、Renderer 故障和退出都会清理未完成文件。生产 Electron Harness 覆盖分页、重复项、三次 `503` 后恢复、键盘焦点、路由/草稿保持与无主动内容节点；纯测试覆盖内容反例和精确流式字节，部署态 Control Plane 只读核验确认 capability、权威元数据和安全预览。`artifactRichPreview` 与 `artifactExport` 当前为 false，因此版本分组、普通 Evidence 视图、导出和沙箱富预览仍是明确后续，而不是隐含承诺。

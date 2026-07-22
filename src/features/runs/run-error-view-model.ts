@@ -6,6 +6,7 @@ export type RunErrorNotice = {
   userImpact?: string;
   action: string;
   rawError?: string;
+  recoveryAction?: 'choose_model';
 };
 
 const errorMessage = (error: unknown) => {

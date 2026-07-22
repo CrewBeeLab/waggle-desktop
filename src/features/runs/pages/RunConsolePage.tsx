@@ -16,6 +16,7 @@ import type { ChatMessage } from '@/features/runs/components/ChatStream';
 import { LiveRunEventBuffer, reduceRunViewStateWithoutHistory } from '@/features/runs/live-run-event-buffer';
 import { ToolCallCard } from '@/features/runs/components/ToolCallCard';
 import { describeComposerSendError, describeLiveRunError, type RunErrorNotice } from '@/features/runs/run-error-view-model';
+import { describeModelSelectionSetupRecovery } from '@/features/runs/model-selection-setup-recovery';
 import { confirmationId, deriveRunLoopSummary, hasAssistantMessageEvents } from '@/features/runs/run-view-model';
 import { resolvedConfirmationDecisionsFromEvents, type TimelineToolCallRecord } from '@/features/runs/timeline-segments';
 import { sessionStatusDetail, sessionStatusDotClass, sessionStatusLabel } from '@/features/workbench/session-view-model';
@@ -85,6 +86,7 @@ export function RunConsolePage() {
   const selectedModel = useUIStore((state) => state.selectedModel);
   const reasoningEffort = useUIStore((state) => state.reasoningEffort);
   const modelProviders = useUIStore((state) => state.modelProviders);
+  const refreshModelProvidersFromControlPlane = useUIStore((state) => state.refreshModelProvidersFromControlPlane);
   const setConnectProviderOpen = useUIStore((state) => state.setConnectProviderOpen);
   const composerAuthority = useUIStore((state) => state.composerAuthority);
   const modelLabel = useSelectedModelLabel();
@@ -148,6 +150,7 @@ export function RunConsolePage() {
   const [cancellingRun, setCancellingRun] = useState(false);
   const cancelRequestInFlightRef = useRef(false);
   const [runActionError, setRunActionError] = useState<RunErrorNotice | string | null>(null);
+  const [modelRecoveryReady, setModelRecoveryReady] = useState(false);
   const [localRunId, setLocalRunId] = useState<string | undefined>();
   const [recoveredRunId, setRecoveredRunId] = useState<string | undefined>();
   const [reviewedChangeTargets, setReviewedChangeTargets] = useState<Set<string>>(() => new Set());
@@ -720,6 +723,7 @@ export function RunConsolePage() {
     runCreationInFlightRef.current = true;
     setCreatingRun(true);
     setRetryingRunId(retryOfRunId);
+    setModelRecoveryReady(false);
     setRunActionError(null);
     const task = taskInput.trim();
     const draftBeforeRetry = composerText;
@@ -747,8 +751,16 @@ export function RunConsolePage() {
     } catch (error) {
       setOptimisticMessages((current) => current.filter((message) => message.runId !== pendingRunId));
       setComposerText(retryOfRunId ? draftBeforeRetry : task);
-      setRunActionError(describeComposerSendError(error, 'follow-up'));
-      focusWithPaintFallback(() => composerContainerRef.current?.querySelector('textarea'));
+      const modelRecovery = describeModelSelectionSetupRecovery(error, 'follow-up');
+      setRunActionError(modelRecovery ?? describeComposerSendError(error, 'follow-up'));
+      if (modelRecovery) {
+        await refreshModelProvidersFromControlPlane(client.sdk.models);
+        setModelRecoveryReady(true);
+        focusWithPaintFallback(() => composerContainerRef.current?.querySelector('button[data-run-error-action="choose-model"]'));
+      } else {
+        setModelRecoveryReady(false);
+        focusWithPaintFallback(() => composerContainerRef.current?.querySelector('textarea'));
+      }
     } finally {
       runCreationInFlightRef.current = false;
       setCreatingRun(false);
@@ -757,6 +769,10 @@ export function RunConsolePage() {
   };
 
   const createFollowUpRun = async () => submitTask(composerText);
+
+  const openComposerModelPicker = () => {
+    composerContainerRef.current?.querySelector<HTMLButtonElement>('button[aria-label="Choose model"]')?.click();
+  };
 
   const retryFailedRun = async (failedRunId: string, projectedTask?: string) => {
     const originalTask = projectedTask?.trim();
@@ -775,6 +791,13 @@ export function RunConsolePage() {
     if (!composer?.value.trim() && originalTask) setComposerText(originalTask);
     focusWithPaintFallback(() => composerContainerRef.current?.querySelector('textarea'));
   };
+
+  useEffect(() => {
+    if (modelRecoveryReady && typeof runActionError !== 'string' && runActionError?.recoveryAction === 'choose_model' && !modelNeedsConnection) {
+      setModelRecoveryReady(false);
+      setRunActionError(null);
+    }
+  }, [modelNeedsConnection, modelRecoveryReady, runActionError]);
 
   const handleComposerAction = () => {
     if (isOffline) {
@@ -954,7 +977,7 @@ export function RunConsolePage() {
 
       <div className="z-10 flex-shrink-0 border-t border-wg-border-subtle bg-wg-bg-app p-4 pb-6" onClick={(event) => event.stopPropagation()}>
         <div ref={composerContainerRef} className="relative mx-auto w-full max-w-4xl rounded-md border border-wg-border-default bg-wg-bg-surface shadow-sm focus-within:border-wg-border-strong focus-within:ring-1 focus-within:ring-wg-border-strong transition-all">
-          {runActionError && <RunErrorNoticePanel notice={runActionError} onOpenDiagnostics={() => setDiagnosticsOpen(true)} className="m-2 mb-0" />}
+          {runActionError && <RunErrorNoticePanel notice={runActionError} onChooseModel={openComposerModelPicker} onOpenDiagnostics={() => setDiagnosticsOpen(true)} className="m-2 mb-0" />}
           <WorkbenchComposerInput
             value={composerText}
             onValueChange={setComposerText}
