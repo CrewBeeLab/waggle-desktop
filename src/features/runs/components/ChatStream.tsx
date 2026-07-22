@@ -50,6 +50,21 @@ type ActivityItem = {
   detail?: string;
 };
 
+type PendingDiffApprovalIdentity = {
+  diffId?: string;
+  toolCallId?: string;
+  target?: string;
+};
+
+export const isDiffReviewOwnedByPendingApproval = (
+  diff: Extract<TimelineSegment, { type: 'diff_summary' }>,
+  approvals: readonly PendingDiffApprovalIdentity[],
+) => approvals.some((approval) => (
+  (approval.diffId !== undefined && approval.diffId === diff.diffId)
+  || (approval.toolCallId !== undefined && approval.toolCallId === diff.toolCallId)
+  || (approval.target !== undefined && diff.changedFilePaths.includes(approval.target))
+));
+
 const record = (value: unknown): Record<string, unknown> | undefined => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined);
 const StableMarkdown = lazy(() => import('@/features/runs/components/StableMarkdown'));
 
@@ -244,6 +259,10 @@ function ConversationTimeline({ segments, visibleText, developerMode, pendingCon
       requiredReview: confirmationToolName(confirmation).toLowerCase().includes('shell') ? 'command' as const : 'diff' as const,
     }))
     .filter((confirmation) => !existingApprovals.has(confirmation.id));
+  const pendingDiffApprovals = [
+    ...segments.flatMap((segment) => segment.type === 'approval' && segment.status === 'needs_approval' && segment.requiredReview === 'diff' ? [segment] : []),
+    ...inlinePendingConfirmations,
+  ];
 
   return (
     <div className="space-y-5">
@@ -251,6 +270,7 @@ function ConversationTimeline({ segments, visibleText, developerMode, pendingCon
         <TimelineSegmentView
           key={segment.id}
           segment={segment}
+          diffReviewOwnedByApproval={segment.type === 'diff_summary' && isDiffReviewOwnedByPendingApproval(segment, pendingDiffApprovals)}
           visibleText={visibleText[segment.id]}
           developerMode={developerMode}
           onSelectTool={onSelectTool}
@@ -303,7 +323,7 @@ function ConversationTimeline({ segments, visibleText, developerMode, pendingCon
   );
 }
 
-const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visibleText, developerMode, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation, confirmationDecisionInFlight, onRetryRun, onReviseRun, retryTask, onOpenModelSettings, onOpenDiagnostics, retrying = false }: { segment: TimelineSegment; visibleText?: string; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string, diffId?: string) => void; onApproveConfirmation?: (confirmationId: string) => void | Promise<void>; onDenyConfirmation?: (confirmationId: string) => void | Promise<void>; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none', diffId?: string) => boolean; confirmationDecisionInFlight?: 'approve' | 'deny'; onRetryRun?: (runId: string, task?: string) => void | Promise<void>; onReviseRun?: (task?: string) => void; retryTask?: string; onOpenModelSettings?: () => void; onOpenDiagnostics?: () => void; retrying?: boolean }) {
+const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visibleText, developerMode, diffReviewOwnedByApproval = false, onSelectTool, onReviewDiff, onApproveConfirmation, onDenyConfirmation, canApproveConfirmation, confirmationDecisionInFlight, onRetryRun, onReviseRun, retryTask, onOpenModelSettings, onOpenDiagnostics, retrying = false }: { segment: TimelineSegment; visibleText?: string; developerMode: boolean; diffReviewOwnedByApproval?: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string, diffId?: string) => void; onApproveConfirmation?: (confirmationId: string) => void | Promise<void>; onDenyConfirmation?: (confirmationId: string) => void | Promise<void>; canApproveConfirmation?: (confirmationId: string, target: string | undefined, requiredReview: 'diff' | 'command' | 'file' | 'none', diffId?: string) => boolean; confirmationDecisionInFlight?: 'approve' | 'deny'; onRetryRun?: (runId: string, task?: string) => void | Promise<void>; onReviseRun?: (task?: string) => void; retryTask?: string; onOpenModelSettings?: () => void; onOpenDiagnostics?: () => void; retrying?: boolean }) {
   if (segment.type === 'user_message') return <ChatBubble role="user" text={segment.text} pending={segment.status === 'running' || segment.status === 'pending'} />;
   if (segment.type === 'assistant_text') {
     const displayText = segment.streaming ? visibleText ?? '' : segment.text;
@@ -315,7 +335,7 @@ const TimelineSegmentView = memo(function TimelineSegmentView({ segment, visible
     const previewLimit = 5;
     const remaining = Math.max(0, segment.changedFiles.length - previewLimit);
     const detail = [...segment.changedFiles.slice(0, previewLimit), ...(remaining > 0 ? [`+${remaining} more files`] : [])].join('\n');
-    return <InlineSummarySegment icon="diff" title={segment.summary} detail={detail} onAction={() => onReviewDiff?.(segment.changedFilePaths[0])} actionLabel="Review diff" />;
+    return <InlineSummarySegment icon="diff" title={segment.summary} detail={detail} onAction={diffReviewOwnedByApproval ? undefined : () => onReviewDiff?.(segment.changedFilePaths[0])} actionLabel={diffReviewOwnedByApproval ? undefined : 'Review diff'} />;
   }
   if (segment.type === 'artifact') return <InlineSummarySegment icon="file" title={segment.title} detail={segment.path ?? segment.artifactId} />;
   if (segment.type === 'approval') {

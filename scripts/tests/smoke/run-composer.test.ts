@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { ClientRunEvent, RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { buildActivities, buildLiveMessages, ChatStream } from '../../../src/features/runs/components/ChatStream.tsx';
+import { buildActivities, buildLiveMessages, ChatStream, isDiffReviewOwnedByPendingApproval } from '../../../src/features/runs/components/ChatStream.tsx';
 import { StableMarkdown } from '../../../src/features/runs/components/StableMarkdown.tsx';
 import { LiveRunEventBuffer, reduceRunViewStateWithoutHistory } from '../../../src/features/runs/live-run-event-buffer.ts';
 import {
@@ -868,6 +868,24 @@ const verifyApprovalDiffArtifactTimelineSmoke = () => {
   assert.ok(approval?.actions.includes('approve_once'));
   const diff = timeline.find((segment) => segment.type === 'diff_summary');
   assert.equal(diff?.changedFiles[0], 'src/app.ts +3 -1');
+  assert.ok(diff && approval && isDiffReviewOwnedByPendingApproval(diff, [approval]), 'the pending approval must own the matching diff review action');
+  assert.ok(diff && isDiffReviewOwnedByPendingApproval({ ...diff, toolCallId: 'call_patch' }, [{ toolCallId: 'call_patch' }]), 'tool-call identity must suppress a duplicate diff review action');
+  assert.ok(diff && isDiffReviewOwnedByPendingApproval(diff, [{ target: 'src/app.ts' }]), 'the governed target path must suppress a duplicate diff review action');
+  assert.ok(diff && !isDiffReviewOwnedByPendingApproval(diff, [{ diffId: 'diff_other', toolCallId: 'call_other', target: 'src/other.ts' }]), 'an unrelated approval must preserve the diff summary review action');
+
+  const pendingMarkup = renderToStaticMarkup(createElement(ChatStream, {
+    events,
+    developerMode: false,
+    onReviewDiff: () => undefined,
+  }));
+  assert.equal(pendingMarkup.match(/Review diff/g)?.length, 1, 'a pending diff must expose one review action in its approval card');
+
+  const standaloneMarkup = renderToStaticMarkup(createElement(ChatStream, {
+    events: events.slice(0, 2),
+    developerMode: false,
+    onReviewDiff: () => undefined,
+  }));
+  assert.equal(standaloneMarkup.match(/Review diff/g)?.length, 1, 'a diff without an approval must retain its summary review action');
 };
 
 const verifyResolvedApprovalBecomesTerminalSmoke = () => {
