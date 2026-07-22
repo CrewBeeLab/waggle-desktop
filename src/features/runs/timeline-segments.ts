@@ -1,4 +1,4 @@
-import type { RunEvent as SdkRunEvent, ToolCallPublicView, ToolPreview as SdkToolPreview } from '@crewbeelab/waggle-sdk/contracts';
+import type { RunEvent as SdkRunEvent, ToolCallPublicView, ToolFailure, ToolPreview as SdkToolPreview } from '@crewbeelab/waggle-sdk/contracts';
 import { OrderedRunEventQueue, parseRunEvent } from '@crewbeelab/waggle-sdk/events';
 import type { ClientRunEvent, RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import {
@@ -63,6 +63,7 @@ export interface ToolCallSegment extends TimelineSegmentBase {
   durationMs?: number;
   status: Exclude<TimelineStatus, 'pending'>;
   risk?: 'low' | 'medium' | 'high' | 'critical';
+  failure?: ToolFailure;
 }
 
 export interface ApprovalSegment extends TimelineSegmentBase {
@@ -341,6 +342,23 @@ const toolCallIdFromPayload = (payload: Record<string, unknown> | undefined, eve
   ?? `${event.runId}:tool:${event.sequence}`;
 
 const durationFromPayload = (payload: Record<string, unknown> | undefined) => numberValue(payload?.durationMs) ?? numberValue(payload?.elapsedMs) ?? numberValue(payloadOutput(payload)?.durationMs);
+
+const toolFailureFromValue = (value: unknown): ToolFailure | undefined => {
+  const failure = record(value);
+  const category = stringValue(failure?.category) as ToolFailure['category'];
+  const code = stringValue(failure?.code);
+  const reason = stringValue(failure?.reason);
+  const recoveryAction = stringValue(failure?.recoveryAction) as ToolFailure['recoveryAction'];
+  if (!category || !code || !reason || !recoveryAction || typeof failure?.retryable !== 'boolean') return undefined;
+  return {
+    category,
+    code,
+    reason,
+    recoveryAction,
+    retryable: failure.retryable,
+    ...(stringValue(failure.inputFingerprint) ? { inputFingerprint: stringValue(failure.inputFingerprint) } : {}),
+  };
+};
 
 const statusFromString = (value: unknown): ToolCallSegment['status'] | undefined => {
   const status = stringValue(value)?.toLowerCase();
@@ -674,6 +692,7 @@ const upsertToolSegment = (segments: TimelineSegment[], event: NormalizedRunEven
     durationMs: numberValue(publicView?.durationMs) ?? durationFromPayload(payload) ?? existing?.durationMs,
     status: status === 'running' ? existing?.status === 'needs_approval' ? 'needs_approval' : 'running' : status,
     risk: stringValue(publicView?.riskLevel) as ToolCallSegment['risk'] | undefined ?? existing?.risk,
+    failure: toolFailureFromValue(publicView?.failure) ?? toolFailureFromValue(payload?.failure) ?? existing?.failure,
   };
 
   if (existing) {
@@ -1061,6 +1080,7 @@ const mapSdkToolSegment = (segment: Extract<SdkTimelineSegment, { kind: 'tool_ca
     durationMs: publicView.durationMs ?? durationFromPayload(payload),
     status,
     risk: stringValue(publicView.riskLevel) as ToolCallSegment['risk'] | undefined,
+    failure: publicView.failure,
   };
 };
 
@@ -1116,6 +1136,7 @@ const applyToolCallRecords = (segments: TimelineSegment[], toolCalls: readonly T
     segment.durationMs = numberValue(publicView?.durationMs ?? toolCall.durationMs) ?? segment.durationMs;
     segment.inputPreview = inputPreview ?? segment.inputPreview;
     segment.outputPreview = outputPreview ?? segment.outputPreview;
+    segment.failure = publicView?.failure ?? segment.failure;
     if ((status === 'denied' || status === 'failed') && !publicView) {
       segment.summary = toolFailureDetail(payload) ?? toolSummary(segment.toolName, target, status, payload);
     } else if (status === 'needs_approval' && !publicView) {

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ComponentType } from 'react';
 import type { RunEvidenceBundle } from '@crewbeelab/waggle-sdk/interactive';
-import type { JsonObject, ProjectFileContentResponse, RunModelSurface, RunPermissionBoundaryView, RunProviderSurface } from '@crewbeelab/waggle-sdk/contracts';
+import type { JsonObject, ProjectFileContentResponse, RunModelSurface, RunPermissionBoundaryView, RunProviderSurface, ToolFailure } from '@crewbeelab/waggle-sdk/contracts';
 import { Activity, AlertTriangle, Braces, Check, CheckCircle2, Circle, Clock3, Copy, Download, FileCode2, GitPullRequest, LoaderCircle, RefreshCw, ShieldQuestion, X } from 'lucide-react';
 import { createBoundedJsonPreview } from '@/app/layout/bounded-json-preview';
 import { countEvidenceItems, projectProductActivity, settledValue, summarizeRunEvent } from '@/app/layout/inspector-view-model';
@@ -12,6 +12,15 @@ import { demoProviderAvailability, demoRunModelSurface, demoRunProviderSurface }
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 const ArtifactDetailsPanel = lazy(() => import('@/features/workbench/components/ArtifactDetailsPanel'));
+
+const toolRecoveryLabel = (action: ToolFailure['recoveryAction']) => ({
+  revise_input: 'Revise the requested action.',
+  request_permission: 'Review the required permission.',
+  inspect_workspace: 'Inspect the governed workspace and choose a valid target.',
+  retry: 'Retry if the task does not continue automatically.',
+  contact_operator: 'Open Diagnostics and contact the Control Plane operator.',
+  stop: 'Stop the task before continuing.',
+}[action]);
 
 interface InspectorTabDefinition {
   id: InspectorTab;
@@ -135,8 +144,13 @@ export function ContextualInspector() {
   }, [developerMode]);
 
   useEffect(() => {
-    if (selectedObject.type === 'toolCall' || selectedObject.type === 'confirmation') {
+    if (selectedObject.type === 'confirmation') {
       setActiveTab('approval');
+      return;
+    }
+
+    if (selectedObject.type === 'toolCall') {
+      setActiveTab('details');
       return;
     }
 
@@ -665,6 +679,7 @@ export function ContextualInspector() {
                       <div className="mt-1 font-mono text-[11px] text-wg-text-faint">{selectedToolDetail.toolName} · {selectedToolDetail.status}{selectedToolDetail.durationMs ? ` · ${selectedToolDetail.durationMs}ms` : ''}</div>
                       {selectedToolDetail.target && <div className="mt-2 truncate font-mono text-xs text-wg-text-secondary">{selectedToolDetail.target}</div>}
                       <p className="mt-2 text-xs leading-relaxed text-wg-text-muted">{selectedToolDetail.summary}</p>
+                      {selectedToolDetail.failure && <div data-tool-failure-recovery className="mt-3 rounded border border-wg-border-subtle bg-wg-bg-app px-2.5 py-2 text-xs text-wg-text-secondary"><span className="font-medium text-wg-text-primary">Recovery:</span> {toolRecoveryLabel(selectedToolDetail.failure.recoveryAction)}</div>}
                     </div>
                     {[selectedToolDetail.inputPreview, selectedToolDetail.outputPreview].filter(Boolean).map((preview) => (
                       <div key={`${preview?.label ?? 'preview'}:${preview?.path ?? ''}`} className="rounded border border-wg-border-subtle bg-wg-bg-surface p-3">

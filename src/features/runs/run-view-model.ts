@@ -1,4 +1,4 @@
-import type { RunEvent } from '@crewbeelab/waggle-sdk/contracts';
+import type { RunEvent, RunProgressPhase } from '@crewbeelab/waggle-sdk/contracts';
 import type { RunViewState } from '@crewbeelab/waggle-sdk/interactive';
 import { createRunLoopStripState, reduceRunLoopStripEvent } from '@crewbeelab/waggle-sdk/view';
 
@@ -23,6 +23,27 @@ export const humanizeRunEvent = (type: string) => {
   if (normalized.includes('evidence')) return 'Audit updated';
   if (normalized.includes('terminal') || normalized.includes('complete')) return 'Task completed';
   return type.replace(/[._-]+/g, ' ');
+};
+
+const runProgressPresentation: Record<RunProgressPhase, { label: string; detail: string; chips: string[] }> = {
+  preparing: { label: 'Preparing task', detail: 'Resolving governed context and permissions.', chips: ['Preparing context'] },
+  model: { label: 'Working with model', detail: 'The model is reasoning or producing a response.', chips: ['Model active'] },
+  tool: { label: 'Using tools', detail: 'A governed tool action is in progress.', chips: ['Tool active'] },
+  waiting_for_confirmation: { label: 'Waiting for your approval', detail: 'Review the requested action before the agent continues.', chips: ['Action required'] },
+  finalizing: { label: 'Finalizing', detail: 'Saving the response, changes, and evidence.', chips: ['Recording evidence'] },
+};
+
+export const latestRunProgress = (events: RunViewState['events'], runId?: string) => {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (event.kind !== 'run_event' || event.type !== 'run.progress' || (runId && event.runId !== runId)) continue;
+    const payload = jsonRecord(event.payload);
+    const phase = jsonString(payload?.phase) as RunProgressPhase;
+    const lastProgressAt = jsonString(payload?.lastProgressAt);
+    if (!Object.hasOwn(runProgressPresentation, phase) || !lastProgressAt || !Number.isFinite(Date.parse(lastProgressAt))) continue;
+    return { phase, lastProgressAt, ...runProgressPresentation[phase] };
+  }
+  return null;
 };
 
 export const deriveRunLoopSummary = (state: RunViewState | null, options: {
@@ -87,6 +108,8 @@ export const deriveRunLoopSummary = (state: RunViewState | null, options: {
   if (actionRequired) {
     return { label: sdkStrip.phase === 'waiting_for_approval' ? 'Waiting for your approval' : 'Waiting for your approval', detail: sdkStrip.detail ?? 'Review the requested action before the agent continues.', chips: ['Review diff', `${actionCount || 1} action required`] };
   }
+  const publicProgress = latestRunProgress(state.events);
+  if (publicProgress) return publicProgress;
   if (latestActivityType?.includes('artifact')) return { label: 'Writing artifacts', detail: 'Saving generated output.', chips: ['Artifact updated'] };
   if (latestActivityType?.includes('patch') || latestActivityType?.includes('write')) return { label: 'Applying changes', detail: 'Preparing file changes.', chips: ['Preparing patch'] };
   if (latestActivityType?.startsWith('tool.call.') && latestActivityType.includes('failed')) return { label: 'Reviewing tool issue', detail: 'The agent is deciding how to continue after a failed tool.', chips: ['Tool result available'] };

@@ -288,6 +288,8 @@ FE-ART-02 已验收 WCP-ART-019 / SDK 0.8.19：Desktop 按精确 capability 读�
 
 FE-ART-03 将 Artifact provenance 从静态说明变为可操作闭环：普通用户可回到来源任务，存在 `diffRef` 时可直接打开精确 governed Changes；两个动作都先重读 active Project、Run 与所属 Session，并校验 `runRef/evidenceRef/diffRef` 一致性。陈旧、撤权、跨 Project 或引用漂移只会在原位显示可恢复错误，不会把缓存引用当作授权，也不会产生 execute/cancel。生产 Electron Harness 已注入 Project `403` 并证明请求在 Session 导航前停止，恢复后精确打开权威 Session/Run；关联变更跳转与完整 Diff/审批回归同时通过。后续缺口收敛为普通 Evidence 视图、版本分组、导出和富类型沙箱，而不再笼统声称来源 Run/Diff 未串联。
 
+FE-CHAT-17 接收 SDK 0.8.21 的 `run.progress` 与结构化 `ToolFailure`，把复杂任务的“仍在运行”提升为服务端权威的 preparing/model/tool/approval/finalizing 阶段，同时保持终态、审批和事件 sequence 的唯一权威。阶段只复用现有 Run 标题，不增加进度面板；旧服务继续走保守事件投影。Tool failure 只在原有紧凑工具行展开区和唯一 Inspector 中显示脱敏 reason 与可操作 recovery action，不解析 message、raw output 或 trace，也不把 input fingerprint 暴露给普通用户。这是 Waggle 相对通用聊天壳的差异化：长链执行的治理状态和恢复选择可见，但界面仍遵守极简与最小必要原则。
+
 FE-EVID-01 修正了 Inspector 文档与产品实现的漂移：普通标签此前声称包含 Activity，实际只有 Developer Activity Log。现在用户可按需打开 product-only Task history；客户端再次检查 `visibility=product`，把 delta、未知事件、payload、raw type 和所有标识丢弃后，只保留创建、准备、工具、审批、产物与终态等可理解里程碑。生产 Harness 故意返回开发事件和消息正文，并连续注入三次 `503`，证明界面 fail closed、一次 Retry 原位恢复、请求次数有界且没有横向标签溢出；视觉证据为 `.local/desktop-harness-artifacts/fe-evid-01-product-task-history.png`。这补齐的是普通任务活动摘要，不冒充完整 Evidence projection；Evidence 详情仍需服务端提供专门的面向用户合同。
 
 ### Phase 1：多任务工作台

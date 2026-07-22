@@ -9,6 +9,9 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   const inspectorViewModel = await readProjectFile('src/app/layout/inspector-view-model.ts');
   assert.match(inspector, /Details/);
   assert.match(inspector, /Approval/);
+  assert.match(inspector, /selectedObject\.type === 'confirmation'[\s\S]*setActiveTab\('approval'\)/);
+  assert.match(inspector, /selectedObject\.type === 'toolCall'[\s\S]*setActiveTab\('details'\)/);
+  assert.match(inspector, /data-tool-failure-recovery/);
   assert.match(inspector, /Changes/);
   assert.match(inspector, /Provider Surface/);
   assert.match(inspector, /Permissions & Scope/);

@@ -499,10 +499,20 @@ const runEvents = () => state.runFixture === 'retryable_failure'
     payload: { toolName: 'workspace.read', path: changedPath, text: `Read ${changedPath}` },
   },
   {
-    id: 'event_harness_tool_denied_started',
+    id: 'event_harness_progress_tool',
     runId,
     sessionId: state.currentSessionId,
     sequence: 7,
+    type: 'run.progress',
+    timestamp: historicalRunActivityAt,
+    visibility: 'product',
+    payload: { phase: 'tool', lastProgressAt: historicalRunActivityAt },
+  },
+  {
+    id: 'event_harness_tool_denied_started',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 8,
     type: 'tool.call.started',
     timestamp: historicalRunActivityAt,
     visibility: 'product',
@@ -527,7 +537,7 @@ const runEvents = () => state.runFixture === 'retryable_failure'
     id: 'event_harness_diff',
     runId,
     sessionId: state.currentSessionId,
-    sequence: 8,
+    sequence: 9,
     type: 'diff.created',
     timestamp: historicalRunActivityAt,
     visibility: 'product',
@@ -543,7 +553,7 @@ const runEvents = () => state.runFixture === 'retryable_failure'
     id: 'event_harness_tool_denied',
     runId,
     sessionId: state.currentSessionId,
-    sequence: 9,
+    sequence: 10,
     type: 'tool.call.denied',
     timestamp: historicalRunActivityAt,
     visibility: 'product',
@@ -562,6 +572,7 @@ const runEvents = () => state.runFixture === 'retryable_failure'
         riskLevel: 'medium',
         inputPreview: { kind: 'terminal', label: 'Input', content: 'python3 long-running-example.py' },
         outputPreview: { kind: 'terminal', label: 'Output', content: 'Denied: shell_policy_default_deny' },
+        failure: { category: 'policy', code: 'shell_policy_default_deny', reason: 'This command is outside the current permission policy.', recoveryAction: 'request_permission', retryable: false, inputFingerprint: 'sha256:harness-redacted' },
       },
     },
   },
@@ -569,7 +580,7 @@ const runEvents = () => state.runFixture === 'retryable_failure'
     id: 'event_harness_confirmation',
     runId,
     sessionId: state.currentSessionId,
-    sequence: 10,
+    sequence: 11,
     type: 'run.waiting_for_confirmation',
     timestamp: historicalRunActivityAt,
     visibility: 'product',
@@ -579,7 +590,7 @@ const runEvents = () => state.runFixture === 'retryable_failure'
     id: 'event_harness_confirmation_resolved',
     runId,
     sessionId: state.currentSessionId,
-    sequence: 11,
+    sequence: 12,
     type: 'confirmation.resolved',
     timestamp: historicalRunActivityAt,
     visibility: 'product',
@@ -590,6 +601,15 @@ const runEvents = () => state.runFixture === 'retryable_failure'
       decision: state.decisions.at(-1)?.decision === 'deny' ? 'rejected' : 'approved',
       confirmedBy: 'harness:user',
     },
+  }, {
+    id: 'event_harness_progress_finalizing',
+    runId,
+    sessionId: state.currentSessionId,
+    sequence: 13,
+    type: 'run.progress',
+    timestamp: historicalRunActivityAt,
+    visibility: 'product',
+    payload: { phase: 'finalizing', lastProgressAt: historicalRunActivityAt },
   }] : []),
 ];
 
@@ -599,7 +619,7 @@ const evidenceEvents = () => [
     id: `event_harness_evidence_${index + 9}`,
     runId,
     sessionId: state.currentSessionId,
-    sequence: index + 11,
+    sequence: index + runEvents().length + 1,
     type: 'message.part.delta',
     timestamp: historicalRunActivityAt,
     visibility: 'developer',
@@ -1195,6 +1215,7 @@ function createMockControlPlane() {
           summary: 'Run command denied', target: 'python3 long-running-example.py', status: 'denied', effect: 'execute', riskLevel: 'medium',
           inputPreview: { kind: 'terminal', label: 'Input', content: 'python3 long-running-example.py' },
           outputPreview: { kind: 'terminal', label: 'Output', content: 'shell_policy_default_deny' },
+          failure: { category: 'policy', code: 'shell_policy_default_deny', reason: 'This command is outside the current permission policy.', recoveryAction: 'request_permission', retryable: false, inputFingerprint: 'sha256:harness-redacted' },
         });
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${runId}/diffs/${diffId}`) {
@@ -2114,8 +2135,10 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       throw new Error(`Cross-project watcher transfer caused confirmation refresh fanout. requests=${state.crossProjectFlowConfirmationListRequests}`);
     }
   });
-  await runUserFlowStep(['FE-CHAT-05', 'FE-CHAT-06', 'FE-SEC-08', 'FE-A11Y-01'], 'Keep denied tool details compact and developer events out of Conversation', async () => {
-    await call(`await h.waitText('shell_policy_default_deny', 12000); const conversation = document.querySelector('[data-conversation-content]'); if (conversation?.textContent?.includes('developer evidence event')) throw new Error('Developer event leaked into normal Conversation'); const tool = document.querySelector('button[data-tool-call-id="tool_harness_denied"]'); if (!tool) throw new Error('Denied tool row not found'); const card = tool.parentElement; if (tool.getAttribute('aria-expanded') !== 'false' || card?.querySelectorAll('pre').length !== 0 || !card?.textContent?.includes('shell_policy_default_deny') || !tool.textContent?.includes('denied')) throw new Error('Denied tool did not start as a compact, understandable row: ' + card?.textContent); tool.click(); await new Promise((resolve) => setTimeout(resolve, 120)); if (tool.getAttribute('aria-expanded') !== 'true' || card?.querySelectorAll('pre').length !== 2) throw new Error('Denied tool details did not expand on demand'); tool.click(); await new Promise((resolve) => setTimeout(resolve, 120)); if (tool.getAttribute('aria-expanded') !== 'false' || card?.querySelectorAll('pre').length !== 0) throw new Error('Denied tool details did not collapse again'); document.querySelector('button[aria-label="Close Inspector"]')?.click(); return true;`);
+  await runUserFlowStep(['FE-CHAT-05', 'FE-CHAT-06', 'FE-CHAT-17', 'FE-SEC-08', 'FE-A11Y-01'], 'Keep denied tool details compact and developer events out of Conversation', async () => {
+    await call(`await h.waitText('shell_policy_default_deny', 12000); const conversation = document.querySelector('[data-conversation-content]'); if (conversation?.textContent?.includes('developer evidence event')) throw new Error('Developer event leaked into normal Conversation'); const tool = document.querySelector('button[data-tool-call-id="tool_harness_denied"]'); if (!tool) throw new Error('Denied tool row not found'); const card = tool.parentElement; if (tool.getAttribute('aria-expanded') !== 'false' || card?.querySelectorAll('pre').length !== 0 || !card?.textContent?.includes('shell_policy_default_deny') || !tool.textContent?.includes('denied')) throw new Error('Denied tool did not start as a compact, understandable row: ' + card?.textContent); tool.click(); await new Promise((resolve) => setTimeout(resolve, 120)); const recovery = card?.querySelector('[data-tool-failure-recovery]'); if (tool.getAttribute('aria-expanded') !== 'true' || card?.querySelectorAll('pre').length !== 2 || !recovery?.textContent?.includes('Review the required permission')) throw new Error('Denied tool details did not expose the structured recovery action: ' + card?.textContent); const inspectorRecovery = document.querySelector('[data-workbench-inspector-mode] [data-tool-failure-recovery]'); if (!inspectorRecovery?.textContent?.includes('Review the required permission')) throw new Error('Tool Inspector lost the structured recovery action'); return true;`);
+    await captureHarnessArtifact(cdp, 'fe-chat-17-structured-tool-recovery', '[data-workbench-inspector-mode] [data-tool-failure-recovery]');
+    await call(`const tool = document.querySelector('button[data-tool-call-id="tool_harness_denied"]'); const card = tool?.parentElement; tool?.click(); await new Promise((resolve) => setTimeout(resolve, 120)); if (tool?.getAttribute('aria-expanded') !== 'false' || card?.querySelectorAll('pre').length !== 0) throw new Error('Denied tool details did not collapse again'); document.querySelector('button[aria-label="Close Inspector"]')?.click(); return true;`);
   });
   await runUserFlowStep(['FE-EVID-01', 'FE-VIS-05', 'FE-VIS-09'], 'Review a plain-language product task history through a non-duplicated Inspector entry', async () => {
     const eventRequestStart = state.eventRequests.length;
@@ -2287,7 +2310,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
   if (state.rightContextConfirmationListRequests > 1) throw new Error(`Right governed-context review caused confirmation refresh fanout. requests=${state.rightContextConfirmationListRequests}`);
   await runUserFlowStep(['FE-CHG-04'], 'Copy a selected changed path with honest feedback', async () => {
     await cdp.send('Page.bringToFront');
-    await call(`window.focus(); await new Promise((resolve) => setTimeout(resolve, 80)); await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Changes"]'); const first = document.querySelector('button[aria-label="Change ${changedPath}"]'); if (!first) throw new Error('Primary changed path is unavailable'); first.click(); await h.waitText('Copy path', 12000); const nativeClipboard = navigator.clipboard; const copy = document.querySelector('button[aria-label="Copy path"]'); if (!copy || copy.dataset.copyPathStatus !== 'idle') throw new Error('Copy path did not start idle'); copy.click(); const copiedDeadline = Date.now() + 2000; while (Date.now() < copiedDeadline && copy.dataset.copyPathStatus !== 'copied') await new Promise((resolve) => setTimeout(resolve, 25)); const copied = await nativeClipboard.readText(); if (copied !== '${changedPath}' || copy.dataset.copyPathStatus !== 'copied' || copy.getAttribute('aria-label') !== 'Path copied' || copy.textContent?.trim() !== 'Copied') throw new Error('Successful path copy lacked accurate real-clipboard feedback: ' + JSON.stringify({ copied, status: copy.dataset.copyPathStatus, label: copy.getAttribute('aria-label'), text: copy.textContent })); await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Files"]'); const next = document.querySelector('button[aria-label="File README.md"]'); if (!next) throw new Error('Governed README file is unavailable'); next.click(); const resetDeadline = Date.now() + 2000; let reset; while (Date.now() < resetDeadline) { reset = document.querySelector('button[aria-label="Copy path"]'); if (reset?.dataset.copyPathStatus === 'idle') break; await new Promise((resolve) => setTimeout(resolve, 25)); } if (!reset || reset.dataset.copyPathStatus !== 'idle' || document.querySelector('[data-copy-path-error]')) throw new Error('Copy feedback leaked to a different file path'); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('harness_clipboard_unavailable'); } } }); reset.click(); await h.waitText('Clipboard unavailable. Select the path above and copy it manually.', 3000); if (reset.dataset.copyPathStatus !== 'error' || !document.querySelector('[role="alert"][data-copy-path-error]')) throw new Error('Clipboard failure did not expose an actionable alert'); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: nativeClipboard }); reset.click(); const retryDeadline = Date.now() + 2000; while (Date.now() < retryDeadline && reset.dataset.copyPathStatus !== 'copied') await new Promise((resolve) => setTimeout(resolve, 25)); if (reset.dataset.copyPathStatus !== 'copied' || document.querySelector('[data-copy-path-error]') || await nativeClipboard.readText() !== 'README.md') throw new Error('File path copy did not recover through the real clipboard after access returned'); return true;`);
+    await call(`window.focus(); await new Promise((resolve) => setTimeout(resolve, 80)); await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Changes"]'); const first = document.querySelector('button[aria-label="Change ${changedPath}"]'); if (!first) throw new Error('Primary changed path is unavailable'); first.click(); await h.waitText('Copy path', 12000); const nativeClipboard = navigator.clipboard; const copy = document.querySelector('button[aria-label="Copy path"]'); if (!copy || copy.dataset.copyPathStatus !== 'idle') throw new Error('Copy path did not start idle'); copy.click(); const copiedDeadline = Date.now() + 2000; while (Date.now() < copiedDeadline && copy.dataset.copyPathStatus !== 'copied') await new Promise((resolve) => setTimeout(resolve, 25)); const copied = await nativeClipboard.readText(); if (copied !== '${changedPath}' || copy.dataset.copyPathStatus !== 'copied' || copy.getAttribute('aria-label') !== 'Path copied' || copy.textContent?.trim() !== 'Copied') throw new Error('Successful path copy lacked accurate real-clipboard feedback: ' + JSON.stringify({ copied, status: copy.dataset.copyPathStatus, label: copy.getAttribute('aria-label'), text: copy.textContent })); await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Files"]'); const next = document.querySelector('button[aria-label="File README.md"]'); if (!next) throw new Error('Governed README file is unavailable'); next.click(); const resetDeadline = Date.now() + 2000; let reset; while (Date.now() < resetDeadline) { reset = document.querySelector('button[aria-label="Copy path"]'); if (reset?.dataset.copyPathStatus === 'idle') break; await new Promise((resolve) => setTimeout(resolve, 25)); } if (!reset || reset.dataset.copyPathStatus !== 'idle' || document.querySelector('[data-copy-path-error]')) throw new Error('Copy feedback leaked to a different file path'); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('harness_clipboard_unavailable'); } } }); reset.click(); await h.waitText('Clipboard unavailable. Select the path above and copy it manually.', 3000); if (reset.dataset.copyPathStatus !== 'error' || !document.querySelector('[role="alert"][data-copy-path-error]')) throw new Error('Clipboard failure did not expose an actionable alert'); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: nativeClipboard }); window.focus(); reset.focus(); await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); reset.click(); const retryDeadline = Date.now() + 2000; while (Date.now() < retryDeadline && reset.dataset.copyPathStatus !== 'copied') await new Promise((resolve) => setTimeout(resolve, 25)); const retryCopied = await nativeClipboard.readText(); if (reset.dataset.copyPathStatus !== 'copied' || document.querySelector('[data-copy-path-error]') || retryCopied !== 'README.md') throw new Error('File path copy did not recover through the real clipboard after access returned: ' + JSON.stringify({ status: reset.dataset.copyPathStatus, copied: retryCopied, focused: document.hasFocus() })); return true;`);
     await captureHarnessArtifact(cdp, 'fe-chg-04-copy-path', 'button[data-copy-path-status="copied"]');
     await call(`await h.clickSelector('nav[aria-label="Workbench activities"] button[aria-label="Sessions"]'); return true;`);
   });
@@ -2301,7 +2324,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     if (state.decisions.length !== 1) throw new Error(`Successful approval retry was not recorded before continuing. attempts=${state.decisionAttempts} decisions=${state.decisions.length}`);
     await call(`await h.waitText('Permission approved', 12000); const resolved = document.querySelector('[data-confirmation-status="approved"]'); if (!resolved) throw new Error('Resolved approval summary did not replace the action card'); const conversation = document.querySelector('[data-conversation-content]'); const remainingApprove = Array.from(conversation?.querySelectorAll('button') ?? []).some((button) => button.textContent?.trim() === 'Approve once'); if (remainingApprove) throw new Error('Resolved approval still exposed an Approve once action'); return true;`);
   });
-  await runUserFlowStep(['FE-CHAT-16', 'FE-A11Y-01'], 'Show truthful public-update age without overflowing the Run header', async () => {
+  await runUserFlowStep(['FE-CHAT-16', 'FE-CHAT-17', 'FE-A11Y-01'], 'Show truthful public-update age and authoritative phase without overflowing the Run header', async () => {
     await call(`
       await h.waitSelector('[data-run-visible-update-freshness]', 12000);
       const freshness = document.querySelector('[data-run-visible-update-freshness]');
@@ -2309,7 +2332,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       if (!/^Still running · last visible update 2h ago$/.test(freshness.textContent?.trim() ?? '')) throw new Error('Unexpected public-update freshness: ' + freshness.textContent);
       if (!freshness.getAttribute('title')?.includes('Some model work may not produce visible events')) throw new Error('Freshness did not explain the public-event boundary');
       const status = document.querySelector('[data-run-header-status-label]');
-      if (!status || /stalled|failed|complete|approval/i.test(status.textContent ?? '')) throw new Error('Client age changed the authoritative resumed status: ' + status?.textContent);
+      if (!status || status.textContent?.trim() !== 'Using tools') throw new Error('The delivered public run.progress phase was not reflected in the Run header: ' + status?.textContent);
       const detailRow = freshness.parentElement;
       const header = detailRow?.parentElement?.parentElement;
       if (!detailRow || !header) throw new Error('Run header freshness geometry is unavailable');

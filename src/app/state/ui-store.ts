@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { ModelCatalog, ModelConnection, ModelConnectionsResponse, ProjectArtifactView } from '@crewbeelab/waggle-sdk/contracts';
+import type { ModelCatalog, ModelConnection, ModelConnectionsResponse, ProjectArtifactView, ToolFailure } from '@crewbeelab/waggle-sdk/contracts';
 import {
   defaultModelProviders,
   mergeModelProviderSources,
@@ -56,6 +56,7 @@ export interface ToolInspectorSnapshot {
   durationMs?: number;
   inputPreview?: ToolInspectorPreview;
   outputPreview?: ToolInspectorPreview;
+  failure?: ToolFailure;
 }
 
 export interface LastWorkbenchSelection {

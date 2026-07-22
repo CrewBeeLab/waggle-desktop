@@ -16,7 +16,7 @@ import { describeComposerSendError, describeLiveRunError } from '../../../src/fe
 import { describeModelSelectionSetupRecovery } from '../../../src/features/runs/model-selection-setup-recovery.ts';
 import { describeRunFailureRecovery, formatRunFailureTechnicalDetails, retryTaskForFailure } from '../../../src/features/runs/run-failure-recovery.ts';
 import { createComposerRunOptions } from '../../../src/features/runs/composer-run-request.ts';
-import { deriveRunLoopSummary, deriveVisibleRunFreshness, hasAssistantMessageEvents, taskStatusLabel } from '../../../src/features/runs/run-view-model.ts';
+import { deriveRunLoopSummary, deriveVisibleRunFreshness, hasAssistantMessageEvents, latestRunProgress, taskStatusLabel } from '../../../src/features/runs/run-view-model.ts';
 import { readProjectFile } from '../helpers/project.ts';
 
 const verifyMarkdownGfmRenderingSmoke = () => {
@@ -102,6 +102,64 @@ const verifyRepeatedToolLifecycleSnapshotsStayIdempotentSmoke = () => {
   assert.equal(tool.target, 'echo SNAPSHOT_ONCE');
   assert.equal(tool.inputPreview?.content, 'echo SNAPSHOT_ONCE');
   assert.equal(tool.outputPreview?.content?.match(/SNAPSHOT_ONCE/g)?.length, 1);
+};
+
+const verifyAuthoritativeRunProgressSmoke = () => {
+  const events = [
+    { kind: 'run_event', id: 'progress-other', runId: 'run-other', sequence: 1, type: 'run.progress', timestamp: '2026-07-22T08:00:00.000Z', payload: { phase: 'tool', lastProgressAt: '2026-07-22T08:00:00.000Z' } },
+    { kind: 'run_event', id: 'progress-model', runId: 'run-progress', sequence: 2, type: 'run.progress', timestamp: '2026-07-22T08:00:01.000Z', payload: { phase: 'model', lastProgressAt: '2026-07-22T08:00:01.000Z' } },
+    { kind: 'run_event', id: 'progress-malformed', runId: 'run-progress', sequence: 3, type: 'run.progress', timestamp: '2026-07-22T08:00:02.000Z', payload: { phase: 'private_phase', lastProgressAt: 'not-a-time' } },
+    { kind: 'run_event', id: 'progress-tool', runId: 'run-progress', sequence: 4, type: 'run.progress', timestamp: '2026-07-22T08:00:03.000Z', payload: { phase: 'tool', lastProgressAt: '2026-07-22T08:00:03.000Z' } },
+    { kind: 'run_event', id: 'progress-finalizing', runId: 'run-progress', sequence: 5, type: 'run.progress', timestamp: '2026-07-22T08:00:04.000Z', payload: { phase: 'finalizing', lastProgressAt: '2026-07-22T08:00:04.000Z' } },
+  ] as unknown as RunViewState['events'];
+  const progress = latestRunProgress(events, 'run-progress');
+  assert.equal(progress?.phase, 'finalizing');
+  assert.equal(progress?.label, 'Finalizing');
+  assert.equal(progress?.detail, 'Saving the response, changes, and evidence.');
+
+  const summary = deriveRunLoopSummary({
+    status: 'running',
+    completed: false,
+    failed: false,
+    events,
+    pendingConfirmations: [],
+  } as unknown as RunViewState, { disconnected: false, fixture: false, streamError: false });
+  assert.equal(summary.label, 'Finalizing');
+};
+
+const verifyStructuredToolFailureRecoverySmoke = () => {
+  const toolCallId = 'call_workspace_failure';
+  const events = [{
+    kind: 'run_event', id: 'tool-failed', runId: 'run-tool-failure', sessionId: 'session-tool-failure', sequence: 7, type: 'tool.call.failed', timestamp: '2026-07-22T08:10:00.000Z', visibility: 'product',
+    payload: {
+      toolCallId,
+      toolName: 'workspace.read',
+      publicView: {
+        toolCallId,
+        toolName: 'workspace.read',
+        displayName: 'Read file',
+        title: 'Read file',
+        summary: 'The requested file is outside the current workspace view.',
+        status: 'failed',
+        effect: 'read',
+        riskLevel: 'low',
+        failure: {
+          category: 'workspace_view',
+          code: 'workspace_path_unavailable',
+          reason: 'The requested file is outside the current workspace view.',
+          recoveryAction: 'inspect_workspace',
+          retryable: false,
+          inputFingerprint: 'sha256:redacted',
+        },
+      },
+    },
+  }] as unknown as RunViewState['events'];
+  const segment = buildTimelineSegments(events, [], false, false).find((item) => item.type === 'tool_call');
+  assert.equal(segment?.type, 'tool_call');
+  if (segment?.type !== 'tool_call') return;
+  assert.equal(segment.failure?.code, 'workspace_path_unavailable');
+  assert.equal(segment.failure?.recoveryAction, 'inspect_workspace');
+  assert.equal(segment.failure?.retryable, false);
 };
 
 const verifyHighFrequencyToolLifecycleProjectionSmoke = () => {
@@ -1495,6 +1553,8 @@ export const verifyRunComposerSmoke = async () => {
   verifyComposerFileReferencesSmoke();
   verifyServerModelConnectionSelectionSmoke();
   verifyDuplicateToolEventsPreserveRichOutputSmoke();
+  verifyAuthoritativeRunProgressSmoke();
+  verifyStructuredToolFailureRecoverySmoke();
   verifyRepeatedToolLifecycleSnapshotsStayIdempotentSmoke();
   verifyHighFrequencyToolLifecycleProjectionSmoke();
   verifyVisibleRunFreshnessSmoke();

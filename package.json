@@ -56,7 +56,7 @@
     "test:desktop:ui-cases:live-safe": "node .codex/skills/frontend-ui-interaction-testing/scripts/run-ui-cases.mjs --cases tests/ui/waggle-desktop.cases.json --case FE-PRJ-04,FE-PRJ-05,FE-SET-09,FE-SET-10,FE-SES-12,FE-VIS-10"
   },
   "dependencies": {
-    "@crewbeelab/waggle-sdk": "0.8.20",
+    "@crewbeelab/waggle-sdk": "0.8.21",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
     "clsx": "^2.1.1",

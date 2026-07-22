@@ -470,6 +470,15 @@ function renderInlineMarkdown(text: string) {
   });
 }
 
+const toolFailureRecoveryGuidance = (action: NonNullable<ToolCallSegment['failure']>['recoveryAction'], retryable: boolean) => {
+  if (action === 'revise_input') return 'Revise the requested action before trying again.';
+  if (action === 'request_permission') return 'Review the required permission before continuing.';
+  if (action === 'inspect_workspace') return 'Inspect the governed workspace and choose a valid target.';
+  if (action === 'retry') return retryable ? 'Retry this action if the task does not continue automatically.' : 'Review the failure before trying a different action.';
+  if (action === 'contact_operator') return 'Open Diagnostics and contact the Control Plane operator.';
+  return 'Stop this task before continuing.';
+};
+
 function ToolCallSegmentView({ segment, developerMode, onSelectTool, onReviewDiff }: { segment: ToolCallSegment; developerMode: boolean; onSelectTool?: (toolCallId: string, detail?: ToolInspectorSnapshot) => void; onReviewDiff?: (path?: string, confirmationId?: string) => void }) {
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
@@ -481,6 +490,7 @@ function ToolCallSegmentView({ segment, developerMode, onSelectTool, onReviewDif
   const statusLabel = segment.status === 'needs_approval' ? 'needs approval' : segment.status === 'succeeded' ? 'done' : segment.status;
   const titlePrefix = segment.title.split(/\s+·\s+/)[0]?.trim() || segment.title;
   const displayTitle = titlePrefix.length > 48 ? `${titlePrefix.slice(0, 45).trimEnd()}...` : titlePrefix;
+  const recovery = segment.failure ? toolFailureRecoveryGuidance(segment.failure.recoveryAction, segment.failure.retryable) : undefined;
 
   return (
     <div>
@@ -510,6 +520,7 @@ function ToolCallSegmentView({ segment, developerMode, onSelectTool, onReviewDif
               durationMs: segment.durationMs,
               inputPreview: segment.inputPreview,
               outputPreview: segment.outputPreview,
+              failure: segment.failure,
             });
             setExpanded((current) => !current);
           }}
@@ -534,6 +545,7 @@ function ToolCallSegmentView({ segment, developerMode, onSelectTool, onReviewDif
         {expanded && (
           <div id={detailsId} className="space-y-2 border-t border-wg-border-subtle px-3 py-3 text-[12px]">
             <p className={segment.status === 'failed' ? 'text-wg-danger' : segment.status === 'denied' ? 'text-wg-honey' : 'text-wg-text-secondary'}>{issue ?? segment.summary}</p>
+            {recovery && <p data-tool-failure-recovery className="rounded border border-wg-border-subtle bg-wg-bg-surface px-2.5 py-2 text-[11px] leading-relaxed text-wg-text-secondary"><span className="font-medium text-wg-text-primary">Next step:</span> {recovery}</p>}
             {segment.inputPreview && <ToolPreviewBlock title={segment.inputPreview.label ?? 'Input'} content={segment.inputPreview.content} path={segment.inputPreview.path} lineCount={segment.inputPreview.lineCount} />}
             {segment.outputPreview && <ToolPreviewBlock title={segment.outputPreview.label ?? 'Output'} content={outputPreviewContent} path={segment.outputPreview.path} lineCount={segment.outputPreview.lineCount} />}
             <div className="flex flex-wrap gap-2">
