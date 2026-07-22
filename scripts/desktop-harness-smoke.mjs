@@ -22,10 +22,12 @@ const backgroundSessionId = 'desktop_session_harness_background';
 const preferenceSessionId = 'desktop_session_harness_preferences';
 const backgroundRunId = 'run_harness_background';
 const crossProjectId = 'project_harness_cross';
+const recoveredStopProjectId = 'project_harness_recovered_stop';
 const crossProjectSessionId = 'desktop_session_harness_cross';
 const crossProjectRunId = 'run_harness_cross';
-const recoveredRunIds = ['run_harness_recovered_a', 'run_harness_recovered_b'];
-const recoveredSessionIds = ['desktop_session_harness_recovered_a', 'desktop_session_harness_recovered_b'];
+const recoveredRunIds = ['run_harness_recovered_a', 'run_harness_recovered_b', 'run_harness_recovered_c'];
+const recoveredSessionIds = ['desktop_session_harness_recovered_a', 'desktop_session_harness_recovered_b', 'desktop_session_harness_recovered_c'];
+const recoveredEventSequences = [41, 57, 73];
 const retryableTask = 'Retry the exact harness task after a temporary timeout';
 const confirmationId = 'confirmation_harness_patch';
 const diffId = 'diff_harness_patch';
@@ -56,6 +58,15 @@ const state = {
       createdAt: '2026-07-01T08:30:00.000Z',
       updatedAt: '2026-07-01T09:30:00.000Z',
     },
+    {
+      projectId: recoveredStopProjectId,
+      displayName: 'Recovery Harness',
+      status: 'active',
+      workspaceSummary: { classification: 'managed_workspace', displayPath: 'Recovered workspace' },
+      metadata: { labels: ['desktop', 'recovered-task'] },
+      createdAt: '2026-07-01T08:45:00.000Z',
+      updatedAt: '2026-07-01T09:45:00.000Z',
+    },
   ],
   sessions: [],
   runs: new Map(),
@@ -74,6 +85,13 @@ const state = {
   activeTaskSnapshotItems: [],
   activeTaskSnapshotRequests: [],
   recoveredEventRequests: [],
+  recoveredEventStreams: new Map(),
+  recoveredRunStatuses: new Map(),
+  recoveredRunGetRequests: [],
+  recoveredSessionGetRequests: [],
+  recoveredCancelRequests: [],
+  recoveredStopProjectGetRequests: [],
+  failNextRecoveredCancel: false,
   projectSessionListRequests: [],
   eventReplayAttempts: 0,
   productActivityFailuresRemaining: 0,
@@ -765,6 +783,10 @@ function createMockControlPlane() {
         state.crossProjectGetRequests += 1;
         return json(response, 200, { project: state.projects[1] });
       }
+      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${recoveredStopProjectId}`) {
+        state.recoveredStopProjectGetRequests.push(pathname);
+        return json(response, 200, { project: state.projects[2] });
+      }
       if (request.method === 'POST' && pathname === `/waggle/v1/projects/${projectId}/archive`) {
         state.projectArchiveRequests += 1;
         return json(response, 200, { archived: true });
@@ -883,6 +905,16 @@ function createMockControlPlane() {
         return json(response, 200, { sessions: [crossProjectSessionView()] });
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/projects/${crossProjectId}/sessions/${crossProjectSessionId}`) return json(response, 200, { session: crossProjectSessionView() });
+      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${recoveredStopProjectId}/sessions/${recoveredSessionIds[2]}`) {
+        state.recoveredSessionGetRequests.push(pathname);
+        return json(response, 200, { session: { ...sessionView(recoveredSessionIds[2], 'Background task'), projectId: recoveredStopProjectId, latestRunSummary: { runId: recoveredRunIds[2], status: state.recoveredRunStatuses.get(recoveredRunIds[2]) ?? 'running', pendingConfirmationCount: 0, updatedAt: now() } } });
+      }
+      if (request.method === 'GET' && pathname === `/waggle/v1/projects/${crossProjectId}/sessions/${recoveredSessionIds[0]}`) {
+        const recoveredSessionId = recoveredSessionIds.find((candidate) => pathname === `/waggle/v1/projects/${crossProjectId}/sessions/${candidate}`);
+        const index = recoveredSessionIds.indexOf(recoveredSessionId);
+        state.recoveredSessionGetRequests.push(pathname);
+        return json(response, 200, { session: { ...crossProjectSessionView(), id: recoveredSessionId, sessionId: recoveredSessionId, latestRunSummary: { runId: recoveredRunIds[index], status: state.recoveredRunStatuses.get(recoveredRunIds[index]) ?? 'running', pendingConfirmationCount: 0, updatedAt: now() } } });
+      }
       if (request.method === 'POST' && pathname === `/waggle/v1/projects/${projectId}/sessions`) {
         const body = await readJson(request);
         const created = sessionView(body.id ?? sessionId, body.metadata?.title ?? 'Harness task session');
@@ -933,18 +965,54 @@ function createMockControlPlane() {
       }
       if (request.method === 'GET' && recoveredRunIds.some((candidate) => pathname === `/waggle/v1/runs/${candidate}/events`)) {
         state.recoveredEventRequests.push({ pathname, search: url.search, at: now() });
-        return json(response, 200, { events: [] });
+        const recoveredRunId = recoveredRunIds.find((candidate) => pathname === `/waggle/v1/runs/${candidate}/events`);
+        const afterSequence = Number(url.searchParams.get('afterSequence') ?? url.searchParams.get('fromSequence') ?? 0);
+        const index = recoveredRunIds.indexOf(recoveredRunId);
+        const sequence = recoveredEventSequences[index] + 1;
+        const cancelled = recoveredRunId && state.recoveredRunStatuses.get(recoveredRunId) === 'cancelled';
+        return json(response, 200, { events: cancelled && afterSequence < sequence ? [{ id: `event_${recoveredRunId}_cancelled`, runId: recoveredRunId, sessionId: recoveredSessionIds[index], projectId: index === 1 ? 'project_harness_recovered_b' : index === 2 ? recoveredStopProjectId : crossProjectId, sequence, type: 'run.cancelled', timestamp: now(), visibility: 'product', payload: {} }] : [] });
       }
       if (request.method === 'GET' && recoveredRunIds.some((candidate) => pathname === `/waggle/v1/runs/${candidate}/events:stream` || pathname === `/waggle/v1/runs/${candidate}/events/stream`)) {
         state.recoveredEventRequests.push({ pathname, search: url.search, at: now() });
+        const recoveredRunId = recoveredRunIds.find((candidate) => pathname === `/waggle/v1/runs/${candidate}/events:stream` || pathname === `/waggle/v1/runs/${candidate}/events/stream`);
         response.writeHead(200, {
           'access-control-allow-origin': '*',
           'cache-control': 'no-cache',
           connection: 'keep-alive',
           'content-type': 'text/event-stream; charset=utf-8',
         });
+        if (recoveredRunId) state.recoveredEventStreams.set(recoveredRunId, response);
         await new Promise((resolve) => request.once('close', resolve));
+        if (recoveredRunId) state.recoveredEventStreams.delete(recoveredRunId);
         return;
+      }
+      if (request.method === 'GET' && recoveredRunIds.some((candidate) => pathname === `/waggle/v1/runs/${candidate}`)) {
+        const recoveredRunId = recoveredRunIds.find((candidate) => pathname === `/waggle/v1/runs/${candidate}`);
+        state.recoveredRunGetRequests.push(pathname);
+        const index = recoveredRunIds.indexOf(recoveredRunId);
+        return json(response, 200, { id: recoveredRunId, runId: recoveredRunId, projectId: index === 1 ? 'project_harness_recovered_b' : index === 2 ? recoveredStopProjectId : crossProjectId, sessionId: recoveredSessionIds[index], status: state.recoveredRunStatuses.get(recoveredRunId) ?? (index === 1 ? 'waiting_for_confirmation' : 'running'), createdAt: historicalRunActivityAt, updatedAt: now() });
+      }
+      if (request.method === 'POST' && recoveredRunIds.some((candidate) => pathname === `/waggle/v1/runs/${candidate}/cancel`)) {
+        const recoveredRunId = recoveredRunIds.find((candidate) => pathname === `/waggle/v1/runs/${candidate}/cancel`);
+        const body = await readJson(request);
+        state.cancelRequests += 1;
+        state.recoveredCancelRequests.push({ pathname, body });
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        if (recoveredRunId === recoveredRunIds[2] && state.failNextRecoveredCancel) {
+          state.failNextRecoveredCancel = false;
+          return json(response, 503, { error: 'HARNESS_ACTIVE_TASK_CANCEL_UNAVAILABLE', message: 'Harness could not stop the active Run.' });
+        }
+        state.recoveredRunStatuses.set(recoveredRunId, 'cancelled');
+        const stream = state.recoveredEventStreams.get(recoveredRunId);
+        if (stream && !stream.destroyed) {
+          const index = recoveredRunIds.indexOf(recoveredRunId);
+          const event = { id: `event_${recoveredRunId}_cancelled`, runId: recoveredRunId, sessionId: recoveredSessionIds[index], projectId: index === 1 ? 'project_harness_recovered_b' : index === 2 ? recoveredStopProjectId : crossProjectId, sequence: recoveredEventSequences[index] + 1, type: 'run.cancelled', timestamp: now(), visibility: 'product', payload: {} };
+          stream.write(`id: ${event.sequence}\n`);
+          stream.write(`event: ${event.type}\n`);
+          stream.write(`data: ${JSON.stringify(event)}\n\n`);
+          stream.end();
+        }
+        return json(response, 200, { runId: recoveredRunId, status: 'cancelled' });
       }
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${crossProjectRunId}`) return json(response, 200, crossProjectRunView());
       if (request.method === 'GET' && pathname === `/waggle/v1/runs/${crossProjectRunId}/events`) {
@@ -2786,7 +2854,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       throw new Error(`Retry caused confirmation refresh fanout. requests=${state.retryConfirmationListRequests}`);
     }
   });
-  await runUserFlowStep(['FE-SES-18', 'FE-SES-22', 'FE-SES-23', 'FE-LIFE-01', 'FE-SEC-10'], 'Recover, understand, and manage server-owned active tasks after a full renderer restart', async () => {
+  await runUserFlowStep(['FE-SES-18', 'FE-SES-22', 'FE-SES-23', 'FE-SES-24', 'FE-LIFE-01', 'FE-SEC-10'], 'Recover, understand, open, and safely stop server-owned active tasks after a full renderer restart', async () => {
     const snapshotRequestsBefore = state.activeTaskSnapshotRequests.length;
     const projectSessionRequestsBefore = state.projectSessionListRequests.length;
     const cancelRequestsBefore = state.cancelRequests;
@@ -2794,9 +2862,11 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     const executeRequestsBefore = state.requestLog.filter((entry) => entry.method === 'POST' && entry.pathname.endsWith('/execute')).length;
     const recoveredActivityAt = new Date(Date.now() - 2 * 60_000).toISOString();
     const recoveredApprovalAt = new Date(Date.now() - 65_000).toISOString();
+    const recoveredStopActivityAt = new Date(Date.now() - 3 * 60_000).toISOString();
     state.activeTaskSnapshotItems = [
       { projectId: crossProjectId, sessionId: recoveredSessionIds[0], runId: recoveredRunIds[0], status: 'running', updatedAt: recoveredActivityAt, requiresAction: false, eventSequence: 41 },
       { projectId: 'project_harness_recovered_b', sessionId: recoveredSessionIds[1], runId: recoveredRunIds[1], status: 'waiting_confirmation', updatedAt: recoveredApprovalAt, requiresAction: true, eventSequence: 57 },
+      { projectId: recoveredStopProjectId, sessionId: recoveredSessionIds[2], runId: recoveredRunIds[2], status: 'running', updatedAt: recoveredStopActivityAt, requiresAction: false, eventSequence: 73 },
     ];
     await call(`location.reload(); await h.waitText('Control Plane connected', 20000); return true;`);
     const streamDeadline = Date.now() + 12_000;
@@ -2804,7 +2874,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     for (const [index, recoveredRunId] of recoveredRunIds.entries()) {
       const request = state.recoveredEventRequests.find((entry) => entry.pathname.includes(recoveredRunId));
       if (!request) throw new Error(`Recovered active task ${index + 1} did not start its own public Event watcher.`);
-      const expectedSequence = index === 0 ? 41 : 57;
+      const expectedSequence = recoveredEventSequences[index];
       if (!request.search.includes(`afterSequence=${expectedSequence}`) && !request.search.includes(`fromSequence=${expectedSequence}`)) throw new Error(`Recovered watcher did not resume after Event sequence ${expectedSequence}: ${request.search}`);
     }
     await call(`
@@ -2812,7 +2882,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       await h.waitText('Tasks are still running', 5000);
       const dialog = document.querySelector('[role="dialog"][aria-labelledby="active-tasks-exit-title"]');
       const text = dialog?.textContent ?? '';
-      if (!text.includes('following 2 active tasks')) throw new Error('Recovered active task count did not reach the native exit boundary: ' + text);
+      if (!text.includes('following 3 active tasks')) throw new Error('Recovered active task count did not reach the native exit boundary: ' + text);
       if (${JSON.stringify([...recoveredRunIds, ...recoveredSessionIds])}.some((identifier) => text.includes(identifier))) throw new Error('Recovered active-task exit guard leaked internal identifiers');
       return true;
     `);
@@ -2821,27 +2891,30 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     const projectAccessRequestsBefore = state.crossProjectGetRequests;
     await call(`
       const trigger = document.querySelector('button[title="Open task activity"]');
-      if (!trigger || trigger.dataset.activeTaskCount !== '1') throw new Error('Recovered running task is not discoverable from the global status bar: ' + trigger?.outerHTML);
+      if (!trigger || trigger.dataset.activeTaskCount !== '2') throw new Error('Recovered running tasks are not discoverable from the global status bar: ' + trigger?.outerHTML);
       trigger.click();
       await h.waitSelector('#task-activity-in-progress', 5000);
       const dialog = document.querySelector('[role="dialog"][aria-labelledby="drawer-task-activity"]');
-      const running = dialog?.querySelector('[data-task-activity-kind="running"]');
+      const runningCards = Array.from(dialog?.querySelectorAll('[data-task-activity-kind="running"]') ?? []);
+      const running = runningCards[0];
       const recoveredApproval = dialog?.querySelector('[data-task-attention-kind="approval"]');
       const text = dialog?.textContent ?? '';
-      if (!dialog || !running || !recoveredApproval || !text.includes('1 in progress') || !text.includes('Cross-project Harness') || !text.includes('Continuing on the Control Plane')) throw new Error('Task activity did not unify recovered running work and review: ' + text);
+      if (!dialog || runningCards.length !== 2 || !running || !recoveredApproval || !text.includes('2 in progress') || !text.includes('Cross-project Harness') || !text.includes('Continuing on the Control Plane')) throw new Error('Task activity did not unify recovered running work and review: ' + text);
       const freshness = Array.from(dialog.querySelectorAll('[data-task-activity-freshness]')).map((node) => node.textContent?.trim());
-      if (freshness.length !== 2 || !running.textContent?.includes('Last activity 2m ago') || !recoveredApproval.textContent?.includes('Last activity 1m ago')) throw new Error('Task activity did not explain server-owned activity freshness: ' + JSON.stringify(freshness));
+      if (freshness.length !== 3 || !runningCards[0]?.textContent?.includes('Last activity 2m ago') || !runningCards[1]?.textContent?.includes('Last activity 3m ago') || !recoveredApproval.textContent?.includes('Last activity 1m ago')) throw new Error('Task activity did not explain server-owned activity freshness: ' + JSON.stringify(freshness));
       if (dialog.querySelector('[data-task-update-state="restoring"]')) throw new Error('Healthy polling was incorrectly presented as update recovery');
       if (/stalled|timed out|lastError|transport detail/i.test(text)) throw new Error('Task activity inferred failure or exposed private transport diagnostics: ' + text);
       for (const identifier of ${JSON.stringify([...recoveredRunIds, ...recoveredSessionIds])}) if (text.includes(identifier)) throw new Error('Ordinary active task control center leaked an internal identifier: ' + identifier);
       const open = Array.from(running.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Open task');
+      const stop = Array.from(running.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Stop');
       const rect = open?.getBoundingClientRect();
-      if (!open || !rect || rect.height < 32 || rect.right > innerWidth || dialog.scrollWidth > dialog.clientWidth) throw new Error('Active task action is clipped, too small, or horizontally overflowing: ' + JSON.stringify(rect && { height: rect.height, right: rect.right, width: innerWidth, scrollWidth: dialog.scrollWidth, clientWidth: dialog.clientWidth }));
+      const stopRect = stop?.getBoundingClientRect();
+      if (!open || !stop || !rect || !stopRect || rect.height < 32 || stopRect.height < 32 || rect.right > innerWidth || dialog.scrollWidth > dialog.clientWidth) throw new Error('Active task actions are clipped, too small, or horizontally overflowing: ' + JSON.stringify(rect && stopRect && { openHeight: rect.height, stopHeight: stopRect.height, right: rect.right, width: innerWidth, scrollWidth: dialog.scrollWidth, clientWidth: dialog.clientWidth }));
       return true;
     `);
     await captureHarnessArtifact(cdp, 'fe-ses-23-active-task-freshness', '[role="dialog"][aria-labelledby="drawer-task-activity"]');
     const recoverySessionRequests = state.projectSessionListRequests.slice(projectSessionRequestsBefore);
-    if (recoverySessionRequests.some((pathname) => pathname.includes(crossProjectId) || pathname.includes('project_harness_recovered_b'))) throw new Error(`Active Task snapshot recovery used Project Session N+1 before user navigation: ${JSON.stringify(recoverySessionRequests)}`);
+    if (recoverySessionRequests.some((pathname) => pathname.includes(crossProjectId) || pathname.includes('project_harness_recovered_b') || pathname.includes(recoveredStopProjectId))) throw new Error(`Active Task snapshot recovery used Project Session N+1 before user navigation: ${JSON.stringify(recoverySessionRequests)}`);
     const crossProjectSessionRequestsBefore = state.projectSessionListRequests.filter((pathname) => pathname.includes(crossProjectId)).length;
     await call(`
       const running = document.querySelector('[data-task-activity-kind="running"]');
@@ -2858,8 +2931,76 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
     const crossProjectSessionRequestsAfter = state.projectSessionListRequests.filter((pathname) => pathname.includes(crossProjectId)).length;
     if (crossProjectSessionRequestsAfter !== crossProjectSessionRequestsBefore + 1) throw new Error(`Explicit active-task navigation did not load its target Project Sessions exactly once. before=${crossProjectSessionRequestsBefore} after=${crossProjectSessionRequestsAfter}`);
     if (state.activeTaskSnapshotRequests.length !== snapshotRequestsBefore + 1) throw new Error(`Renderer restart issued ${state.activeTaskSnapshotRequests.length - snapshotRequestsBefore} Active Task snapshot requests instead of one bounded sequence.`);
-    const executeRequestsAfter = state.requestLog.filter((entry) => entry.method === 'POST' && entry.pathname.endsWith('/execute')).length;
-    if (executeRequestsAfter !== executeRequestsBefore || state.cancelRequests !== cancelRequestsBefore) throw new Error('Active Task recovery executed or cancelled a server-owned Run.');
+    const executeRequestsAfterRecovery = state.requestLog.filter((entry) => entry.method === 'POST' && entry.pathname.endsWith('/execute')).length;
+    if (executeRequestsAfterRecovery !== executeRequestsBefore || state.cancelRequests !== cancelRequestsBefore) throw new Error('Active Task recovery executed or cancelled a server-owned Run.');
+
+    const stopProjectChecksBefore = state.recoveredStopProjectGetRequests.length;
+    const stopRunChecksBefore = state.recoveredRunGetRequests.length;
+    const stopSessionChecksBefore = state.recoveredSessionGetRequests.length;
+    const stopCancelsBefore = state.recoveredCancelRequests.length;
+    const routeBeforeStop = await call(`return location.href;`);
+    await call(`
+      const trigger = document.querySelector('button[title="Open task activity"]');
+      trigger?.click();
+      await h.waitSelector('[data-task-activity-kind="running"]', 5000);
+      const running = document.querySelector('[data-task-activity-kind="running"]');
+      if (!running?.textContent?.includes('Recovery Harness')) throw new Error('Global Stop targeted the wrong Project task: ' + running?.textContent);
+      const stop = Array.from(running?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Stop');
+      stop?.click();
+      await h.waitSelector('[data-task-stop-confirmation]', 2000);
+      const confirmation = document.querySelector('[data-task-stop-confirmation]');
+      const keep = Array.from(confirmation?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Keep running');
+      const confirm = Array.from(confirmation?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Stop task');
+      const text = confirmation?.textContent ?? '';
+      if (!confirmation || document.activeElement !== keep || !text.includes('Work already completed will remain') || !confirm) throw new Error('Global Stop confirmation is not safe, focused, or explanatory: ' + text);
+      const keepRect = keep.getBoundingClientRect();
+      const confirmRect = confirm.getBoundingClientRect();
+      if (keepRect.height < 32 || confirmRect.height < 32 || confirmation.scrollWidth > confirmation.clientWidth) throw new Error('Global Stop confirmation actions are too small or overflow: ' + JSON.stringify({ keepHeight: keepRect.height, confirmHeight: confirmRect.height, scrollWidth: confirmation.scrollWidth, clientWidth: confirmation.clientWidth }));
+      return true;
+    `);
+    await captureHarnessArtifact(cdp, 'fe-ses-24-global-task-stop-confirmation', '[data-task-stop-confirmation]');
+    if (state.recoveredStopProjectGetRequests.length !== stopProjectChecksBefore || state.recoveredRunGetRequests.length !== stopRunChecksBefore || state.recoveredSessionGetRequests.length !== stopSessionChecksBefore || state.recoveredCancelRequests.length !== stopCancelsBefore) throw new Error('Opening global Stop confirmation caused a network side effect.');
+    await call(`
+      const confirmation = document.querySelector('[data-task-stop-confirmation]');
+      confirmation?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+      const running = document.querySelector('[data-task-activity-kind="running"]');
+      const stop = Array.from(running?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Stop');
+      if (document.querySelector('[data-task-stop-confirmation]') || document.activeElement !== stop) throw new Error('Escape did not cancel Stop confirmation and restore trigger focus');
+      return true;
+    `);
+    if (state.recoveredCancelRequests.length !== stopCancelsBefore) throw new Error('Escaping global Stop confirmation sent a cancel request.');
+
+    state.failNextRecoveredCancel = true;
+    await call(`
+      const running = document.querySelector('[data-task-activity-kind="running"]');
+      Array.from(running?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Stop')?.click();
+      await h.waitSelector('[data-task-stop-confirmation]', 2000);
+      const confirm = Array.from(document.querySelector('[data-task-stop-confirmation]')?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Stop task');
+      confirm?.click();
+      confirm?.click();
+      await h.waitText('could not verify or stop this task (503)', 5000);
+      if (!document.querySelector('[data-task-stop-confirmation]')) throw new Error('Transient Stop failure discarded the recovery action');
+      return true;
+    `);
+    if (state.recoveredStopProjectGetRequests.length !== stopProjectChecksBefore + 1 || state.recoveredRunGetRequests.length !== stopRunChecksBefore + 1 || state.recoveredSessionGetRequests.length !== stopSessionChecksBefore + 1 || state.recoveredCancelRequests.length !== stopCancelsBefore + 1) throw new Error(`Transient Stop rejection did not preserve one authoritative verification and one deduplicated cancel: ${JSON.stringify({ project: state.recoveredStopProjectGetRequests.length - stopProjectChecksBefore, run: state.recoveredRunGetRequests.length - stopRunChecksBefore, session: state.recoveredSessionGetRequests.length - stopSessionChecksBefore, cancel: state.recoveredCancelRequests.length - stopCancelsBefore })}`);
+
+    await call(`
+      const retry = Array.from(document.querySelector('[data-task-stop-confirmation]')?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'Retry stop');
+      retry?.click();
+      retry?.click();
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline && document.querySelector('[data-task-activity-kind="running"]')) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (document.querySelector('[data-task-activity-kind="running"]')) throw new Error('Cancelled recovered task remained in progress after its public terminal Event');
+      await h.waitText('STOPPED', 5000);
+      if ((document.querySelector('[role="dialog"][aria-labelledby="drawer-task-activity"]')?.textContent ?? '').includes('Waiting for the Control Plane to confirm')) throw new Error('Terminal Stop outcome retained a stale waiting notice');
+      if (location.href !== ${JSON.stringify(routeBeforeStop)}) throw new Error('Global Stop unexpectedly navigated away from the current task: ' + location.href);
+      return true;
+    `);
+    if (state.recoveredStopProjectGetRequests.length !== stopProjectChecksBefore + 2 || state.recoveredRunGetRequests.length !== stopRunChecksBefore + 2 || state.recoveredSessionGetRequests.length !== stopSessionChecksBefore + 2 || state.recoveredCancelRequests.length !== stopCancelsBefore + 2) throw new Error(`Global Stop retry did not issue one fresh authoritative verification and one deduplicated cancel: ${JSON.stringify({ project: state.recoveredStopProjectGetRequests.length - stopProjectChecksBefore, run: state.recoveredRunGetRequests.length - stopRunChecksBefore, session: state.recoveredSessionGetRequests.length - stopSessionChecksBefore, cancel: state.recoveredCancelRequests.length - stopCancelsBefore })}`);
+    if (state.recoveredCancelRequests.at(-1)?.body?.cancelledBy !== 'desktop:user') throw new Error('Global Stop did not preserve the explicit Desktop user actor.');
+    const executeRequestsAfterStop = state.requestLog.filter((entry) => entry.method === 'POST' && entry.pathname.endsWith('/execute')).length;
+    if (executeRequestsAfterStop !== executeRequestsBefore || state.cancelRequests !== cancelRequestsBefore + 2) throw new Error('Global Stop executed a Run or did not issue exactly one cancel per explicit attempt.');
     state.activeTaskSnapshotFlowConfirmationListRequests = state.confirmationListRequests - confirmationRequestsBefore;
   });
 }

@@ -101,6 +101,7 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
 
   const utilityDrawers = await readProjectFile('src/app/layout/UtilityDrawers.tsx');
   const taskActivityDrawer = await readProjectFile('src/app/layout/TaskActivityDrawer.tsx');
+  const activeTaskActionAccess = await readProjectFile('src/features/notifications/active-task-action-access.ts');
   const controlPlaneConnectionDialog = await readProjectFile('src/features/projects/components/ControlPlaneConnectionDialog.tsx');
   assert.match(utilityDrawers, /ControlPlaneConnectionDialog/);
   assert.match(utilityDrawers, /LazyTaskActivityDrawer/);
@@ -132,6 +133,15 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(taskActivityDrawer, /data-task-activity-freshness/);
   assert.match(taskActivityDrawer, /Restoring updates/);
   assert.doesNotMatch(taskActivityDrawer, /activityLabel.*stalled|activityLabel.*timed out/i);
+  assert.match(taskActivityDrawer, /validateActiveTaskActionAccess/);
+  assert.match(taskActivityDrawer, /data-task-stop-confirmation/);
+  assert.match(taskActivityDrawer, /cancelledBy: 'desktop:user'/);
+  assert.match(taskActivityDrawer, /stopInFlightRef/);
+  assert.match(taskActivityDrawer, /restoreStopFocusRef/);
+  assert.match(activeTaskActionAccess, /projects\.get\(target\.projectId\)/);
+  assert.match(activeTaskActionAccess, /runs\.get\(target\.runId\)/);
+  assert.match(activeTaskActionAccess, /projects\.getSession\(target\.projectId, target\.sessionId\)/);
+  assert.match(activeTaskActionAccess, /cancellableRunStatuses/);
   assert.match(taskActivityDrawer, /decidePendingAction/);
   assert.match(taskActivityDrawer, /evaluateConfirmationReview/);
   assert.match(taskActivityDrawer, /!review\.ready/);

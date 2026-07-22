@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
-import { ExternalLink, LoaderCircle, ShieldQuestion } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ExternalLink, LoaderCircle, ShieldQuestion, StopCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { DrawerShell } from '@/app/layout/DrawerShell';
 import { hasReadTerminalTaskAttention, useUIStore, type TaskAttentionItem } from '@/app/state/ui-store';
+import { formatActiveTaskActionError, validateActiveTaskActionAccess } from '@/features/notifications/active-task-action-access';
 import { formatAttentionTargetAccessError, validateAttentionTargetAccess } from '@/features/notifications/attention-target-access';
 import { evaluateConfirmationReview } from '@/features/runs/confirmation-review';
 import { cn } from '@/shared/lib/cn';
@@ -41,7 +42,14 @@ export function TaskActivityDrawer() {
   const [decisionError, setDecisionError] = useState<string | null>(null);
   const [attentionOpenInFlight, setAttentionOpenInFlight] = useState<string | null>(null);
   const [trackedOpenInFlight, setTrackedOpenInFlight] = useState<string | null>(null);
+  const [stopConfirmationRunId, setStopConfirmationRunId] = useState<string | null>(null);
+  const [stopInFlightRunId, setStopInFlightRunId] = useState<string | null>(null);
+  const [stopNotice, setStopNotice] = useState<{ tone: 'error' | 'progress'; message: string; runId?: string } | null>(null);
   const [activityClock, setActivityClock] = useState(() => Date.now());
+  const stopTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const keepRunningRef = useRef<HTMLButtonElement | null>(null);
+  const stopInFlightRef = useRef(false);
+  const restoreStopFocusRef = useRef(false);
   const detailedApprovalRunIds = new Set(pendingActions.map((action) => action.runId));
   const activeTasks = selectActiveTaskSessions(sessions, backgroundSessions);
   const approvalSessions = activeTasks.filter((session) => (
@@ -66,6 +74,20 @@ export function TaskActivityDrawer() {
     const interval = window.setInterval(() => setActivityClock(Date.now()), 15_000);
     return () => window.clearInterval(interval);
   }, [open]);
+
+  useLayoutEffect(() => {
+    if (stopConfirmationRunId) keepRunningRef.current?.focus();
+    else if (restoreStopFocusRef.current) {
+      restoreStopFocusRef.current = false;
+      stopTriggerRef.current?.focus();
+    }
+  }, [stopConfirmationRunId]);
+
+  useEffect(() => {
+    if (stopNotice?.tone === 'progress' && stopNotice.runId && !runningTasks.some((session) => session.runId === stopNotice.runId)) {
+      setStopNotice(null);
+    }
+  }, [runningTasks, stopNotice]);
 
   const decide = async (runId: string, confirmationId: string, decision: 'approve' | 'deny') => {
     if (server.mode !== 'live' || server.status !== 'connected') return;
@@ -131,6 +153,41 @@ export function TaskActivityDrawer() {
     }
   };
 
+  const dismissStopConfirmation = () => {
+    restoreStopFocusRef.current = true;
+    setStopConfirmationRunId(null);
+  };
+
+  const stopTrackedTask = async (session: typeof activeTasks[number]) => {
+    if (!session.runId || stopInFlightRef.current) return;
+    setStopNotice(null);
+    if (server.mode !== 'live' || server.status !== 'connected') {
+      setStopNotice({ tone: 'error', message: 'Reconnect to the Control Plane before stopping this task.' });
+      return;
+    }
+    stopInFlightRef.current = true;
+    setStopInFlightRunId(session.runId);
+    try {
+      const target = { projectId: session.projectId, sessionId: session.id, runId: session.runId };
+      const accessible = await validateActiveTaskActionAccess(client.sdk, target);
+      if (!accessible) {
+        forgetBackgroundSession(session.id);
+        setStopConfirmationRunId(null);
+        setStopNotice({ tone: 'error', message: 'This task is no longer active or no longer belongs to an accessible Project. No stop request was sent.' });
+        void refreshProjects();
+        return;
+      }
+      await client.sdk.runs.cancel(session.runId, { cancelledBy: 'desktop:user' });
+      setStopConfirmationRunId(null);
+      setStopNotice({ tone: 'progress', runId: session.runId, message: 'Stop requested. Waiting for the Control Plane to confirm the task has stopped.' });
+    } catch (error) {
+      setStopNotice({ tone: 'error', message: formatActiveTaskActionError(error) });
+    } finally {
+      stopInFlightRef.current = false;
+      setStopInFlightRunId(null);
+    }
+  };
+
   const viewEvidence = (confirmationId: string, runId: string) => {
     const session = sessions.find((item) => item.runId === runId);
     const projectId = session?.projectId ?? selectedProjectId;
@@ -159,6 +216,7 @@ export function TaskActivityDrawer() {
       </div>
       {decisionError && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs text-wg-danger" role="alert">{decisionError}</div>}
       {taskAttentionNotice && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs text-wg-danger" role="alert">{taskAttentionNotice}</div>}
+      {stopNotice && <div className={cn('mb-4 rounded border px-3 py-2 text-xs', stopNotice.tone === 'error' ? 'border-wg-danger/30 bg-wg-danger/10 text-wg-danger' : 'border-wg-honey/30 bg-wg-honey/10 text-wg-honey')} role={stopNotice.tone === 'error' ? 'alert' : 'status'}>{stopNotice.message}</div>}
       {backgroundSessionWatchLimitReached && <div className="mb-4 rounded border border-wg-honey/30 bg-wg-honey/10 px-3 py-2 text-xs leading-relaxed text-wg-honey" role="status">Live background observation is limited to the 24 most recently active tasks. Older tasks can still surface approvals and outcomes through the Control Plane task feed.</div>}
       {activeTaskSnapshotStatus === 'error' && <div className="mb-4 rounded border border-wg-danger/30 bg-wg-danger/10 px-3 py-2 text-xs leading-relaxed text-wg-danger" role="alert">Waggle could not recover active tasks from the Control Plane. Reconnect or open Diagnostics; existing task outcomes remain available through Task activity.</div>}
       <div className="space-y-3">
@@ -171,9 +229,11 @@ export function TaskActivityDrawer() {
             {runningTasks.map((session) => {
               const projectName = projects.find((project) => project.id === session.projectId)?.name;
               const opening = trackedOpenInFlight === session.runId;
+              const stopping = stopInFlightRunId === session.runId;
+              const confirmingStop = stopConfirmationRunId === session.runId;
               const activity = taskActivityPresentation(session.updatedAt, session.runId ? runTransports[session.runId] : undefined, activityClock);
               return (
-                <div key={`active:${session.runId}`} data-task-activity-kind="running" aria-busy={opening} className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
+                <div key={`active:${session.runId}`} data-task-activity-kind="running" aria-busy={opening || stopping} className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="truncate text-sm font-medium text-wg-text-primary">{session.title}</div>
@@ -185,7 +245,33 @@ export function TaskActivityDrawer() {
                     <span className="inline-flex shrink-0 items-center gap-1 rounded border border-wg-honey/30 bg-wg-honey/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-honey"><LoaderCircle size={10} className="animate-spin" aria-hidden="true" />Running</span>
                   </div>
                   {developerMode && <div className="mt-2 font-mono text-[10px] text-wg-text-faint">runId={session.runId} · updated={session.updatedAt}</div>}
-                  <div className="mt-4 flex justify-end"><button type="button" aria-busy={opening} disabled={trackedOpenInFlight !== null} onClick={() => void openTrackedTask(session)} className="min-h-8 rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-60">{opening ? 'Checking…' : 'Open task'}</button></div>
+                  {confirmingStop ? (
+                    <div
+                      data-task-stop-confirmation
+                      role="group"
+                      aria-label="Confirm stop task"
+                      className="mt-4 rounded border border-wg-danger/25 bg-wg-danger/5 p-3"
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape' && !stopping) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          dismissStopConfirmation();
+                        }
+                      }}
+                    >
+                      <div className="text-xs font-medium text-wg-text-primary">Stop this task?</div>
+                      <div className="mt-1 text-[11px] leading-relaxed text-wg-text-muted">Work already completed will remain. Waggle will stop the active Run at the Control Plane.</div>
+                      <div className="mt-3 flex justify-end gap-2">
+                        <button ref={keepRunningRef} type="button" disabled={stopping} onClick={dismissStopConfirmation} className="min-h-8 rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:opacity-60">Keep running</button>
+                        <button type="button" aria-busy={stopping} disabled={stopping} onClick={() => void stopTrackedTask(session)} className="min-h-8 rounded border border-wg-danger/35 bg-wg-danger/10 px-3 py-1.5 text-xs font-medium text-wg-danger hover:bg-wg-danger/15 disabled:cursor-wait disabled:opacity-60"><StopCircle size={13} className="mr-1 inline" aria-hidden="true" />{stopping ? 'Stopping…' : stopNotice?.tone === 'error' ? 'Retry stop' : 'Stop task'}</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-4 flex justify-end gap-2">
+                      <button ref={(node) => { if (node && !confirmingStop) stopTriggerRef.current = node; }} type="button" disabled={stopInFlightRunId !== null || trackedOpenInFlight !== null} onClick={(event) => { stopTriggerRef.current = event.currentTarget; setStopNotice(null); setStopConfirmationRunId(session.runId ?? null); }} className="min-h-8 rounded border border-wg-danger/30 px-3 py-1.5 text-xs text-wg-danger transition-colors hover:bg-wg-danger/10 disabled:cursor-not-allowed disabled:opacity-60">Stop</button>
+                      <button type="button" aria-busy={opening} disabled={trackedOpenInFlight !== null || stopInFlightRunId !== null} onClick={() => void openTrackedTask(session)} className="min-h-8 rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-60">{opening ? 'Checking…' : 'Open task'}</button>
+                    </div>
+                  )}
                 </div>
               );
             })}

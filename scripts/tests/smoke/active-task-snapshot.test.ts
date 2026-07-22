@@ -4,6 +4,7 @@ import { collectActiveTaskSnapshot, projectActiveTaskSnapshot } from '../../../s
 import { selectActiveTaskSessions, selectRunningTaskSessions, taskActivityPresentation } from '../../../src/shared/waggle/active-task-presentation.ts';
 import { maxRememberedBackgroundSessions } from '../../../src/shared/waggle/background-session-tracking.ts';
 import type { RuntimeSession } from '../../../src/shared/waggle/runtime-models.ts';
+import { formatActiveTaskActionError, validateActiveTaskActionAccess } from '../../../src/features/notifications/active-task-action-access.ts';
 
 const item = (index: number): ActiveTaskItem => ({
   projectId: `project-${index % 3}`,
@@ -72,4 +73,33 @@ export const verifyActiveTaskSnapshot = async () => {
   assert.equal(taskActivityPresentation('2026-07-20T02:00:00.000Z', undefined, activityNow).activityLabel, 'Last activity 2d ago');
   assert.equal(taskActivityPresentation('invalid', undefined, activityNow).activityLabel, 'Activity time unavailable');
   assert.deepEqual(taskActivityPresentation('2026-07-22T02:59:55.000Z', { runId: 'running', mode: 'reconnecting', detail: 'private technical detail', consecutiveFailures: 4, lastSequence: 9, lastError: 'private error' }, activityNow), { activityLabel: 'Last activity just now', restoringUpdates: true }, 'ordinary presentation must expose reconnecting truth without leaking transport detail or errors');
+
+  const target = { projectId: 'project-1', sessionId: 'session-1', runId: 'run-1' };
+  const calls: string[] = [];
+  const client = {
+    projects: {
+      get: async (projectId: string) => {
+        calls.push(`project:${projectId}`);
+        return { project: { projectId, status: 'active' } } as never;
+      },
+      getSession: async (projectId: string, sessionId: string) => {
+        calls.push(`session:${projectId}:${sessionId}`);
+        return { session: { projectId, sessionId, status: 'active' } };
+      },
+    },
+    runs: {
+      get: async (runId: string) => {
+        calls.push(`run:${runId}`);
+        return { runId, projectId: target.projectId, sessionId: target.sessionId, status: 'running' };
+      },
+    },
+  };
+  assert.equal(await validateActiveTaskActionAccess(client, target), true);
+  assert.deepEqual(calls.sort(), ['project:project-1', 'run:run-1', 'session:project-1:session-1'], 'an explicit destructive action must re-read Project, Run, and Session authority exactly once');
+  assert.equal(await validateActiveTaskActionAccess({ ...client, runs: { get: async () => ({ runId: target.runId, projectId: 'other-project', sessionId: target.sessionId, status: 'running' }) } }, target), false, 'cross-Project Run references must fail closed');
+  assert.equal(await validateActiveTaskActionAccess({ ...client, runs: { get: async () => ({ runId: target.runId, projectId: target.projectId, sessionId: target.sessionId, status: 'succeeded' }) } }, target), false, 'a terminal race must fail closed before cancel');
+  assert.equal(await validateActiveTaskActionAccess({ ...client, runs: { get: async () => ({ runId: target.runId, projectId: target.projectId, sessionId: target.sessionId, status: 'future_server_state' }) } }, target), false, 'an unknown future Run state must fail closed before cancel');
+  assert.equal(await validateActiveTaskActionAccess({ ...client, projects: { ...client.projects, getSession: async () => ({ session: { projectId: target.projectId, sessionId: 'other-session' } }) } }, target), false, 'Session ownership drift must fail closed');
+  assert.equal(await validateActiveTaskActionAccess({ ...client, projects: { ...client.projects, get: async () => { throw { status: 403 }; } } }, target), false, 'revoked access must be classified as unavailable');
+  assert.equal(formatActiveTaskActionError({ status: 503, message: 'private body run-1' }), 'The Control Plane could not verify or stop this task (503). It may still be running. Retry or open the task for Diagnostics.');
 };
