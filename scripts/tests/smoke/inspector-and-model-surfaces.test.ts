@@ -128,6 +128,10 @@ export const verifyInspectorAndModelSurfacesSmoke = async () => {
   assert.match(taskActivityDrawer, /Continuing on the Control Plane/);
   assert.match(taskActivityDrawer, /Recovered task status is not an access grant/);
   assert.match(taskActivityDrawer, /trackedOpenInFlight/);
+  assert.match(taskActivityDrawer, /taskActivityPresentation/);
+  assert.match(taskActivityDrawer, /data-task-activity-freshness/);
+  assert.match(taskActivityDrawer, /Restoring updates/);
+  assert.doesNotMatch(taskActivityDrawer, /activityLabel.*stalled|activityLabel.*timed out/i);
   assert.match(taskActivityDrawer, /decidePendingAction/);
   assert.match(taskActivityDrawer, /evaluateConfirmationReview/);
   assert.match(taskActivityDrawer, /!review\.ready/);

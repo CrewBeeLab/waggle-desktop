@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { ActiveTaskItem, ActiveTaskSnapshotResponse } from '@crewbeelab/waggle-sdk/contracts';
 import { collectActiveTaskSnapshot, projectActiveTaskSnapshot } from '../../../src/shared/waggle/active-task-snapshot.ts';
-import { selectActiveTaskSessions, selectRunningTaskSessions } from '../../../src/shared/waggle/active-task-presentation.ts';
+import { selectActiveTaskSessions, selectRunningTaskSessions, taskActivityPresentation } from '../../../src/shared/waggle/active-task-presentation.ts';
 import { maxRememberedBackgroundSessions } from '../../../src/shared/waggle/background-session-tracking.ts';
 import type { RuntimeSession } from '../../../src/shared/waggle/runtime-models.ts';
 
@@ -65,4 +65,11 @@ export const verifyActiveTaskSnapshot = async () => {
   assert.deepEqual(selected.map((entry) => entry.runId), ['review', 'running', 'duplicate'], 'active task presentation must be newest-first and include recovered approvals');
   assert.equal(selected.find((entry) => entry.runId === 'duplicate')?.title, 'Known task title', 'a foreground Session must win snapshot duplication without losing its safe title');
   assert.deepEqual(selectRunningTaskSessions([foreground], selected).map((entry) => entry.runId), ['running', 'duplicate'], 'the running projection must omit approval and terminal states while preserving deduplication');
+
+  const activityNow = Date.parse('2026-07-22T03:00:00.000Z');
+  assert.deepEqual(taskActivityPresentation('2026-07-22T02:59:55.000Z', undefined, activityNow), { activityLabel: 'Last activity just now', restoringUpdates: false });
+  assert.equal(taskActivityPresentation('2026-07-22T02:57:30.000Z', undefined, activityNow).activityLabel, 'Last activity 2m ago');
+  assert.equal(taskActivityPresentation('2026-07-20T02:00:00.000Z', undefined, activityNow).activityLabel, 'Last activity 2d ago');
+  assert.equal(taskActivityPresentation('invalid', undefined, activityNow).activityLabel, 'Activity time unavailable');
+  assert.deepEqual(taskActivityPresentation('2026-07-22T02:59:55.000Z', { runId: 'running', mode: 'reconnecting', detail: 'private technical detail', consecutiveFailures: 4, lastSequence: 9, lastError: 'private error' }, activityNow), { activityLabel: 'Last activity just now', restoringUpdates: true }, 'ordinary presentation must expose reconnecting truth without leaking transport detail or errors');
 };

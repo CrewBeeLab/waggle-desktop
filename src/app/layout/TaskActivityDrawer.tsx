@@ -6,7 +6,7 @@ import { hasReadTerminalTaskAttention, useUIStore, type TaskAttentionItem } from
 import { formatAttentionTargetAccessError, validateAttentionTargetAccess } from '@/features/notifications/attention-target-access';
 import { evaluateConfirmationReview } from '@/features/runs/confirmation-review';
 import { cn } from '@/shared/lib/cn';
-import { selectActiveTaskSessions } from '@/shared/waggle/active-task-presentation';
+import { selectActiveTaskSessions, taskActivityPresentation } from '@/shared/waggle/active-task-presentation';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
 export function TaskActivityDrawer() {
@@ -29,6 +29,7 @@ export function TaskActivityDrawer() {
   const sessions = useWaggleRuntimeStore((state) => state.sessions);
   const backgroundSessions = useWaggleRuntimeStore((state) => state.backgroundSessions);
   const projects = useWaggleRuntimeStore((state) => state.projects);
+  const runTransports = useWaggleRuntimeStore((state) => state.runTransports);
   const backgroundSessionWatchLimitReached = useWaggleRuntimeStore((state) => state.backgroundSessionWatchLimitReached);
   const activeTaskSnapshotStatus = useWaggleRuntimeStore((state) => state.activeTaskSnapshotStatus);
   const projectChanges = useWaggleRuntimeStore((state) => state.projectChanges);
@@ -40,6 +41,7 @@ export function TaskActivityDrawer() {
   const [decisionError, setDecisionError] = useState<string | null>(null);
   const [attentionOpenInFlight, setAttentionOpenInFlight] = useState<string | null>(null);
   const [trackedOpenInFlight, setTrackedOpenInFlight] = useState<string | null>(null);
+  const [activityClock, setActivityClock] = useState(() => Date.now());
   const detailedApprovalRunIds = new Set(pendingActions.map((action) => action.runId));
   const activeTasks = selectActiveTaskSessions(sessions, backgroundSessions);
   const approvalSessions = activeTasks.filter((session) => (
@@ -57,6 +59,13 @@ export function TaskActivityDrawer() {
     setDecisionError(null);
     void refreshPendingActions(selectedRunId);
   }, [open, refreshPendingActions, selectedRunId]);
+
+  useEffect(() => {
+    if (!open) return;
+    setActivityClock(Date.now());
+    const interval = window.setInterval(() => setActivityClock(Date.now()), 15_000);
+    return () => window.clearInterval(interval);
+  }, [open]);
 
   const decide = async (runId: string, confirmationId: string, decision: 'approve' | 'deny') => {
     if (server.mode !== 'live' || server.status !== 'connected') return;
@@ -162,6 +171,7 @@ export function TaskActivityDrawer() {
             {runningTasks.map((session) => {
               const projectName = projects.find((project) => project.id === session.projectId)?.name;
               const opening = trackedOpenInFlight === session.runId;
+              const activity = taskActivityPresentation(session.updatedAt, session.runId ? runTransports[session.runId] : undefined, activityClock);
               return (
                 <div key={`active:${session.runId}`} data-task-activity-kind="running" aria-busy={opening} className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
                   <div className="flex items-start justify-between gap-3">
@@ -169,6 +179,8 @@ export function TaskActivityDrawer() {
                       <div className="truncate text-sm font-medium text-wg-text-primary">{session.title}</div>
                       {projectName && <div className="mt-1 truncate text-xs text-wg-text-secondary">{projectName}</div>}
                       <div className={cn('text-xs text-wg-text-muted', projectName ? 'mt-0.5' : 'mt-1')}>Continuing on the Control Plane</div>
+                      <time dateTime={session.updatedAt} data-task-activity-freshness className="mt-1 block text-[11px] text-wg-text-faint">{activity.activityLabel}</time>
+                      {activity.restoringUpdates && <div data-task-update-state="restoring" className="mt-1 text-[11px] text-wg-honey" role="status">Restoring updates</div>}
                     </div>
                     <span className="inline-flex shrink-0 items-center gap-1 rounded border border-wg-honey/30 bg-wg-honey/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-honey"><LoaderCircle size={10} className="animate-spin" aria-hidden="true" />Running</span>
                   </div>
@@ -181,21 +193,26 @@ export function TaskActivityDrawer() {
         )}
         {runningTasks.length > 0 && attentionCount > 0 && <div className="border-t border-wg-border-subtle" aria-hidden="true" />}
         {attentionCount > 0 && <h3 className="px-1 text-[11px] font-medium uppercase tracking-[0.12em] text-wg-text-muted">Updates &amp; review</h3>}
-        {backgroundApprovalSessions.map((session) => (
-          <div key={`approval:${session.id}`} data-task-attention-kind="approval" aria-busy={trackedOpenInFlight === session.runId} className="rounded-xl border border-wg-honey/30 bg-wg-honey/5 p-4">
+        {backgroundApprovalSessions.map((session) => {
+          const activity = taskActivityPresentation(session.updatedAt, session.runId ? runTransports[session.runId] : undefined, activityClock);
+          return <div key={`approval:${session.id}`} data-task-attention-kind="approval" aria-busy={trackedOpenInFlight === session.runId} className="rounded-xl border border-wg-honey/30 bg-wg-honey/5 p-4">
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0"><div className="truncate text-sm font-medium text-wg-text-primary">{session.title}</div><div className="mt-1 text-xs text-wg-text-muted">The agent is waiting for your review.</div></div>
+              <div className="min-w-0"><div className="truncate text-sm font-medium text-wg-text-primary">{session.title}</div><div className="mt-1 text-xs text-wg-text-muted">The agent is waiting for your review.</div><time dateTime={session.updatedAt} data-task-activity-freshness className="mt-1 block text-[11px] text-wg-text-faint">{activity.activityLabel}</time>{activity.restoringUpdates && <div data-task-update-state="restoring" className="mt-1 text-[11px] text-wg-honey" role="status">Restoring updates</div>}</div>
               <span className="shrink-0 rounded border border-wg-honey/30 bg-wg-honey/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-honey">Action required</span>
             </div>
             <div className="mt-4 flex justify-end"><button type="button" aria-busy={trackedOpenInFlight === session.runId} disabled={trackedOpenInFlight !== null} onClick={() => void openTrackedTask(session)} className="min-h-8 rounded border border-wg-border-default px-3 py-1.5 text-xs text-wg-text-secondary transition-colors hover:bg-wg-bg-elevated hover:text-wg-text-primary disabled:cursor-not-allowed disabled:opacity-60">{trackedOpenInFlight === session.runId ? 'Checking…' : 'Open task'}</button></div>
-          </div>
-        ))}
+          </div>;
+        })}
         {pendingActions.map((action) => {
           const decisionInFlight = confirmationDecisionsInFlight[action.id];
           const review = evaluateConfirmationReview(action, projectChanges.changes);
+          const activeSession = activeTasks.find((session) => session.runId === action.runId);
+          const activity = activeSession
+            ? taskActivityPresentation(activeSession.updatedAt, runTransports[action.runId], activityClock)
+            : undefined;
           return (
             <div key={action.id} aria-busy={Boolean(decisionInFlight)} className="rounded-xl border border-wg-border-subtle bg-wg-bg-surface p-4">
-              <div className="mb-3 flex items-start justify-between gap-3"><div><div className="text-sm font-medium text-wg-text-primary">{action.title}</div><div className="mt-1 text-xs text-wg-text-muted">{action.sessionTitle}</div></div><span className="rounded border border-wg-honey/30 bg-wg-honey/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-honey">Action required</span></div>
+              <div className="mb-3 flex items-start justify-between gap-3"><div><div className="text-sm font-medium text-wg-text-primary">{action.title}</div><div className="mt-1 text-xs text-wg-text-muted">{action.sessionTitle}</div>{activity && <time dateTime={activeSession?.updatedAt} data-task-activity-freshness className="mt-1 block text-[11px] text-wg-text-faint">{activity.activityLabel}</time>}{activity?.restoringUpdates && <div data-task-update-state="restoring" className="mt-1 text-[11px] text-wg-honey" role="status">Restoring updates</div>}</div><span className="rounded border border-wg-honey/30 bg-wg-honey/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-wg-honey">Action required</span></div>
               <p className="text-sm leading-relaxed text-wg-text-secondary">{action.description}</p>
               {action.target && action.target !== 'pending-change' && <div className="mt-3 rounded border border-wg-border-subtle bg-wg-bg-panel px-3 py-2 font-mono text-[11px] text-wg-text-muted">{action.target}</div>}
               {developerMode && <div className="mt-2 font-mono text-[10px] text-wg-text-faint">runId={action.runId} · boundary={action.boundary} · requested={action.requestedAt}</div>}

@@ -1,4 +1,4 @@
-import type { RuntimeSession } from '@/shared/waggle/runtime-models';
+import type { RuntimeRunEventTransportStatus, RuntimeSession } from '@/shared/waggle/runtime-models';
 
 const activeStatuses = new Set<RuntimeSession['status']>(['running', 'waiting_approval']);
 
@@ -19,4 +19,29 @@ export function selectRunningTaskSessions(
   backgroundSessions: readonly RuntimeSession[],
 ) {
   return selectActiveTaskSessions(sessions, backgroundSessions).filter((session) => session.status === 'running');
+}
+
+export function taskActivityPresentation(
+  updatedAt: string,
+  transport: RuntimeRunEventTransportStatus | undefined,
+  now = Date.now(),
+) {
+  const updated = Date.parse(updatedAt);
+  let activityLabel = 'Activity time unavailable';
+  if (Number.isFinite(updated)) {
+    const seconds = Math.max(0, Math.floor((now - updated) / 1_000));
+    activityLabel = seconds < 15
+      ? 'Last activity just now'
+      : seconds < 60
+        ? `Last activity ${seconds}s ago`
+        : seconds < 3_600
+          ? `Last activity ${Math.floor(seconds / 60)}m ago`
+          : seconds < 86_400
+            ? `Last activity ${Math.floor(seconds / 3_600)}h ago`
+            : `Last activity ${Math.floor(seconds / 86_400)}d ago`;
+  }
+  return {
+    activityLabel,
+    restoringUpdates: transport?.mode === 'reconnecting',
+  };
 }

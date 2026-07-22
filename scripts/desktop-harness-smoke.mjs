@@ -2786,15 +2786,17 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       throw new Error(`Retry caused confirmation refresh fanout. requests=${state.retryConfirmationListRequests}`);
     }
   });
-  await runUserFlowStep(['FE-SES-18', 'FE-SES-22', 'FE-LIFE-01', 'FE-SEC-10'], 'Recover and manage server-owned active tasks after a full renderer restart', async () => {
+  await runUserFlowStep(['FE-SES-18', 'FE-SES-22', 'FE-SES-23', 'FE-LIFE-01', 'FE-SEC-10'], 'Recover, understand, and manage server-owned active tasks after a full renderer restart', async () => {
     const snapshotRequestsBefore = state.activeTaskSnapshotRequests.length;
     const projectSessionRequestsBefore = state.projectSessionListRequests.length;
     const cancelRequestsBefore = state.cancelRequests;
     const confirmationRequestsBefore = state.confirmationListRequests;
     const executeRequestsBefore = state.requestLog.filter((entry) => entry.method === 'POST' && entry.pathname.endsWith('/execute')).length;
+    const recoveredActivityAt = new Date(Date.now() - 2 * 60_000).toISOString();
+    const recoveredApprovalAt = new Date(Date.now() - 65_000).toISOString();
     state.activeTaskSnapshotItems = [
-      { projectId: crossProjectId, sessionId: recoveredSessionIds[0], runId: recoveredRunIds[0], status: 'running', updatedAt: now(), requiresAction: false, eventSequence: 41 },
-      { projectId: 'project_harness_recovered_b', sessionId: recoveredSessionIds[1], runId: recoveredRunIds[1], status: 'waiting_confirmation', updatedAt: now(), requiresAction: true, eventSequence: 57 },
+      { projectId: crossProjectId, sessionId: recoveredSessionIds[0], runId: recoveredRunIds[0], status: 'running', updatedAt: recoveredActivityAt, requiresAction: false, eventSequence: 41 },
+      { projectId: 'project_harness_recovered_b', sessionId: recoveredSessionIds[1], runId: recoveredRunIds[1], status: 'waiting_confirmation', updatedAt: recoveredApprovalAt, requiresAction: true, eventSequence: 57 },
     ];
     await call(`location.reload(); await h.waitText('Control Plane connected', 20000); return true;`);
     const streamDeadline = Date.now() + 12_000;
@@ -2827,13 +2829,17 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       const recoveredApproval = dialog?.querySelector('[data-task-attention-kind="approval"]');
       const text = dialog?.textContent ?? '';
       if (!dialog || !running || !recoveredApproval || !text.includes('1 in progress') || !text.includes('Cross-project Harness') || !text.includes('Continuing on the Control Plane')) throw new Error('Task activity did not unify recovered running work and review: ' + text);
+      const freshness = Array.from(dialog.querySelectorAll('[data-task-activity-freshness]')).map((node) => node.textContent?.trim());
+      if (freshness.length !== 2 || !running.textContent?.includes('Last activity 2m ago') || !recoveredApproval.textContent?.includes('Last activity 1m ago')) throw new Error('Task activity did not explain server-owned activity freshness: ' + JSON.stringify(freshness));
+      if (dialog.querySelector('[data-task-update-state="restoring"]')) throw new Error('Healthy polling was incorrectly presented as update recovery');
+      if (/stalled|timed out|lastError|transport detail/i.test(text)) throw new Error('Task activity inferred failure or exposed private transport diagnostics: ' + text);
       for (const identifier of ${JSON.stringify([...recoveredRunIds, ...recoveredSessionIds])}) if (text.includes(identifier)) throw new Error('Ordinary active task control center leaked an internal identifier: ' + identifier);
       const open = Array.from(running.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Open task');
       const rect = open?.getBoundingClientRect();
       if (!open || !rect || rect.height < 32 || rect.right > innerWidth || dialog.scrollWidth > dialog.clientWidth) throw new Error('Active task action is clipped, too small, or horizontally overflowing: ' + JSON.stringify(rect && { height: rect.height, right: rect.right, width: innerWidth, scrollWidth: dialog.scrollWidth, clientWidth: dialog.clientWidth }));
       return true;
     `);
-    await captureHarnessArtifact(cdp, 'fe-ses-22-active-task-control-center', '[role="dialog"][aria-labelledby="drawer-task-activity"]');
+    await captureHarnessArtifact(cdp, 'fe-ses-23-active-task-freshness', '[role="dialog"][aria-labelledby="drawer-task-activity"]');
     const recoverySessionRequests = state.projectSessionListRequests.slice(projectSessionRequestsBefore);
     if (recoverySessionRequests.some((pathname) => pathname.includes(crossProjectId) || pathname.includes('project_harness_recovered_b'))) throw new Error(`Active Task snapshot recovery used Project Session N+1 before user navigation: ${JSON.stringify(recoverySessionRequests)}`);
     const crossProjectSessionRequestsBefore = state.projectSessionListRequests.filter((pathname) => pathname.includes(crossProjectId)).length;
