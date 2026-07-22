@@ -83,6 +83,10 @@ export interface ModelDiscoveryClient {
   connections: () => Promise<ModelConnectionsResponse>;
 }
 
+export type ServerModelConnectionDialogTarget =
+  | { mode: 'create'; providerId?: string }
+  | { mode: 'edit'; connection: ModelConnection };
+
 export type SelectedObject =
   | { type: 'none' }
   | { type: 'project'; projectId: string }
@@ -105,6 +109,7 @@ interface UIState {
   diagnosticsOpen: boolean;
   connectControlPlaneOpen: boolean;
   connectProviderOpen: boolean;
+  serverModelConnectionTarget: ServerModelConnectionDialogTarget | null;
   modelSettingsOpen: boolean;
   sessionAction?: SessionActionRequest;
   selectedProjectId?: string;
@@ -136,6 +141,7 @@ interface UIState {
   setDiagnosticsOpen: (open: boolean) => void;
   setConnectControlPlaneOpen: (open: boolean) => void;
   setConnectProviderOpen: (open: boolean) => void;
+  setServerModelConnectionTarget: (target: ServerModelConnectionDialogTarget | null) => void;
   setModelSettingsOpen: (open: boolean) => void;
   setSessionAction: (action?: SessionActionRequest) => void;
   setProjectId: (id: string | undefined) => void;
@@ -392,6 +398,7 @@ export const useUIStore = create<UIState>((set) => ({
   diagnosticsOpen: false,
   connectControlPlaneOpen: false,
   connectProviderOpen: false,
+  serverModelConnectionTarget: null,
   modelSettingsOpen: false,
   sessionAction: undefined,
   selectedProjectId: undefined,
@@ -434,6 +441,7 @@ export const useUIStore = create<UIState>((set) => ({
   setDiagnosticsOpen: (open) => set({ diagnosticsOpen: open }),
   setConnectControlPlaneOpen: (open) => set({ connectControlPlaneOpen: open }),
   setConnectProviderOpen: (open) => set({ connectProviderOpen: open }),
+  setServerModelConnectionTarget: (serverModelConnectionTarget) => set({ serverModelConnectionTarget }),
   setModelSettingsOpen: (open) => set({ modelSettingsOpen: open }),
   setSessionAction: (sessionAction) => set({ sessionAction }),
   setProjectId: (id) => set((state) => {

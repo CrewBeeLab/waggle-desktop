@@ -19,6 +19,7 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
   const selectedModel = useUIStore((state) => state.selectedModel);
   const setSelectedModel = useUIStore((state) => state.setSelectedModel);
   const setConnectProviderOpen = useUIStore((state) => state.setConnectProviderOpen);
+  const setServerModelConnectionTarget = useUIStore((state) => state.setServerModelConnectionTarget);
   const setModelSettingsOpen = useUIStore((state) => state.setModelSettingsOpen);
   const selectedProjectId = useUIStore((state) => state.selectedProjectId);
   const selectedSessionId = useUIStore((state) => state.selectedSessionId);
@@ -250,10 +251,14 @@ export function ModelSelectorPopover({ compact = false }: { compact?: boolean })
                 {provider.source === 'server-catalog' && (
                   <button
                     type="button"
-                    onClick={() => { closePopover(false); setConnectProviderOpen(true); }}
+                    data-connect-server-provider
+                    onClick={() => {
+                      closePopover(true);
+                      setServerModelConnectionTarget({ mode: 'create', providerId: provider.providerId });
+                    }}
                     className="mt-1 w-full rounded-md border border-dashed border-wg-border-default px-2 py-1.5 text-left text-[11px] text-wg-honey transition-colors hover:bg-wg-bg-surface"
                   >
-                    Connect on this device
+                    Connect on this server
                   </button>
                 )}
               </section>

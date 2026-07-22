@@ -2493,7 +2493,7 @@ async function driveHarness(cdp, configHome, dataHome, userDataDir, electronPid)
       const addServerConnection = settings.querySelector('button[aria-label="Add server connection"]');
       if (!addServerConnection) throw new Error('Server Connection management was unavailable for a compatible live Control Plane');
       addServerConnection.click();
-      await h.waitText('Add server connection', 12000);
+      await h.waitSelector('[role="dialog"][aria-labelledby="server-model-connection-title"]', 12000);
       let serverConnectionDialog = document.querySelector('[role="dialog"][aria-labelledby="server-model-connection-title"]');
       if (!serverConnectionDialog || serverConnectionDialog.querySelector('input[type="password"]')) throw new Error('Server Connection form is missing or accepts a raw key');
       await h.setInput('input[aria-label="Server connection name"]', 'Harness Created');

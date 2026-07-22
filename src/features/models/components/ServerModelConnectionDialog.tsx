@@ -9,13 +9,9 @@ import type {
   ModelProviderKind,
 } from '@crewbeelab/waggle-sdk';
 import { WaggleAPIError } from '@crewbeelab/waggle-sdk';
-import { useUIStore } from '@/app/state/ui-store';
+import { useUIStore, type ServerModelConnectionDialogTarget } from '@/app/state/ui-store';
 import { useModalFocus } from '@/shared/hooks/use-modal-focus';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
-
-export type ServerModelConnectionDialogTarget =
-  | { mode: 'create'; providerId?: string }
-  | { mode: 'edit'; connection: ModelConnection };
 
 type ConnectionField = 'provider' | 'displayName' | 'baseURL' | 'models' | 'defaultModel' | 'scope' | 'credential';
 type ConnectionFieldErrors = Partial<Record<ConnectionField, string>>;

@@ -10,10 +10,17 @@ import { SessionActionDialog } from '@/features/workbench/components/SessionActi
 import { compactWorkbenchQuery, useMediaQuery } from '@/shared/hooks/use-media-query';
 
 const LazyConnectModelProviderDialog = lazy(() => import('@/features/models/components/ConnectModelProviderDialog').then((module) => ({ default: module.ConnectModelProviderDialog })));
+const LazyServerModelConnectionDialog = lazy(() => import('@/features/models/components/ServerModelConnectionDialog').then((module) => ({ default: module.ServerModelConnectionDialog })));
 
 function ConnectModelProviderDialogGate() {
   const open = useUIStore((state) => state.connectProviderOpen);
   return open ? <Suspense fallback={null}><LazyConnectModelProviderDialog /></Suspense> : null;
+}
+
+function ServerModelConnectionDialogGate() {
+  const target = useUIStore((state) => state.serverModelConnectionTarget);
+  const setTarget = useUIStore((state) => state.setServerModelConnectionTarget);
+  return target ? <Suspense fallback={null}><LazyServerModelConnectionDialog target={target} onClose={() => setTarget(null)} /></Suspense> : null;
 }
 
 export function AppShell() {
@@ -45,6 +52,7 @@ export function AppShell() {
       {isWorkbench && <StatusBar />}
       <UtilityDrawers />
       <ConnectModelProviderDialogGate />
+      <ServerModelConnectionDialogGate />
       <ModelSettingsPopover />
       <SessionActionDialog />
     </div>

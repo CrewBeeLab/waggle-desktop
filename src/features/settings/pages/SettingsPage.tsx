@@ -3,11 +3,7 @@ import { Bell, CheckCircle2, Code2, Cpu, KeyRound, Plus, RefreshCw, Server, Shie
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useUIStore } from '@/app/state/ui-store';
 import { ModelSelectorPopover, useSelectedModelLabel } from '@/features/models/components/ModelProviderControls';
-import {
-  formatModelConnectionError,
-  ServerModelConnectionDialog,
-  type ServerModelConnectionDialogTarget,
-} from '@/features/models/components/ServerModelConnectionDialog';
+import { formatModelConnectionError } from '@/features/models/components/ServerModelConnectionDialog';
 import { persistTaskNotificationPreferences, readTaskNotificationPreferences, type TaskNotificationMode } from '@/features/notifications/task-notifications';
 import { useWaggleRuntimeStore } from '@/shared/waggle/runtime-store';
 
@@ -29,6 +25,7 @@ export function SettingsPage() {
   const modelProviders = useUIStore((state) => state.modelProviders);
   const serverModelConnections = useUIStore((state) => state.serverModelConnections);
   const setConnectProviderOpen = useUIStore((state) => state.setConnectProviderOpen);
+  const setServerConnectionTarget = useUIStore((state) => state.setServerModelConnectionTarget);
   const modelDiscoveryStatus = useUIStore((state) => state.modelDiscoveryStatus);
   const modelDiscoveryMessage = useUIStore((state) => state.modelDiscoveryMessage);
   const refreshModelProvidersFromControlPlane = useUIStore((state) => state.refreshModelProvidersFromControlPlane);
@@ -51,7 +48,6 @@ export function SettingsPage() {
   const [notificationSupported, setNotificationSupported] = useState<boolean | null>(null);
   const [taskNotificationPreferences, setTaskNotificationPreferences] = useState(readTaskNotificationPreferences);
   const [message, setMessage] = useState<string | null>(null);
-  const [serverConnectionTarget, setServerConnectionTarget] = useState<ServerModelConnectionDialogTarget | null>(null);
   const [serverConnectionMutationId, setServerConnectionMutationId] = useState<string | null>(null);
   const [serverConnectionMessage, setServerConnectionMessage] = useState<string | null>(null);
 
@@ -444,7 +440,6 @@ export function SettingsPage() {
           </div>
         </section>
       </div>
-      <ServerModelConnectionDialog target={serverConnectionTarget} onClose={() => setServerConnectionTarget(null)} />
     </div>
   );
 }
